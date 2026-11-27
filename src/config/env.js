@@ -66,10 +66,10 @@ const cfg = {
   // Izinkan Grok live trading tanpa tier VAULT (dev/staging)
   GROK_TRADING_OPEN:               process.env.GROK_TRADING_OPEN === "true",
 
-  // ── Dry-run macro-news strategy ───────────────────────────────────────────
-  // The dry-run execution policy routes every paper bot to GROK_NEWS_TRADING.
-  // Keep the feature explicitly opt-in so a missing xAI/news configuration is
-  // visible as "no signal" rather than silently generating technical trades.
+  // ── Dry-run macro-news strategy (optional explicit experiment) ────────────
+  // The default dry-run execution policy runs the 12 technical component
+  // strategies. These flags are retained for an explicitly selected
+  // GROK_NEWS_TRADING paper bot.
   GROK_NEWS_TRADING_ENABLED:        process.env.GROK_NEWS_TRADING_ENABLED === "true",
   GROK_NEWS_MIN_CONFIDENCE_ENTRY:  parseInt(process.env.GROK_NEWS_MIN_CONFIDENCE_ENTRY, 10) || 8,
   GROK_NEWS_MIN_CONFIDENCE_TP_SL:   parseInt(process.env.GROK_NEWS_MIN_CONFIDENCE_TP_SL, 10) || 7,

@@ -122,8 +122,8 @@ class BotEngine extends EventEmitter {
 
     const exchangeType = (configOverrides.exchangeType || "bitget").toLowerCase();
     const ei   = getExchangeInfo(exchangeType);
-    // Dry-run is a single controlled news experiment. Resolve this before loading
-    // strategy defaults so an old DB strategy cannot leak into a paper bot.
+    // Resolve the runtime mode before loading strategy defaults so an old DB
+    // strategy cannot leak across a live/dry-run boundary.
     const runtimeDryRun = isDryRunMode(configOverrides.dryRun);
     const requestedStrategyKey = resolveRuntimeStrategyKey(
       configOverrides.strategyKey || configOverrides.strategy,
@@ -325,12 +325,7 @@ class BotEngine extends EventEmitter {
     const { normalizeSmcParams } = require("../../../core/strategy-engine/af/smcParamCompat");
     const { applyDryRunStrategyRelaxations } = require("../../../config/dryRunStrategyRelaxations");
     this.config = applyDryRunStrategyRelaxations(normalizeSmcParams(this.config));
-    if (runtimeDryRun) {
-      this.config.dryRun = true;
-      this.config.strategyKey = DRY_RUN_NEWS_STRATEGY_KEY;
-      this.config.strategyLabel = strat.label;
-      this.config.signalType = strat.signalType;
-    }
+    if (runtimeDryRun) this.config.dryRun = true;
 
     this.state = {
       running:       false,

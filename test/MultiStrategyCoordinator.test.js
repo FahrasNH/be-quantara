@@ -223,7 +223,7 @@ function runGuardTests() {
       userId: "x", symbol: "BTCUSDT", strategies: [], totalCapital: 10,
       dryRun: true, engineFactory: () => ({}),
     });
-    t("dry-run tanpa daftar strategi → GROK_NEWS_TRADING", dryDefault.strategies.length === 1 && dryDefault.strategies[0] === "GROK_NEWS_TRADING");
+    t("dry-run tanpa daftar strategi → 12 component strategies", dryDefault.strategies.length === 12);
 
     let threw = false;
     try {

@@ -27,6 +27,7 @@ module.exports = function createBotsRouter(helpers) {
   const { ingressNormalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
   const {
     DRY_RUN_NEWS_STRATEGY_KEY,
+    DRY_RUN_COMPONENT_STRATEGIES,
     isDryRunMode,
   } = require("../../../config/dryRunNewsStrategy");
   const { mergeBotStartOverrides } = require("../services/botConfigMerge");
@@ -517,7 +518,7 @@ module.exports = function createBotsRouter(helpers) {
       const tpMode = tpModeRaw === "partial" ? "partial" : "full";
       const isLive = !isDryRunMode(dryRun);
       const mode   = isLive ? "live" : "dry";
-      const useMulti = MULTI_STRATEGY_ENABLED && isLive && !explicitStrategyKey;
+      const useMulti = MULTI_STRATEGY_ENABLED && !explicitStrategyKey;
 
       let strategies;
       if (useMulti) {
@@ -528,17 +529,24 @@ module.exports = function createBotsRouter(helpers) {
             message: `Tier kamu belum punya strategi yang siap untuk mode ${mode}.`,
           });
         }
-      } else if (!isLive) {
-        strategies = [DRY_RUN_NEWS_STRATEGY_KEY];
       } else {
-        const strategyKey = ingressNormalizeStrategyKey(explicitStrategyKey || "SMART_MONEY_CONCEPTS", {
-          source: "bots-afs.create",
-          mode: "live",
-        });
+        const strategyKey = ingressNormalizeStrategyKey(
+          explicitStrategyKey || "SMART_MONEY_CONCEPTS",
+          { source: "bots-afs.create", mode: isLive ? "live" : "dry" },
+        );
         try {
-          await assertStrategyAllowed(userId, strategyKey);
+          if (isLive) await assertStrategyAllowed(userId, strategyKey);
         } catch (e) {
           return res.status(e.status || 403).json(e.body || { ok: false, message: e.message });
+        }
+        if (!isLive && strategyKey !== DRY_RUN_NEWS_STRATEGY_KEY
+          && !DRY_RUN_COMPONENT_STRATEGIES.includes(strategyKey)) {
+          return res.status(400).json({
+            ok: false,
+            statusCode: 400,
+            message: `Strategi dry-run tidak dikenal: ${strategyKey}.`,
+            code: "DRY_RUN_STRATEGY_INVALID",
+          });
         }
         strategies = [strategyKey];
       }
@@ -633,10 +641,12 @@ module.exports = function createBotsRouter(helpers) {
       const legacyMonitorOnly = !isAllowedSymbol(symbol);
 
       // ── Tentukan jalur eksekusi: multi-strategy (otomatis dari tier) vs legacy ──
-      // Multi aktif hanya bila flag ON DAN FE tidak memilih strategi manual.
-      const useMulti = MULTI_STRATEGY_ENABLED && !effectiveDryRun && !explicitStrategyKey;
+      // Multi aktif bila flag ON DAN FE tidak memilih strategi manual. Ini
+      // berlaku untuk dry-run dan live; dry-run default-nya menjalankan 12
+      // component strategy untuk observasi.
+      const useMulti = MULTI_STRATEGY_ENABLED && !explicitStrategyKey;
 
-      let strategies = effectiveDryRun ? [DRY_RUN_NEWS_STRATEGY_KEY] : null;
+      let strategies;
       if (useMulti) {
         strategies = await getTierStrategies(userId, mode);
         if (!strategies.length) {
@@ -646,14 +656,14 @@ module.exports = function createBotsRouter(helpers) {
             message: `Tier kamu belum punya strategi yang siap dijalankan pada mode ${mode}.`,
           });
         }
-      } else if (!effectiveDryRun) {
+      } else {
         // Legacy: entitlement check untuk strategi tunggal yang dipilih.
         const strategyKey = ingressNormalizeStrategyKey(explicitStrategyKey || "SMART_MONEY_CONCEPTS", {
           source: "bots-afs.create",
-          mode: "live",
+          mode: effectiveDryRun ? "dry" : "live",
         });
         try {
-          await assertStrategyAllowed(userId, strategyKey);
+          if (!effectiveDryRun) await assertStrategyAllowed(userId, strategyKey);
         } catch (e) {
           return res.status(e.status).json(e.body);
         }
@@ -677,7 +687,7 @@ module.exports = function createBotsRouter(helpers) {
 
       // Block strategies the classifier itself marks blocked for this tier (AC-PAIR-04).
       // Legacy delisted symbols: skip — start is monitor-only (no new entries).
-      if (!legacyMonitorOnly && pairClass.blockedStrategies.length) {
+      if (!effectiveDryRun && !legacyMonitorOnly && pairClass.blockedStrategies.length) {
         const blockedStrategies = strategies.filter(s => pairClass.blockedStrategies.includes(s));
         if (blockedStrategies.length) {
           // Allow if user explicitly chose a strategy (legacy path) and it's MR
@@ -697,10 +707,8 @@ module.exports = function createBotsRouter(helpers) {
         }
       }
 
-      // Pair-tier filters are for live strategy selection only. They must not
-      // replace the single controlled dry-run news strategy with a technical
-      // fallback such as MEAN_REVERSION.
-      if (effectiveDryRun) strategies = [DRY_RUN_NEWS_STRATEGY_KEY];
+      // Pair-tier strategy blocking is live-only. Dry-run keeps all 12
+      // component strategies so the observation run remains comparable.
 
       // Build strategy warning if pair tier is not LIQUID
       let strategyWarning = pairClass.tier !== "LIQUID"
@@ -1255,12 +1263,14 @@ module.exports = function createBotsRouter(helpers) {
 
       const data = {};
 
-      // A paper bot has no selectable technical strategy anymore. Keep this
-      // endpoint from reintroducing an old key through the settings screen and
-      // migrate legacy dry-run records while they are edited.
+      // A paper bot normally runs the complete component pool. Keep legacy
+      // single-strategy records compatible while they are edited.
       if (bot.dryRun) {
-        data.strategyKey = DRY_RUN_NEWS_STRATEGY_KEY;
-        data.strategyGroup = [];
+        const group = Array.isArray(bot.strategyGroup) && bot.strategyGroup.length > 0
+          ? bot.strategyGroup
+          : DRY_RUN_COMPONENT_STRATEGIES;
+        data.strategyKey = group[0];
+        data.strategyGroup = [...group];
       }
 
       // Validasi strategyKey (entitlement per tier) bila dikirim
@@ -1270,14 +1280,15 @@ module.exports = function createBotsRouter(helpers) {
         }
         const canonicalKey = ingressNormalizeStrategyKey(strategyKey, {
           source: "bots-afs.config",
-          mode: "live",
+          mode: bot.dryRun ? "dry" : "live",
         });
-        if (bot.dryRun && canonicalKey !== DRY_RUN_NEWS_STRATEGY_KEY) {
+        if (bot.dryRun && canonicalKey !== DRY_RUN_NEWS_STRATEGY_KEY
+          && !DRY_RUN_COMPONENT_STRATEGIES.includes(canonicalKey)) {
           return res.status(400).json({
             ok: false,
             statusCode: 400,
-            message: `Dry Run hanya menggunakan ${DRY_RUN_NEWS_STRATEGY_KEY}; strategi teknikal dinonaktifkan.`,
-            code: "DRY_RUN_NEWS_STRATEGY_ONLY",
+            message: `Strategi ${canonicalKey} tidak tersedia untuk Dry Run.`,
+            code: "DRY_RUN_STRATEGY_INVALID",
           });
         }
         try {

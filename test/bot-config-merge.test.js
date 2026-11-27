@@ -41,7 +41,7 @@ describe("botConfigMerge", () => {
     assert.equal(merged.dryRun, true);
     assert.equal(merged.tpMode, "partial");
     assert.equal(merged.symbol, "BTCUSDT");
-    assert.equal(merged.strategyKey, "GROK_NEWS_TRADING");
+    assert.equal(merged.strategyKey, "MEAN_REVERSION");
   });
 
   test("mergeBotStartOverrides ignores unknown flat root keys", () => {
