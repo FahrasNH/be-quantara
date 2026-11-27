@@ -17,7 +17,6 @@ const AccountCoordinator = require("#modules/trading/domain/AccountCoordinator.j
 const { getStrategy } = require("#config/strategyDefaults.js");
 const { ingressNormalizeStrategyKey } = require("#config/strategyKeyNormalizer.js");
 const {
-  DRY_RUN_NEWS_STRATEGY_KEY,
   resolveDryRunStrategies,
 } = require("../config/dryRunNewsStrategy");
 const { mergeBotStartOverrides } = require("../modules/trading/services/botConfigMerge");
@@ -878,17 +877,20 @@ async function _resumeOneBotAttempt(bot, prisma) {
     }
   }
 
-  // Existing paper bots may have been created before the news-only policy.
-  // Normalize them on resume and keep the DB representation single-strategy.
+  // Existing paper bots may have been created during the Grok-only policy.
+  // Normalize them on resume back to the dry-run component observation pool.
   if (bot.dryRun) {
-    strategies = [DRY_RUN_NEWS_STRATEGY_KEY];
-    if (bot.strategyKey !== DRY_RUN_NEWS_STRATEGY_KEY || (bot.strategyGroup || []).length > 0) {
+    const dryRunStrategies = await getTierStrategies(bot.userId, "dry").catch(() => []);
+    if (dryRunStrategies.length > 0) strategies = dryRunStrategies;
+    const needsMigration = JSON.stringify(bot.strategyGroup || []) !== JSON.stringify(strategies || [])
+      || bot.strategyKey !== strategies?.[0];
+    if (needsMigration && strategies?.length > 0) {
       await prisma.bot.update({
         where: { id: bot.id },
-        data: { strategyGroup: [], strategyKey: DRY_RUN_NEWS_STRATEGY_KEY },
+        data: { strategyGroup: strategies, strategyKey: strategies[0] },
       }).catch(() => {});
-      bot.strategyKey = DRY_RUN_NEWS_STRATEGY_KEY;
-      bot.strategyGroup = [];
+      bot.strategyKey = strategies[0];
+      bot.strategyGroup = strategies;
     }
   }
 
@@ -908,7 +910,7 @@ async function _resumeOneBotAttempt(bot, prisma) {
     }
   }
 
-  const useMulti = MULTI_STRATEGY_ENABLED && !bot.dryRun && strategies && strategies.length > 0;
+  const useMulti = MULTI_STRATEGY_ENABLED && strategies && strategies.length > 0;
 
   let accountOpenCap = 0;
   try {

@@ -10,11 +10,14 @@ const {
   filterStrategiesByMode,
 } = require("../src/services/entitlement");
 const { applyDryRunStrategyRelaxations } = require("../src/config/dryRunStrategyRelaxations");
-const { getComponentPoolUpToTier } = require("../src/config/strategies");
+const {
+  getComponentPoolUpToTier,
+  getAllDryRunComponentPool,
+} = require("../src/config/strategies");
 
-test("FOUNDRY dry-run → one Grok news strategy", () => {
+test("FOUNDRY dry-run → complete 12-strategy observation pool", () => {
   const keys = resolveExecutionStrategies("FOUNDRY", "dry");
-  assert.deepEqual(keys, ["GROK_NEWS_TRADING"]);
+  assert.deepEqual(keys, getAllDryRunComponentPool());
 });
 
 test("FOUNDRY live → single umbrella key", () => {
@@ -22,21 +25,21 @@ test("FOUNDRY live → single umbrella key", () => {
   assert.deepEqual(keys, ["SMART_MONEY_CONCEPTS"]);
 });
 
-test("VAULT dry-run ignores the technical component pool", () => {
+test("VAULT dry-run keeps the complete technical component pool", () => {
   const keys = resolveExecutionStrategies("VAULT", "dry");
-  assert.deepEqual(keys, ["GROK_NEWS_TRADING"]);
+  assert.deepEqual(keys, getAllDryRunComponentPool());
 });
 
 test("getComponentPoolUpToTier accumulates tiers", () => {
   assert.equal(getComponentPoolUpToTier("FORGE").length, 6);
 });
 
-test("dry filter collapses stale strategy lists to Grok news", () => {
+test("dry filter restores the complete component pool", () => {
   const dry = filterStrategiesByMode(
     ["SMART_MONEY_CONCEPTS", "BREAKOUT_RETEST"],
     "dry",
   );
-  assert.deepEqual(dry, ["GROK_NEWS_TRADING"]);
+  assert.deepEqual(dry, getAllDryRunComponentPool());
 });
 
 test("applyDryRunStrategyRelaxations lowers SMC Intraday gates", () => {

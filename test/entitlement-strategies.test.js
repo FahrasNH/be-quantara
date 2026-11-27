@@ -4,6 +4,7 @@
  * Mencakup AC-07 (BR tidak boleh live).
  */
 const { isStrategyLiveReady, filterStrategiesByMode } = require("../src/services/entitlement");
+const { getAllDryRunComponentPool } = require("../src/config/strategies");
 
 let pass = 0, fail = 0;
 const t = (name, cond) => {
@@ -24,7 +25,8 @@ const vault = ["ADAPTIVE_FUSION", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT
 
 {
   const dry = filterStrategiesByMode(vault, "dry");
-  t("dry mode → exactly one Grok news strategy", dry.length === 1 && dry[0] === "GROK_NEWS_TRADING");
+  t("dry mode → complete 12-strategy component pool",
+    JSON.stringify(dry) === JSON.stringify(getAllDryRunComponentPool()));
 }
 {
   const live = filterStrategiesByMode(vault, "live");

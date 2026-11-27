@@ -10,11 +10,16 @@ const { canUseStrategy, getTierConfig, migrateLegacyTier } = require("../../../c
 const { DRY_RUN_ONLY_STRATEGIES } = require("../../../shared/middleware/strategyGuard");
 const {
   isBsBrHaltedKey,
+  getComponentPoolUpToTier,
+  getAllDryRunComponentPool,
 } = require("../../../config/strategies");
-const { DRY_RUN_NEWS_STRATEGY_KEY } = require("../../../config/dryRunNewsStrategy");
+const { DRY_RUN_COMPONENT_STRATEGIES } = require("../../../config/dryRunNewsStrategy");
 
-/** Retained for backwards-compatible config/reporting; dry-run execution is now news-only. */
-const DRY_RUN_ALL_STRATEGIES = process.env.DRY_RUN_ALL_STRATEGIES === "true";
+/**
+ * Dry-run defaults to the complete 12-component observation pool. Set this
+ * explicitly to false only when a tier-limited dry-run is needed for testing.
+ */
+const DRY_RUN_ALL_STRATEGIES = process.env.DRY_RUN_ALL_STRATEGIES !== "false";
 
 // PrismaClient bersama (satu instance untuk seluruh proses) — lihat prismaClient.js
 const prisma = require("../../../infrastructure/db/prismaClient");
@@ -43,16 +48,20 @@ function filterStrategiesByMode(strategies, mode) {
   if (mode === "live") {
     return list.filter((s) => !isBsBrHaltedKey(s)).filter(isStrategyLiveReady);
   }
-  // Dry-run is one controlled experiment now. Ignore any stale tier/component
-  // list supplied by a caller so legacy paper bots cannot re-enable technical
-  // strategies through this helper.
-  return [DRY_RUN_NEWS_STRATEGY_KEY];
+  // Dry-run is the technical observation mode. Always return the complete
+  // component pool by default, including halted BREAKOUT_RETEST for paper-only
+  // validation. A caller can opt into the old tier-limited pool explicitly via
+  // DRY_RUN_ALL_STRATEGIES=false.
+  return DRY_RUN_ALL_STRATEGIES
+    ? DRY_RUN_COMPONENT_STRATEGIES.slice()
+    : list.slice();
 }
 
 /**
  * Resolve which strategy keys to spawn for auto multi-strategy execution.
- * Live: umbrella keys from tierConfig (1–4). Dry-run: one controlled
- * GROK_NEWS_TRADING paper strategy; technical strategies are disabled.
+ * Live: umbrella keys from tierConfig (1–4). Dry-run: the 12 component
+ * strategies used for staging observation (or a tier-limited pool when
+ * DRY_RUN_ALL_STRATEGIES=false).
  *
  * @param {string} tier
  * @param {("dry"|"live")} mode
@@ -62,10 +71,9 @@ function resolveExecutionStrategies(tier, mode) {
   if (mode === "live") {
     return getTierConfig(tier)?.strategies ?? [];
   }
-  // Dry-run is intentionally a single controlled experiment. Do not spawn
-  // the tier component pool: that would let technical strategies open paper
-  // trades outside the news/Grok test being validated.
-  return [DRY_RUN_NEWS_STRATEGY_KEY];
+  return DRY_RUN_ALL_STRATEGIES
+    ? getAllDryRunComponentPool()
+    : getComponentPoolUpToTier(tier);
 }
 
 /**
