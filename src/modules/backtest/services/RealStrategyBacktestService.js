@@ -92,6 +92,10 @@ const { buildBacktestEntryContext } = require("../../analytics/domain/engineTrad
 const { resolveEntryReasons } = require("../../../server/services/csv/strategyReasonFormatters");
 const { resolveFeeSchedule } = require("../../../shared/constants/exchangeFeeSchedules");
 const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+const {
+  resolveStrategyTimeframe,
+  resolveRiskGeometry,
+} = require("../../../config/strategyResearchConfig");
 const { resolveRagStrategyFilterKeys: resolveRagFilterKeysForKey } = require("../../../config/strategies");
 const {
   requiresHtfDirectionalBlock,
@@ -100,15 +104,6 @@ const {
 
 const TRADE_LEG_NAMES = new Set(["Scalping", "Intraday", "Swing", "A", "B", "C"]);
 const LEG_ABC = Object.freeze({ A: "Scalping", B: "Intraday", C: "Swing" });
-
-// Trend Following's middle layer is 1h for low/intraday legs and the entry
-// 4h bar for Swing.  The backtest receives only the entry + HTF series, so the
-// middle layer is resampled causally from the entry candles below.
-const TF_MTF_INTERVAL_BY_TYPE = Object.freeze({
-  Scalping: "1h",
-  Intraday: "1h",
-  Swing: "4h",
-});
 
 /** Resolve Scalping/Intraday/Swing for typeOverrides (TIME_STOP, fees). position.component is the winning racer key, not the leg. */
 function resolvePositionTradeLeg(position, cfg = {}) {
@@ -2501,16 +2496,10 @@ async function runTripleTypeBacktest(opts = {}) {
   const riskTypeOrder = Array.isArray(opts.naturalTypeOrder) && opts.naturalTypeOrder.length
     ? opts.naturalTypeOrder
     : ["Scalping", "Intraday", "Swing"];
-  const TYPE_TF_HTF = {
-    Scalping: "1h",
-    Intraday: "1h",
-    Swing: "1w",
-  };
-  const strategyTypeHtf = strategyKey === "TREND_FOLLOWING"
-    ? { Scalping: "4h", Intraday: "4h", Swing: "1w" }
-    : TYPE_TF_HTF;
   for (const tradeType of typeOrder) {
     const legOverrides = cfg.typeOverrides?.[tradeType];
+    const timeframe = resolveStrategyTimeframe(strategyKey, tradeType);
+    const riskGeometry = resolveRiskGeometry(strategyKey, tradeType, cfg);
     const effectiveTpMode = resolveEffectiveTpMode({
       requestedTpMode,
       legTpMode: legOverrides?.tpMode,
@@ -2530,7 +2519,10 @@ async function runTripleTypeBacktest(opts = {}) {
       typeOverrides: legOverrides ? { [tradeType]: legOverrides } : {},
       enabledComponents: [tradeType],
       smcEnabledComponents: [tradeType],
-      higherTf: legOverrides?.higherTf || strategyTypeHtf[tradeType] || cfg.higherTf,
+      higherTf: legOverrides?.higherTf || timeframe?.trend || cfg.higherTf,
+      slAtrMult: legOverrides?.slAtrMult ?? cfg.slAtrMult ?? riskGeometry.slAtrMult,
+      tpAtrMult: legOverrides?.tpAtrMult ?? cfg.tpAtrMult ?? riskGeometry.tpAtrMult,
+      researchRiskGeometry: riskGeometry,
       // Per-leg riskMult / riskPerTrade (typeOverrides) — scale one leg without
       // changing sibling shares from typeRiskWeights.
       riskPerTrade: applyLegRiskShare(
@@ -2539,10 +2531,7 @@ async function runTripleTypeBacktest(opts = {}) {
       ),
       tradeType,
       activeComponents: [tradeType],
-      entryTf: tradeType === "Swing" ? "4h"
-        : tradeType === "Intraday" ? "15m"
-          : tradeType === "Scalping" ? "5m"
-            : cfg.entryTf,
+      entryTf: timeframe?.entry || cfg.entryTf,
     };
     const entryCandles = opts.entryCandles?.[tradeType];
     const htfCandles   = opts.htfCandles?.[tradeType];
@@ -2593,6 +2582,9 @@ async function runTripleTypeBacktest(opts = {}) {
       wins: typeResult.trades.filter(t => t.result === "win").length,
       entryBars: entryCandles.length,
       htfBars: htfCandles?.length ?? 0,
+      // Keep the effective geometry beside the funnel so research output can
+      // be audited without reverse-engineering class fallbacks.
+      riskGeometry,
       // Execution-stage funnel — how PASSED (strategy-gate) signals turn into
       // opened positions. Surfaces the blind spot between detectSignalMulti and
       // positions.set (e.g. the ATR relative gate eating every signal on real data).
@@ -2819,8 +2811,9 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   // entry bar; no forming MTF candle can leak into a signal.
   let tfMtfContext = null;
   if (isTFKey(strategyKey) && cfg.tfMtfLayerEnabled !== false && cfg.entryTf) {
+    const tfTimeframe = resolveStrategyTimeframe("TREND_FOLLOWING", cfg.tradeType);
     const mtfInterval = cfg.tfMtfInterval
-      || TF_MTF_INTERVAL_BY_TYPE[cfg.tradeType]
+      || tfTimeframe?.middle
       || cfg.entryTf;
     tfMtfContext = buildTrendFollowingMtfContext(entryCandles, {
       entryInterval: cfg.entryTf,
@@ -3840,21 +3833,11 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       ? opts.naturalTypeOrder
       : filteredTypeOrder,
   );
-  // Mirror backtest.js TYPE_TF (Sprint 14 ladder: Scalping 5m/1h · Intraday
-  // 15m/4h · Swing 4h/1w) so ADX weekly soft-cap + HTF directional gates know
-  // which trend TF each leg uses.
-  const TYPE_TF_HTF = {
-    Scalping: "1h",
-    Intraday: "1h",
-    Swing: "1w",
-  };
-  const strategyTypeHtf = strategyKey === "TREND_FOLLOWING"
-    ? { Scalping: "4h", Intraday: "4h", Swing: "1w" }
-    : TYPE_TF_HTF;
   for (const tradeType of filteredTypeOrder) {
 
-    // typeOverrides[leg] (atrMult/riskReward) also reach slAtrMult/tpAtrMult.
+    const timeframe = resolveStrategyTimeframe(strategyKey, tradeType);
     const legOv = cfg.typeOverrides?.[tradeType] ?? {};
+    const riskGeometry = resolveRiskGeometry(strategyKey, tradeType, cfg);
     const effectiveTpMode = resolveEffectiveTpMode({
       requestedTpMode,
       legTpMode: legOv.tpMode,
@@ -3866,7 +3849,10 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       ...legOv,
       // Explicit FE/API selection wins over the leg's strategy default.
       tpMode: effectiveTpMode,
-      higherTf: legOv.higherTf || strategyTypeHtf[tradeType] || cfg.higherTf,
+      higherTf: legOv.higherTf || timeframe?.trend || cfg.higherTf,
+      slAtrMult: legOv.slAtrMult ?? cfg.slAtrMult ?? riskGeometry.slAtrMult,
+      tpAtrMult: legOv.tpAtrMult ?? cfg.tpAtrMult ?? riskGeometry.tpAtrMult,
+      researchRiskGeometry: riskGeometry,
       riskPerTrade: applyLegRiskShare(
         riskShareForType(tradeType, riskTypeOrder, cfg.riskPerTrade ?? 0.01, cfg.typeRiskWeights),
         legOv,
@@ -3874,10 +3860,7 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       // AMT / AUCTION_MARKET_THEORY: Swing → utc_week session; Intraday → utc_day (volumeProfileComponent)
       tradeType,
       activeComponents: [tradeType],
-      entryTf: tradeType === "Swing" ? "4h"
-        : tradeType === "Intraday" ? "15m"
-          : tradeType === "Scalping" ? "5m"
-            : cfg.entryTf,
+      entryTf: timeframe?.entry || cfg.entryTf,
     });
     const entryCandles = opts.entryCandles?.[tradeType];
     const htfCandles   = opts.htfCandles?.[tradeType];
@@ -3915,6 +3898,9 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       wins: typeResult.trades.filter(t => t.result === "win").length,
       entryBars: entryCandles.length,
       htfBars: htfCandles?.length ?? 0,
+      // Keep the effective geometry beside the funnel so research output can
+      // be audited without reverse-engineering class fallbacks.
+      riskGeometry,
       // Execution-stage funnel — how PASSED (strategy-gate) signals turn into
       // opened positions. Surfaces the blind spot between detectSignal and the
       // position open (e.g. the ATR relative gate eating every signal on real data).

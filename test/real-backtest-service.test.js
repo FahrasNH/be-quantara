@@ -208,6 +208,7 @@ test("STATISTICAL_ARBITRAGE MEAN_EXIT does not crash when maxHoldHours also conf
       mdSaEntryZMax: 3.0,
       mdSaSkipHtfSideways: false,
       mdSaHtfAlignGate: false,
+      mdSaRequireTransitionRegime: false,
       mdSaUseBenchmarkResidual: false,
       typeOverrides: { Swing: { maxHoldHours: 120 } },
     },

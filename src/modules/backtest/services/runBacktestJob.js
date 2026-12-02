@@ -25,34 +25,29 @@ const {
 const {
   filterDisabledTradeTypes,
   resolveNaturalRiskTypeOrder,
+  normalizeTradeType,
 } = require("../../../config/tradeTypeAvailability");
+const {
+  TRADE_TYPE_TIMEFRAMES,
+  resolveStrategyTimeframe,
+} = require("../../../config/strategyResearchConfig");
 
 const AF_SMC_KEYS = new Set([
   "SMART_MONEY_CONCEPTS", "ADAPTIVE_FUSION",
   "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
 ]);
 
-// Trade-type → timeframe ladder (Sprint 14 factory reset).
-// The generic ladder remains shared by the other umbrellas. TREND_FOLLOWING
-// uses a strategy-owned HTF below because its low-TF edge depends on a quieter
-// 4h regime; applying that change globally would silently alter unrelated
-// strategies.
-const TYPE_TF = {
-  Scalping: { entry: "5m",  trend: "1h" },
-  Intraday: { entry: "15m", trend: "1h" },
-  Swing:    { entry: "4h",  trend: "1w" },
-};
-
+// Backward-compatible exports. The registry is the only source of truth;
+// existing callers can still import TYPE_TF and TREND_FOLLOWING_TYPE_TF.
+const TYPE_TF = TRADE_TYPE_TIMEFRAMES;
 const TREND_FOLLOWING_TYPE_TF = Object.freeze({
-  Scalping: { entry: "5m",  trend: "4h" },
-  Intraday: { entry: "15m", trend: "4h" },
-  Swing:    { entry: "4h",  trend: "1w" },
+  Scalping: resolveStrategyTimeframe("TREND_FOLLOWING", "Scalping"),
+  Intraday: resolveStrategyTimeframe("TREND_FOLLOWING", "Intraday"),
+  Swing: resolveStrategyTimeframe("TREND_FOLLOWING", "Swing"),
 });
 
 function timeframeForStrategy(strategyKey, tradeType) {
-  return strategyKey === "TREND_FOLLOWING"
-    ? (TREND_FOLLOWING_TYPE_TF[tradeType] || TYPE_TF[tradeType])
-    : TYPE_TF[tradeType];
+  return resolveStrategyTimeframe(strategyKey, tradeType);
 }
 
 // Sprint 14: every umbrella runs all 3 trade types (Scalping/Intraday/Swing).
@@ -70,6 +65,25 @@ const MULTI_TYPE_STRATEGY_MAP = {
   ICT_STYLE_TRADING: ALL_THREE_TYPES,
   LIQUIDATION_SQUEEZE: ALL_THREE_TYPES,
 };
+
+/** Normalize an explicit FE/API trade-type selection without fail-open fallback. */
+function normalizeActiveTypes(rawActiveTypes) {
+  if (!Array.isArray(rawActiveTypes)) return null;
+  return [...new Set(rawActiveTypes.map(normalizeTradeType).filter(Boolean))];
+}
+
+/** Apply an explicit trade-type selection; invalid selections fail closed. */
+function filterActiveTypes(order, activeTypes, strategyKey) {
+  if (activeTypes == null) return order;
+  const filtered = order.filter((type) => activeTypes.includes(type));
+  if (!filtered.length) {
+    throw new Error(
+      `activeTypes did not match ${strategyKey}. `
+      + "Use one or more of: Scalping, Intraday, Swing.",
+    );
+  }
+  return filtered;
+}
 
 /** Per-run fetch window caps per TF — trims long presets/custom ranges so each job stays fast; cache extends backward across runs. Ops may override 5m/15m via BACKTEST_5M_MAX_DAYS / BACKTEST_15M_MAX_DAYS. */
 const TYPE_MAX_PERIOD = {
@@ -386,16 +400,9 @@ async function runBacktestJob(job, userId, opts) {
   const isAF = AF_SMC_KEYS.has(strategyKey);
   const multiTypeOrder = MULTI_TYPE_STRATEGY_MAP[strategyKey] || null;
 
-  const VALID_TYPES = new Set(["Scalping", "Intraday", "Swing"]);
-  const activeTypes = Array.isArray(parameters?.activeTypes)
-    ? parameters.activeTypes.filter((t) => VALID_TYPES.has(t))
-    : null;
+  const activeTypes = normalizeActiveTypes(parameters?.activeTypes);
   if (parameters && "activeTypes" in parameters) delete parameters.activeTypes;
-  const applyTypeFilter = (order) => {
-    if (!activeTypes?.length) return order;
-    const filtered = order.filter((t) => activeTypes.includes(t));
-    return filtered.length ? filtered : order;
-  };
+  const applyTypeFilter = (order) => filterActiveTypes(order, activeTypes, strategyKey);
 
   if ((isAF || multiTypeOrder) && !entryTfOverride) {
     const entryCandles = {};
@@ -493,7 +500,7 @@ async function runBacktestJob(job, userId, opts) {
     const btcEntryCandles = {};
     if (normalizeStrategyKey(strategyKey) === "STATISTICAL_ARBITRAGE" && sym.toUpperCase() !== "BTCUSDT") {
       for (const type of typeOrder) {
-        const tfs = TYPE_TF[type];
+        const tfs = timeframeForStrategy(strategyKey, type);
         btcEntryCandles[type] = await fetchSaBenchmarkEntryCandles(
           userId, tfs.entry, fetchOpts, abortSignal, job,
         );
@@ -742,6 +749,8 @@ module.exports = {
   TYPE_MAX_PERIOD,
   TYPE_MAX_BARS,
   MULTI_TYPE_STRATEGY_MAP,
+  normalizeActiveTypes,
+  filterActiveTypes,
   AF_SMC_KEYS,
   MAX_TOTAL_ENTRY_BARS,
   MAX_HEAP_USED_MB,

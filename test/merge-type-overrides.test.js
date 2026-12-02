@@ -142,7 +142,9 @@ describe("resolveBacktestStrategyDefaults — Sprint 23 VSA leg merge", () => {
     assert.equal(cfg.typeOverrides.Intraday.vsaSessionFilter, false);
     assert.equal(cfg.typeOverrides.Intraday.noTradeSessions, undefined);
     assert.equal(cfg.typeOverrides.Swing.vsaSwingLongOnly, true);
-    assert.equal(cfg.typeOverrides.Swing.vsaMinConfidenceSwing, 60);
+    // VSA Swing's calibrated confidence floor is 70; keep this assertion
+    // aligned with the strategyDefaults SSOT rather than the old 60 floor.
+    assert.equal(cfg.typeOverrides.Swing.vsaMinConfidenceSwing, 70);
   });
 
   test("full FOUNDRY AF merges VSA gates into SMC base without dropping smc knobs", () => {

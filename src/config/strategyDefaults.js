@@ -16,6 +16,7 @@ const {
   normalizeStrategyKey,
 } = require("./strategyKeyNormalizer");
 const { getHtfMode } = require("./htfMode");
+const { materializeRiskGeometry } = require("./strategyResearchConfig");
 
 /**
  * Per-leg ATR gate — absolute floors + Scalping adaptive (atrGateRelative).
@@ -1245,6 +1246,17 @@ STRATEGIES.LIQUIDATION_SQUEEZE = {
   },
 };
 
+// Materialize the effective ATR geometry once at the config boundary. This
+// keeps strategy classes backward-compatible while making every supported
+// leg explicit for live, dry-run, and backtest callers.
+for (const [strategyKey, strategyConfig] of Object.entries(STRATEGIES)) {
+  if (!strategyConfig?.typeOverrides) continue;
+  STRATEGIES[strategyKey] = {
+    ...strategyConfig,
+    typeOverrides: materializeRiskGeometry(strategyKey, strategyConfig.typeOverrides),
+  };
+}
+
 const DEFAULT_STRATEGY_KEY = "SMART_MONEY_CONCEPTS";
 
 /** Merge canonical engine defaults with umbrella-only overrides when key is an alias. */
@@ -1253,10 +1265,11 @@ function resolveStrategyDefaults(strategyKey) {
   const canonical = normalizeStrategyKey(raw);
   const engine = STRATEGIES[canonical] || STRATEGIES[DEFAULT_STRATEGY_KEY];
   const htfMode = getHtfMode(canonical);
-  if (raw !== canonical && STRATEGIES[raw]) {
-    return { ...engine, ...STRATEGIES[raw], htfMode };
-  }
-  return { ...engine, htfMode };
+  const resolved = raw !== canonical && STRATEGIES[raw]
+    ? { ...engine, ...STRATEGIES[raw] }
+    : { ...engine };
+  resolved.typeOverrides = materializeRiskGeometry(canonical, resolved.typeOverrides);
+  return { ...resolved, htfMode };
 }
 
 function getStrategy(overrideKey = null) {
