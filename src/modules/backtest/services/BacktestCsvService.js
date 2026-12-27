@@ -454,7 +454,7 @@ function mapBacktestTrade(trade, ctx, index) {
   };
 }
 
-function collectTradeRows(records, { adminFormat = true, timeZone = "UTC" } = {}) {
+function collectTradeRows(records, { timeZone = "UTC" } = {}) {
   const rows = [];
   for (const rec of records) {
     const trades = rec.trades_data || [];

@@ -20,23 +20,9 @@ const {
   checkSwingProximity,
   smaAt,
 } = require("./volumeAnalysisUtils");
-const VSA_DEFAULTS = Object.freeze({
-  minBars: 20,
-  volumeSmaPeriod: 20,
-  atrPeriod: 14,
-  wideSpreadMult: 1.3,
-  narrowSpreadMult: 0.7,
-  lowRelVol: 0.7,
-  highRelVol: 1.5,
-  mismatchSpreadMult: 0.5,
-  swingRadius: 5,
-  swingLeftLook: 5,
-  swingScanBars: 50,
-  mismatchConfidencePenalty: 0.25,
-});
+const { detectVSAPattern } = require("./vsaPattern");
 
 function detectVSAPatternLocal({ candle, relVol, spreadType, clv, swingType, config = {} }) {
-  const { detectVSAPattern } = require("./vsaEntry");
   return detectVSAPattern({ candle, relVol, spreadType, clv, swingType, config });
 }
 
@@ -317,18 +303,6 @@ function emaSeries(values, period, lastIdx) {
     ema = v * k + ema * (1 - k);
   }
   return ema;
-}
-
-function emaBodySeries(opens, closes, period, lastIdx) {
-  if (!closes || lastIdx < period) return { curr: null, prev: null };
-  const bodies = [];
-  for (let i = 0; i <= lastIdx; i++) {
-    const o = opens?.[i] ?? closes[i - 1] ?? closes[i];
-    bodies.push((closes[i] ?? 0) - (o ?? 0));
-  }
-  const curr = emaSeries(bodies, period, lastIdx);
-  const prev = lastIdx > period ? emaSeries(bodies, period, lastIdx - 1) : null;
-  return { curr, prev };
 }
 
 /**

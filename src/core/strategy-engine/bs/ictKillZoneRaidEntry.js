@@ -88,7 +88,6 @@ function detectLiquidityRaid(highs, lows, closes, volumes, volSMA, lastIdx, opts
   const h = highs[lastIdx];
   const l = lows[lastIdx];
   const c = closes[lastIdx];
-  const px = Math.max(Math.abs(c), 1e-12);
   const volNow = volumes?.[lastIdx] ?? 0;
   const vsma = Array.isArray(volSMA) ? (volSMA[lastIdx] ?? volSMA[lastIdx - 1]) : volSMA;
   const volOk = !(vsma > 0) || volNow >= vsma * volMult;

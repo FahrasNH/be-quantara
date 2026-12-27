@@ -174,10 +174,6 @@ class ShadowCollectionService {
    * }>}
    */
   static async checkPromotionReadiness() {
-    const totalRecs = await prisma.metaSelectorRecommendation.count({
-      where: { mode: "shadow" },
-    });
-
     const closedRecs = await prisma.metaSelectorRecommendation.count({
       where: {
         mode:          "shadow",

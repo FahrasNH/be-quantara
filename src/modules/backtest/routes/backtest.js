@@ -17,7 +17,6 @@ const GrokConfirmService = require("../../research/services/GrokConfirmService")
 const GrokConfirmBatchProcessor = require("../../research/services/GrokConfirmBatchProcessor");
 const GrokBacktestJobService = require("../../research/services/GrokBacktestJobService");
 const BacktestJobService = require("../services/BacktestJobService");
-const cfg = require("../../../config/env");
 const { symbolNotAllowedError } = require("../../../shared/constants/allowedSymbols");
 
 // Gen2 canonical engines for picker/list APIs (legacy aliases accepted at ingress via normalize).
@@ -124,27 +123,6 @@ function buildStrategyList() {
   });
 }
 
-function normalizeMetrics(stats) {
-  return {
-    totalReturn: stats.totalReturn,
-    grossReturn: stats.grossReturn,
-    winRate: stats.winRate,
-    maxDrawdown: stats.maxDrawdown,
-    profitFactor: stats.profitFactor,
-    sharpe: stats.sharpe,
-    totalTrades: stats.totalTrades,
-    finalCapital: stats.finalCapital,
-    totalFees: stats.totalFees,
-    wins: stats.wins,
-    losses: stats.losses,
-    riskReward: stats.riskReward,
-    roi_pct: parseFloat(stats.totalReturn) || 0,
-    win_rate_pct: parseFloat(stats.winRate) || 0,
-    max_drawdown_pct: parseFloat(stats.maxDrawdown) || 0,
-    profit_factor: parseFloat(stats.profitFactor) || 0,
-  };
-}
-
 /** Phase 3 — simplified server-side backtest using shared simulator.js */
 function runSimpleServerBacktest(candles, strategyKey, parameters = {}, options = {}) {
   const canonical = normalizeStrategyKey(strategyKey) || "MEAN_REVERSION";
@@ -232,7 +210,7 @@ module.exports = function createBacktestRouter(context) {
    */
   router.post("/strategies/import", asyncHandler(async (req, res) => {
     const { json, yaml, name, strategyKey = "ADAPTIVE_FUSION" } = req.body;
-    let parsed = null;
+    let parsed;
     if (json) {
       try {
         parsed = typeof json === "string" ? JSON.parse(json) : json;

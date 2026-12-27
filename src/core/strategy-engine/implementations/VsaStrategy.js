@@ -83,7 +83,7 @@ class VsaStrategy extends StrategyBase {
     ];
   }
 
-  canActivate(balance, htfTrend, volatility) {
+  canActivate(balance, _htfTrend, _volatility) {
     if (balance != null && balance < 10) {
       return { allowed: false, reason: "insufficient_balance" };
     }
@@ -154,7 +154,7 @@ class VsaStrategy extends StrategyBase {
     return { interval: "15m", higherTf: "1h", checkInterval: 60_000 };
   }
 
-  validateEntry(price, atr, volume, volSMA) {
+  validateEntry(price, atr, volume, _volSMA) {
     if (!volume || volume === 0) return { valid: false, reason: "missing_volume" };
     if (!atr || atr <= 0) return { valid: false, reason: "no_atr" };
     return { valid: true, reason: "ok" };

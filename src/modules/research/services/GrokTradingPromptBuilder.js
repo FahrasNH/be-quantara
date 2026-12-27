@@ -80,8 +80,6 @@ class GrokTradingPromptBuilder {
 
     const idx = lastIdx ?? (indicators?.closes?.length ? indicators.closes.length - 2 : 0);
     const closes = indicators?.closes || [];
-    const highs = indicators?.highs || [];
-    const lows = indicators?.lows || [];
 
     let ema20 = null;
     let macdVal = null;

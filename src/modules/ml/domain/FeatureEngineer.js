@@ -29,7 +29,6 @@ const VECTOR_DIM = 60;
 const REGIMES = ["trend_up", "trend_down", "ranging", "expansion", "compression", "high_vol", "low_vol", "other"];
 const PAIR_TIERS = ["LIQUID", "STABLE", "VOLATILE"];
 const STRATEGY_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
-const TRADE_TYPES = ["Scalping", "Swing"];
 
 /** Sprint 18 — exclude null-dense / heuristic fields from training feature extraction. */
 const EXCLUDED_FEATURES = [

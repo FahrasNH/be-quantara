@@ -52,7 +52,7 @@ function resolvePersistedStrategyKey({ strategyName, configKey, indicators } = {
     ind.strategy,
   ];
 
-  let { normalizeStrategyKey } = {};
+  let normalizeStrategyKey;
   try {
     ({ normalizeStrategyKey } = require("../../../config/strategies"));
   } catch {

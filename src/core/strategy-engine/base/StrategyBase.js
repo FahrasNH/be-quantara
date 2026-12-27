@@ -37,7 +37,7 @@ class StrategyBase {
    * @param {Object} marketConditions - { volatility, trend_strength, volume, etc }
    * @returns {number} 0-100 ranking score
    */
-  rankByMarketConditions(marketConditions = {}) {
+  rankByMarketConditions(_marketConditions = {}) {
     throw new Error(`${this.config.name}.rankByMarketConditions() not implemented`);
   }
 
@@ -50,7 +50,7 @@ class StrategyBase {
    * @param {number} volatility - Current volatility level
    * @returns {Object} { allowed: bool, reason: string }
    */
-  canActivate(balance, htfTrend, volatility) {
+  canActivate(_balance, _htfTrend, _volatility) {
     throw new Error(`${this.config.name}.canActivate() not implemented`);
   }
 
@@ -63,7 +63,7 @@ class StrategyBase {
    * @param {Object} config - Strategy configuration
    * @returns {string|null} "LONG" or "SHORT" or null (no signal)
    */
-  detectSignal(indicators, lastIdx, config = {}) {
+  detectSignal(indicators, lastIdx, _config = {}) {
     throw new Error(`${this.config.name}.detectSignal() not implemented`);
   }
 
@@ -97,7 +97,7 @@ class StrategyBase {
    * @param {number} volSMA - Volume SMA
    * @returns {Object} { valid: bool, reason: string }
    */
-  validateEntry(price, atr, volume, volSMA) {
+  validateEntry(_price, _atr, _volume, _volSMA) {
     throw new Error(`${this.config.name}.validateEntry() not implemented`);
   }
 
@@ -121,14 +121,14 @@ class StrategyBase {
    * Called before entry signal is executed
    * Return false to veto the trade
    */
-  onBeforeEntry(signal, price, atr) {
+  onBeforeEntry(_signal, _price, _atr) {
     return true;
   }
 
   /**
    * Called after trade exits
    */
-  onAfterExit(trade) {}
+  onAfterExit(_trade) {}
 
   /**
    * ─────────────────────────────────────────────

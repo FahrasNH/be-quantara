@@ -111,7 +111,7 @@ class TrendSurgeUmbrella extends UmbrellaStrategy {
     if (active.has("TREND_FOLLOWING")) {
       let signal = null;
       let confidence = 0;
-      let reason = "tf_no_signal";
+      let reason;
       try {
         signal = this._tf.detectSignal(indicators, lastIdx, config);
         const rawMeta = typeof this._tf.getLastSignalMeta === "function"
@@ -143,7 +143,7 @@ class TrendSurgeUmbrella extends UmbrellaStrategy {
     if (active.has("MARKET_STRUCTURE")) {
       let signal = null;
       let confidence = 0;
-      let reason = "ms_no_signal";
+      let reason;
       try {
         signal = this._ms.detectSignal(indicators, lastIdx, config);
         const rawMeta = this._ms.getLastSignalMeta() || {};
@@ -171,7 +171,7 @@ class TrendSurgeUmbrella extends UmbrellaStrategy {
     if (active.has("AUCTION_MARKET_THEORY")) {
       let signal = null;
       let confidence = 0;
-      let reason = "vp_no_signal";
+      let reason;
       try {
         signal = this._vp.detectSignal(indicators, lastIdx, config);
         const rawMeta = this._vp.getLastSignalMeta() || {};

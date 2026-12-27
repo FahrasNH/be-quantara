@@ -141,7 +141,7 @@ class AblationTest {
     }
   }
 
-  async _ragScore(trade, allTrades) {
+  async _ragScore(trade, _allTrades) {
     if (!this.similarTradeAdvisor) return 0.5;
     try {
       const entryContext  = trade.entryContext || trade;

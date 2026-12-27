@@ -1098,7 +1098,7 @@ class SmartMoneyConceptsStrategy extends StrategyBase {
    */
   _scoreSequence(indicators, lastIdx, ctx) {
     const { closes, highs, lows, volumes, volSMA } = indicators;
-    const { isLong, fvg, dispIdx, chochIdx, sweepIdx } = ctx;
+    const { isLong, fvg, dispIdx, sweepIdx } = ctx;
     let score = 40; // slightly lower base — quality bonuses must earn the rest
 
     // Sweep conviction: volume surge on the sweep bar
@@ -1132,7 +1132,7 @@ class SmartMoneyConceptsStrategy extends StrategyBase {
       atrPct = n > 0 ? (trSum / n) / (closes[lastIdx] || 1) : 0;
     }
 
-    let dispPts = 0;
+    let dispPts;
     const dispAtrMult = atrPct > 0 ? dRange / atrPct : dRange / 0.01;
     if (useAtrNorm && atrPct > 0) {
       // Peak ~1.8×ATR displacement; >3×ATR is chase → taper
@@ -1150,7 +1150,7 @@ class SmartMoneyConceptsStrategy extends StrategyBase {
     if (dispVolRatio < 1.2) score -= 12; // penalise weak-volume displacement
 
     // FVG size — moderate imbalance preferred; huge gaps = volatile traps
-    let fvgPts = 0;
+    let fvgPts;
     const fvgSize = fvg.size || 0;
     const fvgAtrMult = atrPct > 0 ? fvgSize / atrPct : fvgSize / 0.005;
     if (useAtrNorm && atrPct > 0) {
@@ -1287,7 +1287,7 @@ class SmartMoneyConceptsStrategy extends StrategyBase {
   // Confidence scoring
   // ─────────────────────────────────────────────────────────────────────────────
 
-  _buildConfidenceContext(indicators, lastIdx, config, extraState = {}) {
+  _buildConfidenceContext(indicators, lastIdx, config, _extraState = {}) {
     const { closes, highs, lows, volumes, volSMA, emaFast, emaSlow } = indicators;
     const opens = indicators.opens;
     const lookback = config.vwapLookback ?? 14;
@@ -1486,7 +1486,7 @@ class SmartMoneyConceptsStrategy extends StrategyBase {
     return false;
   }
 
-  _detect5mChocH(indicators, lastIdx, config) {
+  _detect5mChocH(indicators, lastIdx, _config) {
 
     // Scalping entries are noisy (wick sweeps), but real reversals have swing
     // structure: supply level (swing high) above entry that price breaks below.
@@ -1656,7 +1656,7 @@ class SmartMoneyConceptsStrategy extends StrategyBase {
 
 
   // Requires sequential candle structure (2+ consecutive candles), not just a single wick
-  _detect5mMultiChoCH(indicators, lastIdx, config = {}) {
+  _detect5mMultiChoCH(indicators, lastIdx, _config = {}) {
     const { closes, highs, lows } = indicators;
     if (!closes || !highs || !lows || lastIdx < 5) return false;
 
@@ -1768,7 +1768,6 @@ class SmartMoneyConceptsStrategy extends StrategyBase {
   detectSignalMulti(indicators, lastIdx, config = {}) {
     config = normalizeSmcParams(config);
     const { closes, highs, lows, volumes, volSMA, emaFast, emaSlow } = indicators;
-    const opens = indicators.opens;
     const htfTrend = config.htfTrend ?? null;
     const enabled  = config.enabledComponents ?? config.smcEnabledComponents ?? ["Scalping", "Intraday", "Swing"];
     const typeOverrides = config.typeOverrides || {};

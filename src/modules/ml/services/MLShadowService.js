@@ -168,7 +168,6 @@ class MLShadowService {
     }
 
     const labels  = logs.map((l) => l.actualOutcome === "win" ? 1 : 0);
-    const scores  = logs.map((l) => l.pWin);
     const predWin = logs.map((l) => l.prediction === "win" ? 1 : 0);
 
     // Confusion matrix
@@ -287,14 +286,13 @@ class MLShadowService {
     const auc = this.computeAUC(logs);
 
     // Accuracy = (TP + TN) / total
-    let tp = 0, fp = 0, tn = 0, fn = 0;
+    let tp = 0, fp = 0, tn = 0;
     for (const log of logs) {
       const pred   = log.prediction === "win" ? 1 : 0;
       const actual = log.actualOutcome === "win" ? 1 : 0;
       if (pred === 1 && actual === 1) tp++;
       else if (pred === 1 && actual === 0) fp++;
       else if (pred === 0 && actual === 0) tn++;
-      else fn++;
     }
 
     const accuracy  = (tp + tn) / tradeCount;

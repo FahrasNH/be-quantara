@@ -207,7 +207,6 @@ class AuthService {
       let matched = null;
       for (const s of sessions) {
         if (!s.refreshTokenHash) continue;
-        // eslint-disable-next-line no-await-in-loop
         if (await bcrypt.compare(refreshToken, s.refreshTokenHash)) {
           matched = s;
           break;
@@ -327,7 +326,6 @@ class AuthService {
 
     let matched = null;
     for (const candidate of candidates) {
-      // eslint-disable-next-line no-await-in-loop
       if (await bcrypt.compare(rawToken, candidate.tokenHash)) {
         matched = candidate;
         break;

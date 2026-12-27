@@ -14,7 +14,6 @@ const BotEngine = require("../application/BotEngine");
 const AdaptiveStrategyEngine = require("../application/AdaptiveStrategyEngine");
 const MultiStrategyCoordinator = require("../application/MultiStrategyCoordinator");
 const AccountCoordinator = require("#modules/trading/domain/AccountCoordinator.js");
-const { getStrategy } = require("#config/strategyDefaults.js");
 const { ingressNormalizeStrategyKey } = require("#config/strategyKeyNormalizer.js");
 const {
   resolveDryRunStrategies,
@@ -349,7 +348,7 @@ function createBotInstance(userId, symbol, configOverrides = {}) {
  * @returns {Promise<number>} leverage tier (1–5)
  */
 async function getAdaptiveLeverage(dryRun, exchangeType, apiKey, apiSecret, passphrase) {
-  let equity = 0;
+  let equity;
 
   if (dryRun) {
     // Dry run: gunakan virtual balance dari env (default $1000)
@@ -912,7 +911,7 @@ async function _resumeOneBotAttempt(bot, prisma) {
 
   const useMulti = MULTI_STRATEGY_ENABLED && strategies && strategies.length > 0;
 
-  let accountOpenCap = 0;
+  let accountOpenCap;
   try {
     accountOpenCap = getMaxConcurrentPositions(await getUserTier(bot.userId));
     getCoordinator(bot.userId).setMaxAccountOpenPositions(accountOpenCap);
@@ -1148,6 +1147,7 @@ db.init()
   })
   .catch((err) => {
     console.error("[STARTUP] Gagal inisialisasi database:", err.message);
+    // eslint-disable-next-line no-process-exit -- failed bootstrap must terminate the process
     process.exit(1);
   });
 
@@ -1161,6 +1161,7 @@ process.on("SIGTERM", async () => {
   } catch { /* optional */ }
   server.close(async () => {
     await db.close();
+    // eslint-disable-next-line no-process-exit -- graceful SIGTERM shutdown
     process.exit(0);
   });
 });

@@ -45,35 +45,14 @@ function logit(p) {
 
 function computeAUC(labels, scores) {
   if (labels.length === 0) return 0.5;
-  // Rank-based AUC (Mann-Whitney U)
-  const pairs = labels.map((y, i) => ({ y, s: scores[i] })).sort((a, b) => b.s - a.s);
-  let tp = 0, fp = 0, tpPrev = 0, fpPrev = 0, auc = 0;
   const pos = labels.filter(Boolean).length;
   const neg = labels.length - pos;
   if (pos === 0 || neg === 0) return 0.5;
 
-  for (const { y } of pairs) {
-    if (y) tp++; else fp++;
-  }
-  // Trapezoidal
-  let cumTp = 0, cumFp = 0;
-  auc = 0;
-  tpPrev = 0; fpPrev = 0;
-  const sorted = labels.map((y, i) => ({ y, s: scores[i] })).sort((a, b) => b.s - a.s);
-  const thresholds = [...new Set(sorted.map((p) => p.s))];
-
-  for (const thresh of thresholds) {
-    cumTp = 0; cumFp = 0;
-    for (const { y, s } of sorted) {
-      if (s >= thresh) { if (y) cumTp++; else cumFp++; }
-    }
-    const tpr = cumTp / pos;
-    const fpr = cumFp / neg;
-    auc += (fpr - fpPrev / neg) * (tpr + tpPrev / pos) / 2;
-    tpPrev = cumTp; fpPrev = cumFp;
-  }
-  // Simpler trapezoidal implementation
-  const sortedByScore = sorted.slice().sort((a, b) => a.s - b.s);
+  // Trapezoidal ROC integration over score thresholds.
+  const sortedByScore = labels
+    .map((y, i) => ({ y, s: scores[i] }))
+    .sort((a, b) => a.s - b.s);
   let aucVal = 0, cumPos = 0, cumNeg = 0;
   let prevFpr = 0, prevTpr = 0;
   for (let i = sortedByScore.length - 1; i >= 0; i--) {

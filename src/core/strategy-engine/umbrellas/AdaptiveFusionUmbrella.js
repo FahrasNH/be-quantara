@@ -200,7 +200,7 @@ class AdaptiveFusionUmbrella extends UmbrellaStrategy {
     }
 
     if (active.has("WYCKOFF") || active.has("WYCKOFF")) {
-      let wyResult = { vote: "NEUTRAL", confidence: 0, reason: "unevaluated" };
+      let wyResult;
       try {
         wyResult = this._wyckoff.evaluate(indicators, lastIdx, config);
       } catch (err) {
@@ -215,7 +215,7 @@ class AdaptiveFusionUmbrella extends UmbrellaStrategy {
     }
 
     if (active.has("VOLUME_SPREAD_ANALYSIS") || active.has("VSA")) {
-      let vsaResult = { vote: "NEUTRAL", confidence: 0, reason: "unevaluated" };
+      let vsaResult;
       try {
         vsaResult = this._vsa.evaluate(indicators, lastIdx, config);
       } catch (err) {
@@ -265,7 +265,7 @@ class AdaptiveFusionUmbrella extends UmbrellaStrategy {
     if (active.has("SMART_MONEY_CONCEPTS")) {
       let signal = null;
       let confidence = 0;
-      let reason = "smc_no_signal";
+      let reason;
       try {
         if (!smcMulti && typeof this._smc.detectSignalMulti === "function") {
           smcMulti = this._smc.detectSignalMulti(indicators, lastIdx, config);
@@ -311,7 +311,7 @@ class AdaptiveFusionUmbrella extends UmbrellaStrategy {
     if (active.has("WYCKOFF")) {
       let signal = null;
       let confidence = 0;
-      let reason = "wyckoff_no_signal";
+      let reason;
       try {
         const result = this._wyckoff.evaluate(indicators, lastIdx, config);
         signal = result.vote === "LONG" || result.vote === "SHORT" ? result.vote : null;
@@ -340,7 +340,7 @@ class AdaptiveFusionUmbrella extends UmbrellaStrategy {
     if (active.has("VOLUME_SPREAD_ANALYSIS")) {
       let signal = null;
       let confidence = 0;
-      let reason = "vsa_no_signal";
+      let reason;
       try {
         const result = this._vsa.evaluate(indicators, lastIdx, config);
         signal = result.vote === "LONG" || result.vote === "SHORT" ? result.vote : null;

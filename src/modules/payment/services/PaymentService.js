@@ -395,7 +395,7 @@ async function grantSubscription(payment, ip = null) {
 // data logged).
 function redactNotification(n) {
   if (!n || typeof n !== "object") return {};
-  const { signature_key, ...rest } = n; // drop the signature secret-derived value
+  const { signature_key: _signature_key, ...rest } = n; // drop the signature secret-derived value
   return rest;
 }
 

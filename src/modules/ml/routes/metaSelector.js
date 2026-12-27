@@ -24,7 +24,11 @@ const express = require("express");
 const { superAdminGuard } = require("../../../shared/middleware/adminGuard");
 const { requireFeature } = require("../../../shared/middleware/subscriptionGuard");
 const metaSelector           = require("../../../core/research-engine/MetaSelectorEngine");
+const StrategyPerformanceService = require("../../analytics/services/StrategyPerformanceService");
 const ShadowCollectionService = require("../services/ShadowCollectionService");
+
+// Core engine is pure: inject the DB-backed performance service from the module layer.
+metaSelector.setPerformanceService(StrategyPerformanceService);
 const { notifyInfo }         = require("../../../infrastructure/notifications/TelegramNotifier");
 const prisma                 = require("../../../infrastructure/db/prismaClient");
 

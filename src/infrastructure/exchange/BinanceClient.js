@@ -214,8 +214,7 @@ class BinanceClient extends CcxtFuturesClient {
 
     // ── 2. Withdrawal permission (sapi / SPOT domain) — security check ────────
     const truthy = (v) => v === true || v === "true" || v === 1 || v === "1";
-    let restrictions = null;
-    let withdrawalCheckSkipped = null;
+    let restrictions;
 
     try {
       const fetchRestrictions = this.exchange.sapiGetAccountApiRestrictions;
@@ -228,7 +227,7 @@ class BinanceClient extends CcxtFuturesClient {
       // failure must NOT block onboarding. Surface it instead of hiding it: the
       // caller audits `withdrawalCheckSkipped` so a skipped security check is
       // never silent.
-      withdrawalCheckSkipped = BinanceClient.diagnoseError(err).message;
+      const withdrawalCheckSkipped = BinanceClient.diagnoseError(err).message;
       log.warn(`[Binance validate] Withdrawal check dilewati — ${withdrawalCheckSkipped}`);
       return { ok: true, futures: true, withdrawal: null, withdrawalCheckSkipped };
     }

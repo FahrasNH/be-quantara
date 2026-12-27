@@ -6,7 +6,6 @@
  */
 
 const CITATION_RE = /\[([^\]]+)\]/g;
-const PERCENT_RE = /(\d+(?:\.\d+)?)\s*%/g;
 const WR_RE = /(?:win\s*rate|WR)\s*(?:=|:|is|of)?\s*(\d+(?:\.\d+)?)\s*%/gi;
 
 class GroundingValidator {

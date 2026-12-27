@@ -286,9 +286,11 @@ module.exports.runStandalone = async function runStandalone(opts = {}) {
   try {
     const result = await instance.run(opts);
     console.log("[WalkForwardJob] Standalone result:", JSON.stringify(result, null, 2));
+    // eslint-disable-next-line no-process-exit -- standalone CLI entry point
     process.exit(0);
   } catch (err) {
     console.error("[WalkForwardJob] Standalone failed:", err.message);
+    // eslint-disable-next-line no-process-exit -- standalone CLI entry point
     process.exit(1);
   }
 };

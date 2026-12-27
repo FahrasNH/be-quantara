@@ -5,7 +5,8 @@
 // Import canUseStrategy() wherever strategy access must be verified.
 // ─────────────────────────────────────────────
 
-const { canUseStrategy, getTierConfig, migrateLegacyTier } = require("../../../core/risk-engine/tierConfig");
+const { canUseStrategy, getTierConfig } = require("../../../core/risk-engine/tierConfig");
+const { getActiveSubscription, getUserTier } = require("./userTier");
 // Sumber kebenaran strategi yang belum boleh live (single source of truth).
 const { DRY_RUN_ONLY_STRATEGIES } = require("../../../shared/middleware/strategyGuard");
 const {
@@ -20,9 +21,6 @@ const { DRY_RUN_COMPONENT_STRATEGIES } = require("../../../config/dryRunNewsStra
  * explicitly to false only when a tier-limited dry-run is needed for testing.
  */
 const DRY_RUN_ALL_STRATEGIES = process.env.DRY_RUN_ALL_STRATEGIES !== "false";
-
-// PrismaClient bersama (satu instance untuk seluruh proses) — lihat prismaClient.js
-const prisma = require("../../../infrastructure/db/prismaClient");
 
 /**
  * Apakah strategi sudah siap untuk LIVE trading (bukan dry-run-only)?
@@ -74,49 +72,6 @@ function resolveExecutionStrategies(tier, mode) {
   return DRY_RUN_ALL_STRATEGIES
     ? getAllDryRunComponentPool()
     : getComponentPoolUpToTier(tier);
-}
-
-/**
- * Fetch user's current tier from DB.
- * Falls back to migrating the legacy balanceTier field if tier is unset.
- * @param {string} userId
- * @returns {Promise<string>} tier key e.g. "FOUNDRY"
- */
-async function getUserTier(userId) {
-  // Sprint 5 (PAY-07): an active, non-expired Subscription is the authoritative
-  // tier. The legacy UserStrategy.tier is kept in sync by PaymentService on
-  // grant, but the Subscription is the source of truth (and carries expiry).
-  const activeSub = await getActiveSubscription(userId);
-  if (activeSub) return activeSub.tier;
-
-  // Once a user has entered the paid system (any Subscription row), it is
-  // authoritative: no active sub → they drop to the free base tier. This makes
-  // expiry/cancellation actually revoke access (PAY-07) instead of leaving the
-  // synced legacy UserStrategy.tier granting the old paid tier forever.
-  const hadSub = await prisma.subscription.count({ where: { userId } });
-  if (hadSub > 0) return "FOUNDRY";
-
-  const record = await prisma.userStrategy.findUnique({
-    where:  { userId },
-    select: { tier: true, balanceTier: true },
-  });
-
-  if (!record) return "FOUNDRY";
-
-  // If tier is already set (non-default), return it
-  if (record.tier && record.tier !== "FOUNDRY") return record.tier;
-
-  // Migrate legacy balanceTier on first access
-  if (record.balanceTier && record.balanceTier !== "C") {
-    const migrated = migrateLegacyTier(record.balanceTier);
-    await prisma.userStrategy.update({
-      where: { userId },
-      data:  { tier: migrated },
-    });
-    return migrated;
-  }
-
-  return record.tier ?? "FOUNDRY";
 }
 
 /**
@@ -253,31 +208,6 @@ async function getTierStrategies(userId, mode = "dry") {
   const tier = await getUserTier(userId);
   const raw = resolveExecutionStrategies(tier, mode);
   return filterStrategiesByMode(raw, mode);
-}
-
-/**
- * Return the user's currently-active subscription, or null. "Active" =
- * status ACTIVE && endDate in the future. Lazily expires a stale ACTIVE row it
- * encounters (defensive — a cron could also do this) so entitlement never
- * over-grants past endDate.
- *
- * @param {string} userId
- * @returns {Promise<{ id, tier, status, billingCycle, startDate, endDate }|null>}
- */
-async function getActiveSubscription(userId) {
-  const sub = await prisma.subscription.findFirst({
-    where:   { userId, status: "ACTIVE" },
-    orderBy: { endDate: "desc" },
-    select:  { id: true, tier: true, status: true, billingCycle: true, startDate: true, endDate: true },
-  });
-  if (!sub) return null;
-
-  if (sub.endDate && new Date(sub.endDate).getTime() <= Date.now()) {
-    // Expired but not yet swept — flip it and treat as no active sub.
-    await prisma.subscription.update({ where: { id: sub.id }, data: { status: "EXPIRED" } }).catch(() => {});
-    return null;
-  }
-  return sub;
 }
 
 module.exports = {

@@ -94,7 +94,6 @@ class TradeFeatureCollector {
   async captureEntryFeatures(ctx) {
     try {
       const {
-        symbol,
         strategyKey,
         indicators     = {},
         htfIndicators  = {},
@@ -178,7 +177,6 @@ class TradeFeatureCollector {
       const {
         exitReason  = "manual",
         exitPrice   = 0,
-        entryPrice  = 0,
         enteredAt,
         pnlPct      = 0,
         pnlUsd      = 0,

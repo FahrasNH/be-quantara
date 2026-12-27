@@ -4,7 +4,6 @@
  */
 
 const os = require("os");
-const { performance } = require("perf_hooks");
 
 class HealthChecker {
   constructor(options = {}) {

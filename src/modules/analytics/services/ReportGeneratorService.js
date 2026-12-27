@@ -78,7 +78,7 @@ class ReportGeneratorService {
    * Generate HTML report template
    */
   static _generateHTMLReport(data, options = {}) {
-    const { include_charts = true, include_trade_details = true } = options;
+    const { include_trade_details = true } = options;
 
     const metricsTable = Object.entries(data.metrics)
       .map(
@@ -303,14 +303,13 @@ class ReportGeneratorService {
   /**
    * Send laporan via email
    */
-  static async sendReportEmail(symbol, backtest_id = null, email = null, options = {}) {
+  static async sendReportEmail(symbol, backtest_id = null, email = null, _options = {}) {
     if (!email) {
       throw new Error("Email address is required");
     }
 
     try {
-      const data = await this._getReportData(symbol, backtest_id);
-      const htmlContent = this._generateHTMLReport(data, options);
+      await this._getReportData(symbol, backtest_id);
 
       // TODO: Integrate dengan email service (nodemailer, SendGrid, etc)
       // Untuk sekarang, cukup log dan return success message

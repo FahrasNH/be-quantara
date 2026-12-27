@@ -16,7 +16,7 @@ const safeInt = (val, def = 0) => {
   return Number.isFinite(n) ? n : def;
 };
 
-module.exports = function createMarketRouter({ sharedClient, bots, getBot, SYMBOLS_LIST }) {
+module.exports = function createMarketRouter({ sharedClient, bots: _bots, getBot, SYMBOLS_LIST }) {
   const router = Router();
 
   // ── Daftar simbol perpetual dari exchange yang terhubung user ──────────────

@@ -349,7 +349,6 @@ function extractAfWyckoffEnrichment(meta) {
     }
   }
   const event = spring.detected ? spring : (upthrust.detected ? upthrust : null);
-  const atr = _num(meta.atr ?? range.atr);
   const fakeDepth = meta.wyFakeBreakDepthAtr != null
     ? _num(meta.wyFakeBreakDepthAtr)
     : _num(event?.depthAtr ?? event?.penetrationAtr);

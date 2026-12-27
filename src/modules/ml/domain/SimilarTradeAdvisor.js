@@ -113,7 +113,7 @@ class SimilarTradeAdvisor {
    * @returns {object}
    */
   formatCard(analysis) {
-    const { similarCount, winRate, avgPnlPct, confidence, message, warning } = analysis;
+    const { similarCount, winRate, avgPnlPct, confidence, warning } = analysis;
     const icon = confidence === "high" ? "strong" : confidence === "medium" ? "moderate" : "weak";
     return {
       ...analysis,

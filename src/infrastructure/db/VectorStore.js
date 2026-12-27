@@ -10,7 +10,7 @@
  *   prisma/migrations/20260709060000_add_pgvector/migration.sql
  */
 
-const { toSql, fromSql } = require("pgvector");
+const { toSql } = require("pgvector");
 
 const VECTOR_DIM = 60;
 
@@ -67,11 +67,13 @@ class VectorStore {
   _buildFilterClause(filters = {}, paramOffset = 1) {
     const conditions = [];
     const params = [];
-    let idx = paramOffset;
+    // Parameter index always tracks how many values have been pushed, so a
+    // filter can never drift out of sync with its placeholder.
+    const nextIndex = () => paramOffset + params.length;
 
     if (filters.regime) {
       params.push(filters.regime);
-      conditions.push(`metadata->>'regime' = $${idx++}`);
+      conditions.push(`metadata->>'regime' = $${nextIndex()}`);
     }
     if (filters.strategyKey) {
       const keys = Array.isArray(filters.strategyKey)
@@ -79,23 +81,23 @@ class VectorStore {
         : [filters.strategyKey];
       if (keys.length === 1) {
         params.push(keys[0]);
-        conditions.push(`metadata->>'strategyKey' = $${idx++}`);
+        conditions.push(`metadata->>'strategyKey' = $${nextIndex()}`);
       } else if (keys.length > 1) {
         params.push(keys);
-        conditions.push(`metadata->>'strategyKey' = ANY($${idx++}::text[])`);
+        conditions.push(`metadata->>'strategyKey' = ANY($${nextIndex()}::text[])`);
       }
     }
     if (filters.symbol) {
       params.push(filters.symbol);
-      conditions.push(`metadata->>'symbol' = $${idx++}`);
+      conditions.push(`metadata->>'symbol' = $${nextIndex()}`);
     }
     if (filters.outcome) {
       params.push(filters.outcome);
-      conditions.push(`metadata->>'outcome' = $${idx++}`);
+      conditions.push(`metadata->>'outcome' = $${nextIndex()}`);
     }
     if (filters.beforeDate) {
       params.push(filters.beforeDate);
-      conditions.push(`(metadata->>'timestamp')::timestamptz < $${idx++}::timestamptz`);
+      conditions.push(`(metadata->>'timestamp')::timestamptz < $${nextIndex()}::timestamptz`);
     }
 
     return { conditions, params };

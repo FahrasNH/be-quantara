@@ -262,7 +262,7 @@ class BreakoutTradingStrategy extends StrategyBase {
     return this.clamp(score, 0, 100);
   }
 
-  canActivate(balance, htfTrend, volatility) {
+  canActivate(balance, _htfTrend, _volatility) {
     if (balance < this.config.minCapital) {
       return {
         allowed: false,

@@ -5,7 +5,7 @@
 const cfg = require("../../../config/env");
 const XaiClient = require("../../../infrastructure/xai/XaiClient");
 const GrokConfirmPromptBuilder = require("./GrokConfirmPromptBuilder");
-const { getUserTier } = require("../../users/services/entitlement");
+const { getUserTier } = require("../../users/services/userTier");
 const { TIER_ORDER } = require("../../../core/risk-engine/tierConfig");
 const { persistAiTradeInteraction } = require("../../../infrastructure/db/aiTradeInteractionRepository");
 
@@ -240,7 +240,7 @@ class GrokConfirmService {
   /**
    * Re-validasi R:R setelah TP adjust.
    */
-  static validateRiskReward({ side, price, slPrice, tpPrice, minRiskReward = 1.2 }) {
+  static validateRiskReward({ price, slPrice, tpPrice, minRiskReward = 1.2 }) {
     const slDist = Math.abs(price - slPrice);
     const tpDist = Math.abs(tpPrice - price);
     if (slDist <= 0) return { valid: false, riskReward: 0 };
@@ -343,7 +343,6 @@ class GrokConfirmService {
       tpReasoning: confirm.tp_reasoning || "",
       confidence: confirm.confidence ?? 0,
       tpConfidence: confirm.tp_confidence ?? 0,
-      tpMode: confirm.tp_mode ?? "full",
       tpModeConfidence: confirm.tp_mode_confidence ?? 0,
       failOpen: false,
     };

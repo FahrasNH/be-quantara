@@ -2035,7 +2035,7 @@ async function _applyRagGate(trades, ctx = {}, opts = {}) {
   const hasModel = !!wp.model;
   // Pre-check: no model and empty/unavailable vector store → still run fail-open
   // path so ragStats are honest (skipped/failOpen/ineffective), without inventing filters.
-  let vectorLikelyEmpty = false;
+  let vectorLikelyEmpty;
   try {
     const available = await vs.checkAvailability();
     if (!available) {
@@ -2469,7 +2469,6 @@ async function runTripleTypeBacktest(opts = {}) {
   const cfg = mergeBacktestCfg(base, opts.config, feeModel);
   const requestedTpMode = getExplicitTpMode(opts.config);
   const feeRate = feeModel.feeRate;
-  const slip    = enableSlippage ? (cfg.slippagePct ?? DEFAULT_SLIPPAGE) : 0;
 
   // opts.typeOrder: Advance-config subset (e.g. ["Swing"]); risk weights normalize
   // over the ACTIVE types only, so a single active type gets the full combined cap.
@@ -2721,7 +2720,7 @@ async function runRealBacktest(opts = {}) {
     entryCandles = [],
     htfCandles = null,
     strategyKey = "ADAPTIVE_FUSION",
-    capital: startCapital = 1000,
+    capital: _startCapital = 1000,
     enableFees = true,
     enableSlippage = false,
   } = opts;
@@ -3001,7 +3000,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   const atrRelMin = legAtrOv.atrRelMin ?? cfg.atrRelMin ?? 0.4;
   const atrRelMax = legAtrOv.atrRelMax ?? cfg.atrRelMax ?? 4.0;
   const cooldownMs = (cfg.cooldownAfterLoss ?? 0) * 60000;
-  const riskPerTrade = cfg.riskPerTrade ?? 0.01;
   const higherTf = cfg.higherTf ?? null;
 
   const warmup = Math.max(cfg.emaSlow ?? 21, cfg.atrPeriod ?? 14, 30) + 2;
@@ -3589,7 +3587,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       || (TRADE_LEG_NAMES.has(meta?.component) ? meta.component : null)
       || cfg.tradeType
       || null;
-    let slDist, tpDist, component = "B", marketCond = null, plannedRR = null, confidence = null;
+    let slDist, tpDist, component = "B", marketCond = null, plannedRR, confidence = null;
     const pairSlMult = cfg.pairSlMultiplier || 1; // STABLE/VOLATILE tier adjustment
     let brEnrich = {};
     let mlEnrich = {};

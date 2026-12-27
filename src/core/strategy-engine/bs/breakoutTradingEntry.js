@@ -229,7 +229,6 @@ function checkRetestEntry(closes, direction, breakoutLevel, lows = null, highs =
 
 function scoreConfidence({
   squeezeWidthPct,
-  avgPriorWidthPct,
   volumeRatio,
   rejectionWickPct,
   barsSinceBreakout,

@@ -44,7 +44,7 @@ class ConservativeBacktestEngine {
    * @param {boolean} [options.verbose=false]
    * @returns {Promise<{ results, metrics, ragUsed }>}
    */
-  async runBacktest(trades, options = {}) {
+  async runBacktest(trades, _options = {}) {
     if (!Array.isArray(trades) || trades.length === 0) {
       return { results: [], metrics: this._emptyMetrics(), ragUsed: false };
     }

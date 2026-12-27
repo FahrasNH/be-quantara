@@ -189,13 +189,13 @@ function enforceSizeCap() {
   const others = entries.filter((e) => !e.f.endsWith(".sql.gz")).sort((a, b) => a.mtime - b.mtime);
   const purgeOrder = [...dumps, ...others];
 
-  let kept = 0, deleted = 0;
+  let deleted = 0;
   log(`[SizeCap] ⚠ ${gb(total)}GB > cap ${MAX_DIR_GB}GB — memangkas dump tertua`);
   for (const e of purgeOrder) {
     if (total <= capBytes) break;
     // Selalu sisakan KEEP_MIN dump terbaru sebagai restore point.
     const remainingDumps = purgeOrder.filter((x) => x.f.endsWith(".sql.gz")).length - deleted;
-    if (e.f.endsWith(".sql.gz") && remainingDumps <= KEEP_MIN) { kept++; continue; }
+    if (e.f.endsWith(".sql.gz") && remainingDumps <= KEEP_MIN) continue;
     try {
       fs.unlinkSync(e.fp);
       total -= e.size;

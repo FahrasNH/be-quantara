@@ -15,7 +15,6 @@
 "use strict";
 
 const prisma   = require("../../../infrastructure/db/prismaClient");
-const telegram = require("../../../infrastructure/notifications/TelegramNotifier");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Statistical helpers

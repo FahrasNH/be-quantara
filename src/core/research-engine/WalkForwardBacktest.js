@@ -59,7 +59,6 @@ class WalkForwardBacktest {
     const lastDate  = new Date(sorted[sorted.length - 1].entryAt || sorted[sorted.length - 1].createdAt);
 
     const totalSpan   = lastDate - firstDate; // ms
-    const windowSpanMs = (trainDays + testDays) * 86400000;
 
     // Spread windows over available data
     const windowResults = [];

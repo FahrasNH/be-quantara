@@ -3,7 +3,6 @@
  */
 
 const StrategyBase = require("../base/StrategyBase");
-const GrokTradingService = require("../../../server/services/GrokTradingService");
 
 class GrokAiTradingStrategy extends StrategyBase {
   constructor(config = {}) {
@@ -18,18 +17,12 @@ class GrokAiTradingStrategy extends StrategyBase {
   }
 
   /**
-   * Sync stub — BotEngine memakai path khusus _tickGrokAi().
+   * Sync stub — the live/backtest Grok call path is owned by the module layer
+   * (BotEngine._tickGrokAi → GrokTradingService). This strategy instance only
+   * carries the key/risk/timeframe metadata for the registry.
    */
   detectSignal() {
     return null;
-  }
-
-  async detectSignalAsync(ctx) {
-    const decision = await GrokTradingService.requestTradeDecision(ctx);
-    this._lastDecision = decision;
-    const minEntry = ctx.minConfidenceEntry ?? 8;
-    if (!decision || !decision.entryAllowed || decision.confidence < minEntry) return null;
-    return decision.side;
   }
 
   getLastDecision() {

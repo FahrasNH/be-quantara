@@ -115,7 +115,7 @@ class WyckoffStrategy extends StrategyBase {
     ];
   }
 
-  canActivate(balance, htfTrend, volatility) {
+  canActivate(balance, htfTrend, _volatility) {
     if (balance != null && balance < 10) {
       return { allowed: false, reason: "insufficient_balance" };
     }

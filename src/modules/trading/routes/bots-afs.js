@@ -1,7 +1,7 @@
 // Updated bots-afs.js to use passed-in helper functions and support userId filtering
 
 module.exports = function createBotsRouter(helpers) {
-  const { getBot, getAllBots, createBotInstance, createMultiStrategyInstance, removeBotInstance, sharedClient, getCoordinator, acquireStartLock } = helpers;
+  const { getBot, createBotInstance, createMultiStrategyInstance, removeBotInstance, sharedClient, getCoordinator, acquireStartLock } = helpers;
   // Fallback no-op lock bila helper tidak di-inject (mis. unit test router lama).
   const _acquireStartLock = typeof acquireStartLock === "function"
     ? acquireStartLock
@@ -19,7 +19,6 @@ module.exports = function createBotsRouter(helpers) {
   // PrismaClient bersama (satu instance untuk seluruh proses) — lihat prismaClient.js
   const prisma = require("../../../infrastructure/db/prismaClient");
   const AuthService = require("../../auth/services/AuthService");
-  const { decrypt, isEncrypted } = require("../../../infrastructure/security/crypto");
   const { getUserBotLogs, deleteUserBotLogs } = require("../../../infrastructure/db/botLogRepository");
   const { assertStrategyAllowed, getStrategyEntitlements, getTierStrategies, getUserTier, shouldAutoEnableGrokConfirm, getGrokConfirmEntitlement } = require("../../users/services/entitlement");
   // Cap account-wide posisi terbuka per-tier (fix meter "8/4").
@@ -32,7 +31,6 @@ module.exports = function createBotsRouter(helpers) {
   } = require("../../../config/dryRunNewsStrategy");
   const { mergeBotStartOverrides } = require("../services/botConfigMerge");
   const db = require("../../../infrastructure/db/database");
-  const envCfg = require("../../../config/env");
 
   // Feature flag: Auto Multi-Strategy Execution per Coin. Default ON untuk staging
   // dry-run (TASK 4.3), OFF di production via MULTI_STRATEGY_ENABLED=false.
@@ -50,12 +48,6 @@ module.exports = function createBotsRouter(helpers) {
   const botOpLock = createBotOpLock();
   // PAIR-TIER-05: pair classification for strategy override + VOLATILE guard
   const { pairClassifier } = require("../../../infrastructure/classification/PairClassifier");
-
-  // Decrypt value dari DB (toleran terhadap plaintext lama)
-  function safeDecrypt(value) {
-    if (!value) return null;
-    return isEncrypted(value) ? decrypt(value) : value;
-  }
 
   /** Mirror BotEngine.getState() — unrealized PnL per posisi dari mark price. */
   function calcPositionUnrealizedPL(position, markPrice) {

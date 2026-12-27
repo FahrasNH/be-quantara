@@ -294,7 +294,7 @@ class BitgetCCXTClient {
     return 0;
   }
 
-  async getPositions(symbol, productType = "umcbl") {
+  async getPositions(symbol, _productType = "umcbl") {
     try {
       let marketSymbol = symbol;
       if (!marketSymbol.includes("/")) {
@@ -491,7 +491,7 @@ class BitgetCCXTClient {
     }
   }
 
-  async openPosition(symbol, side, size, marginCoin = "USDT", slPrice = undefined, tpPrice = undefined) {
+  async openPosition(symbol, side, size, _marginCoin = "USDT", slPrice = undefined, tpPrice = undefined) {
     try {
       // side: "open_long" -> buy, "open_short" -> sell
       let marketSymbol = symbol;
@@ -636,7 +636,7 @@ class BitgetCCXTClient {
     return { orderId: lastOrderId, presetSLTP: false, entryFill: "maker", filledMaker };
   }
 
-  async closePosition(symbol, side, size, marginCoin = "USDT") {
+  async closePosition(symbol, side, size, _marginCoin = "USDT") {
     try {
       let marketSymbol = symbol;
       if (!marketSymbol.includes("/")) {
@@ -755,7 +755,7 @@ class BitgetCCXTClient {
     return { success: false, message: detail };
   }
 
-  async cancelAllPlanOrders(symbol, planType = "profit_loss", marginCoin = "USDT") {
+  async cancelAllPlanOrders(symbol, _planType = "profit_loss", _marginCoin = "USDT") {
     let marketSymbol = symbol;
     if (!marketSymbol.includes("/")) {
       const base = marketSymbol.slice(0, -4);

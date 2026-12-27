@@ -21,7 +21,6 @@
 "use strict";
 
 const regimeEngine         = require("../signal-engine/RegimeClassifierEngine");
-const StrategyPerformanceService = require("../../server/services/StrategyPerformanceService");
 const prisma               = require("../../infrastructure/db/prismaClient");
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -33,9 +32,26 @@ const TOP_N             = 3;
 // ── MetaSelectorEngine ────────────────────────────────────────────────────────
 
 class MetaSelectorEngine {
-  constructor() {
+  /**
+   * @param {object} [deps]
+   * @param {{ getPerformance: Function }} [deps.performanceService]
+   *   Injected by the module layer (StrategyPerformanceService) so this core
+   *   engine never imports modules/. When absent, recommend() degrades to the
+   *   "insufficient data" path instead of throwing.
+   */
+  constructor(deps = {}) {
     /** @type {'shadow'|'advisory'} */
     this._mode = process.env.META_SELECTOR_MODE === "advisory" ? "advisory" : "shadow";
+    this._performanceService = deps.performanceService || null;
+  }
+
+  /**
+   * Late-bind the performance service (module layer wires it after require).
+   * @param {{ getPerformance: Function }|null} service
+   */
+  setPerformanceService(service) {
+    this._performanceService = service || null;
+    return this;
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
@@ -66,16 +82,18 @@ class MetaSelectorEngine {
     const confidence   = regimeResult?.confidence || 0;
 
     // 2. Fetch performance for all strategies in parallel
+    const performanceService = this._performanceService;
     const perfResults = await Promise.all(
-      availableStrategies.map(sk =>
-        StrategyPerformanceService.getPerformance(sk, symbol, {
+      availableStrategies.map(sk => {
+        if (!performanceService) return Promise.resolve({ strategyKey: sk, rows: [] });
+        return performanceService.getPerformance(sk, symbol, {
           regime,
           period:    "30d",
           limit:     1,
           startDate: _thirtyDaysAgo(),
         }).then(rows => ({ strategyKey: sk, rows }))
-        .catch(() => ({ strategyKey: sk, rows: [] }))
-      )
+        .catch(() => ({ strategyKey: sk, rows: [] }));
+      })
     );
 
     // 3. Aggregate and filter

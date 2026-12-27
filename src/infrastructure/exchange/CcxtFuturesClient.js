@@ -284,7 +284,7 @@ class CcxtFuturesClient {
     }
   }
 
-  async openPosition(symbol, side, size, _marginCoin = "USDT", slPrice = undefined, tpPrice = undefined) {
+  async openPosition(symbol, side, size, _marginCoin = "USDT", _slPrice = undefined, _tpPrice = undefined) {
     try {
       const marketSymbol = this._marketSymbol(symbol);
       const isBuy = side.includes("long");

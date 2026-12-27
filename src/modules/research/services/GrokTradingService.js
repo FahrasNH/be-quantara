@@ -5,7 +5,7 @@
 const cfg = require("../../../config/env");
 const XaiClient = require("../../../infrastructure/xai/XaiClient");
 const GrokTradingPromptBuilder = require("./GrokTradingPromptBuilder");
-const { getUserTier } = require("../../users/services/entitlement");
+const { getUserTier } = require("../../users/services/userTier");
 const { getTierConfig } = require("../../../core/risk-engine/tierConfig");
 const { persistAiTradeInteraction } = require("../../../infrastructure/db/aiTradeInteractionRepository");
 

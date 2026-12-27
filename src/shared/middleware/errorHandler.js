@@ -2,7 +2,7 @@
  * Global error handling middleware
  */
 
-function errorHandler(err, req, res, next) {
+function errorHandler(err, req, res, _next) {
   console.error('[ERROR]', err.message, err.stack);
 
   // Prisma errors

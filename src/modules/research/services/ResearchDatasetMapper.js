@@ -4,7 +4,6 @@
  * ResearchDatasetMapper — normalize CSV/XLSX/backtest rows into TradeResearchDataset records.
  */
 
-const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
 const {
   enrichMetaWithGradedScore,
   scoreComponent,
@@ -149,7 +148,7 @@ function buildGradedFromRow(row, strategyKey) {
   });
 
   let gradedScore = gradedRaw.gradedScore;
-  let breakdown = null;
+  let breakdown;
   let inferred = false;
 
   if (hasMl) {

@@ -235,7 +235,7 @@ const CANDLE_INTERVAL_MS = {
  * @throws {Error&{statusCode,code}} 400 no exchange / unsupported, 503 unavailable
  */
 async function getCandlesForUser(userId, symbol, timeframe = "1d", limit = 500) {
-  const { isAllowedSymbol, symbolNotAllowedError } = require("../../../shared/constants/allowedSymbols");
+  const { symbolNotAllowedError } = require("../../../shared/constants/allowedSymbols");
   const symCheck = symbolNotAllowedError(symbol);
   if (symCheck) {
     const e = new Error(symCheck.message);

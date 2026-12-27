@@ -2846,7 +2846,7 @@ class BotEngine extends EventEmitter {
   /**
    * Build ML exit payload (Sprint 16 / Phase 1): enriched exitContext.
    */
-  _buildMlExitPayload(pos, { exitPrice, pnl, pnlPct, fee, funding, reason }) {
+  _buildMlExitPayload(pos, { exitPrice, pnl, pnlPct, funding, reason }) {
     const reasonUp = String(reason || "MANUAL").toUpperCase();
     let expectedPrice = null;
     if (reasonUp.includes("TP")) expectedPrice = pos.tp;

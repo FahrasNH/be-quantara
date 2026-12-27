@@ -162,7 +162,6 @@ function calcIndicators(candles, config = {}) {
     rsiPeriod  = 14,
     atrPeriod  = 14,
     withBB     = false,
-    withVolume = true,     // Volume aktif by default
     withMACD   = true,     // MACD aktif by default (dipakai TREND_MOMENTUM)
     macdFast   = 12,
     macdSlow   = 26,
@@ -820,7 +819,7 @@ function getBreakoutRetestMeta() {
   return _breakoutRetestInstance ? _breakoutRetestInstance.getLastSignalMeta() : null;
 }
 
-function detectSignal(indicators, i, config = {}, higherTfIndicators = null) {
+function detectSignal(indicators, i, config = {}, _higherTfIndicators = null) {
   const signalType = config.signalType || "TREND_FOLLOWING";
 
   switch (signalType) {

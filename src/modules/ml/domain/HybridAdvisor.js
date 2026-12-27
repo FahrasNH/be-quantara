@@ -90,12 +90,6 @@ class HybridAdvisor {
       };
     }
 
-    // Get RL-3 scores for each strategy
-    const featureVector = this.featureEngineer.buildFeatureVector(entryContext, {
-      symbol,
-      strategyKey: availableStrategies[0],
-    });
-
     // Build per-strategy RL-3 scores
     const rl3Scores = {};
     if (this.winPredictor?.model) {

@@ -103,5 +103,6 @@ process.on("message", async (msg) => {
 process.on("disconnect", () => {
   aborted = true;
   abortController.abort();
+  // eslint-disable-next-line no-process-exit -- parent disconnected; worker is orphaned
   process.exit(0);
 });

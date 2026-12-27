@@ -339,8 +339,8 @@ function evaluateTrendFollowingEntry({
   }
 
   let donchianBroken = false;
-  let donchianUpperMTF = null;
-  let donchianLowerMTF = null;
+  let donchianUpperMTF;
+  let donchianLowerMTF;
   let breakoutQuality = { valid: true, bodyAtr: null, extensionAtr: null };
   let breakoutQualityRejected = false;
   const requireFreshBreakout = config.tfRequireFreshBreakout !== false
