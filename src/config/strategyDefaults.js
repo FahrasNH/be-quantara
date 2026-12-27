@@ -372,6 +372,61 @@ const BS_COMPONENT_BASE = {
   risk:    "Sedang-Tinggi",
 };
 
+
+/**
+ * Shared entry-engine defaults — single source of truth for the constants that
+ * the entry modules (bs/breakoutTradingEntry, md/meanReversionEntry) and
+ * MeanReversionStrategy used to duplicate. Change here, not in the engines.
+ */
+const BR_ENTRY_DEFAULTS = Object.freeze({
+  lookbackBars: 20,
+  volumeMultiplier: 1.5,
+  maxVolumeRatio: 3.55,
+  retestWindow: 96,
+  minRetestBars: 16,
+  minRejectionWickRatio: 0.5,
+  minRetestDepthAtr: 0.17,
+  maxRetestDepthAtr: 0.72,
+  minDisplacementAtr: 0.30,
+  blockedMarketConds: ["COILED_BREAKOUT", "SQUEEZE_BREAKOUT", "DRY_SQUEEZE"],
+  bbPeriod: 20,
+  bbStdDev: 2.0,
+  squeezeLookback: 10,
+  squeezeThreshold: 0.75,
+  minBbWidthPct: 0.0076,
+  minAtrPct: 0.25,
+  requireConsolidation: true,
+  preferredTpMode: "full",
+});
+
+const MR_ENTRY_DEFAULTS = Object.freeze({
+  rsiPeriod: 14,
+  bbPeriod: 20,
+  minVolRatio: 0.7,
+  bbStdDevA: 1.5,
+  rsiOversoldA: 28,
+  rsiOverboughtA: 72,
+  bbStdDevB: 2.0,
+  rsiOversoldB: 32,
+  rsiOverboughtB: 68,
+  mdAdxGateEnabled: true,
+  mdObFvgEnabled: true,
+  mdAdxPeriod: 14,
+});
+
+const MR_ADVANCED_DEFAULTS = Object.freeze({
+  mdAdxBalanceMax: 20,
+  mdAdxImbalanceMin: 25,
+  mdAdxTransitionConfidenceMult: 0.75,
+  mdConfluenceAtrMult: 0.5,
+  mdNoConfluenceConfidenceMult: 0.7,
+  mdWithConfluenceConfidenceBoost: 1.1,
+  mdFvgScanBars: 30,
+  mdFvgMinGapPct: 0.002,
+  mdObLookback: 20,
+  mdObDispMult: 1.5,
+});
+
 const STRATEGIES = {
 
   // ─────────────────────────────────────────────
@@ -590,27 +645,8 @@ const STRATEGIES = {
       Scalping: { ...STANDARD_LEG_TYPE_OVERRIDES.Scalping, mrSessionFilter: false },
     },
 
-    bbPeriod:     20,
-    minVolRatio:  0.7,
-    bbStdDevA:    1.5,
-    rsiOversoldA: 28,
-    rsiOverboughtA: 72,
-    bbStdDevB:    2.0,
-    rsiOversoldB: 32,
-    rsiOverboughtB: 68,
-    mdAdxGateEnabled: true,
-    mdObFvgEnabled:   true,
-    mdAdxPeriod:      14,
-    mdAdxBalanceMax:  20,
-    mdAdxImbalanceMin: 25,
-    mdAdxTransitionConfidenceMult: 0.75,
-    mdConfluenceAtrMult: 0.5,
-    mdNoConfluenceConfidenceMult: 0.7,
-    mdWithConfluenceConfidenceBoost: 1.1,
-    mdFvgScanBars:    30,
-    mdFvgMinGapPct:   0.002,
-    mdObLookback:     20,
-    mdObDispMult:     1.5,
+    ...MR_ENTRY_DEFAULTS,
+    ...MR_ADVANCED_DEFAULTS,
 
     trades:        "5-15 trade/minggu",
     winrate:       "~55-60%",
@@ -671,24 +707,7 @@ const STRATEGIES = {
       Scalping: { ...STANDARD_LEG_TYPE_OVERRIDES.Scalping, brSessionFilter: false },
     },
 
-    lookbackBars:          20,
-    volumeMultiplier:      1.5,
-    maxVolumeRatio:        3.55,
-    retestWindow:          96,
-    minRetestBars:         16,
-    minRejectionWickRatio: 0.5,
-    minRetestDepthAtr:     0.17,
-    maxRetestDepthAtr:     0.72,
-    minDisplacementAtr:    0.30,
-    blockedMarketConds:    ["COILED_BREAKOUT", "SQUEEZE_BREAKOUT", "DRY_SQUEEZE"],
-    bbPeriod:              20,
-    bbStdDev:              2.0,
-    squeezeLookback:       10,
-    squeezeThreshold:      0.75,
-    minBbWidthPct:         0.0076,
-    minAtrPct:             0.25,
-    requireConsolidation:  true,
-    preferredTpMode:       "full",
+    ...BR_ENTRY_DEFAULTS,
     minSlAtrFloor:         1.5,
     maxPlannedRR:          2.5,
 
@@ -1305,4 +1324,7 @@ module.exports = {
   SMC_LEG_TYPE_OVERRIDES,
   VSA_LEG_TYPE_OVERRIDES,
   DEFAULT_STRATEGY_KEY,
+  BR_ENTRY_DEFAULTS,
+  MR_ENTRY_DEFAULTS,
+  MR_ADVANCED_DEFAULTS,
 };

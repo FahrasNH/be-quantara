@@ -5,6 +5,7 @@
  */
 
 const StrategyBase = require("../base/StrategyBase");
+const { MR_ADVANCED_DEFAULTS } = require("../../../config/strategyDefaults");
 const { evaluateAtrEntryGate } = require("../../risk-engine/entryRiskGates");
 const {
   DEFAULTS: ENTRY_DEFAULTS,
@@ -37,16 +38,7 @@ class MeanReversionStrategy extends StrategyBase {
       trailingStopAtrMultA: 0.3,
       tpMultiplierB: 2.0,
       trailingStopAtrMultB: 0,
-      mdAdxBalanceMax: 20,
-      mdAdxImbalanceMin: 25,
-      mdAdxTransitionConfidenceMult: 0.75,
-      mdConfluenceAtrMult: 0.5,
-      mdNoConfluenceConfidenceMult: 0.7,
-      mdWithConfluenceConfidenceBoost: 1.1,
-      mdFvgScanBars: 30,
-      mdFvgMinGapPct: 0.002,
-      mdObLookback: 20,
-      mdObDispMult: 1.5,
+      ...MR_ADVANCED_DEFAULTS,
       // Typed legs treat an extreme as a setup and wait for causal re-entry
       // confirmation. Untyped direct calls stay backward-compatible in the
       // evaluator unless the caller supplies a trade type or interval.

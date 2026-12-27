@@ -18,26 +18,7 @@ function applyBrSessionFilter(timestamp, opts = {}) {
   return applyNoTradeSessionFilter(timestamp, opts);
 }
 
-const DEFAULTS = {
-  lookbackBars: 20,
-  volumeMultiplier: 1.5,
-  maxVolumeRatio: 3.55,
-  retestWindow: 96,
-  minRetestBars: 16,
-  minRejectionWickRatio: 0.5,
-  minRetestDepthAtr: 0.17,
-  maxRetestDepthAtr: 0.72,
-  minDisplacementAtr: 0.30,
-  blockedMarketConds: ["COILED_BREAKOUT", "SQUEEZE_BREAKOUT", "DRY_SQUEEZE"],
-  bbPeriod: 20,
-  bbStdDev: 2.0,
-  squeezeLookback: 10,
-  squeezeThreshold: 0.75,
-  minBbWidthPct: 0.0076,
-  minAtrPct: 0.25,
-  requireConsolidation: true,
-  preferredTpMode: "full",
-};
+const { BR_ENTRY_DEFAULTS: DEFAULTS } = require("../../../config/strategyDefaults");
 
 function freshBreakoutState() {
   return {

@@ -20,20 +20,7 @@ function applyMrSessionFilter(timestamp, opts = {}) {
   return applyNoTradeSessionFilter(timestamp, opts);
 }
 
-const DEFAULTS = {
-  rsiPeriod: 14,
-  bbPeriod: 20,
-  minVolRatio: 0.7,
-  bbStdDevA: 1.5,
-  rsiOversoldA: 28,
-  rsiOverboughtA: 72,
-  bbStdDevB: 2.0,
-  rsiOversoldB: 32,
-  rsiOverboughtB: 68,
-  mdAdxGateEnabled: true,
-  mdObFvgEnabled: true,
-  mdAdxPeriod: 14,
-};
+const { MR_ENTRY_DEFAULTS: DEFAULTS } = require("../../../config/strategyDefaults");
 
 function calculateBollingerBands(closes, period = 20, stdDev = 2.0, endIdx) {
   if (!closes || closes.length < period) return null;
