@@ -138,7 +138,7 @@ test("coverage helper matches slice density", () => {
     };
 
     // Re-require after mocks so destructured imports pick up stubs.
-    const hksPath = require.resolve("../src/server/services/HistoricalKlinesService");
+    const hksPath = require.resolve("../src/modules/backtest/services/HistoricalKlinesService");
     delete require.cache[hksPath];
     const HistoricalKlinesService = require("../src/modules/backtest/services/HistoricalKlinesService");
     const sessionCache = require("../src/modules/backtest/services/BacktestCandleCache");
