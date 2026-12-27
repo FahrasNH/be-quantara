@@ -15,7 +15,7 @@
  *   afUseThreeComponentVoting: false → SMC-only passthrough
  */
 
-const UmbrellaStrategy           = require("../base/UmbrellaStrategy");
+const RaceUmbrellaStrategy       = require("../base/RaceUmbrellaStrategy");
 const SmartMoneyConceptsStrategy = require("../implementations/SmartMoneyConceptsStrategy");
 const WyckoffStrategy            = require("../implementations/WyckoffStrategy");
 const VsaStrategy                = require("../implementations/VsaStrategy");
@@ -52,7 +52,7 @@ function smcVoteFromMulti(multi) {
   return { vote: "NEUTRAL", confidence: 0, reason: "smc_no_signal" };
 }
 
-class AdaptiveFusionUmbrella extends UmbrellaStrategy {
+class AdaptiveFusionUmbrella extends RaceUmbrellaStrategy {
   constructor() {
     super({
       name:        "SMART_MONEY_CONCEPTS",
@@ -63,7 +63,7 @@ class AdaptiveFusionUmbrella extends UmbrellaStrategy {
       enabled:     true,
       // Kept for vote-mode rollback (2/3 → ceil). Race mode ignores this.
       votingThreshold: 0.67,
-    });
+    }, { racerPriority: RACER_PRIORITY, racerLabels: RACER_LABELS });
 
     this._smc     = new SmartMoneyConceptsStrategy();
     this._wyckoff = new WyckoffStrategy();
@@ -125,23 +125,6 @@ class AdaptiveFusionUmbrella extends UmbrellaStrategy {
     return withAliases;
   }
 
-  _pickRaceWinner(candidates) {
-    if (!candidates.length) return null;
-    let best = candidates[0];
-    for (let i = 1; i < candidates.length; i++) {
-      const c = candidates[i];
-      if (c.confidence > best.confidence + 1e-9) {
-        best = c;
-        continue;
-      }
-      if (Math.abs(c.confidence - best.confidence) <= 1e-9) {
-        const cPri = RACER_PRIORITY.indexOf(c.key);
-        const bPri = RACER_PRIORITY.indexOf(best.key);
-        if (cPri >= 0 && (bPri < 0 || cPri < bPri)) best = c;
-      }
-    }
-    return best;
-  }
 
   /** Last signal meta from the winning AF racer (Wyckoff/VSA/SMC). */
   _winnerComponentMeta(winnerKey) {

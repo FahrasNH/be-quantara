@@ -13,7 +13,7 @@
  * Rollback: set `tsCombinationMode: "gate"` to restore Sprint 9 A→B→C layering.
  */
 
-const UmbrellaStrategy         = require("../base/UmbrellaStrategy");
+const RaceUmbrellaStrategy     = require("../base/RaceUmbrellaStrategy");
 const TrendFollowingStrategy   = require("../implementations/TrendFollowingStrategy");
 const MarketStructureStrategy  = require("../implementations/MarketStructureStrategy");
 const VolumeProfileStrategy    = require("../implementations/VolumeProfileStrategy");
@@ -35,7 +35,7 @@ const RACER_LABELS = {
   AUCTION_MARKET_THEORY: "Auction Market Theory",
 };
 
-class TrendSurgeUmbrella extends UmbrellaStrategy {
+class TrendSurgeUmbrella extends RaceUmbrellaStrategy {
   constructor() {
     super({
       name:        "TREND_FOLLOWING",
@@ -45,7 +45,7 @@ class TrendSurgeUmbrella extends UmbrellaStrategy {
       version:     "3.0.0",
       enabled:     true,
       votingThreshold: 0.65,
-    });
+    }, { racerPriority: RACER_PRIORITY, racerLabels: RACER_LABELS });
 
     this._tf = new TrendFollowingStrategy();
     this._ms = new MarketStructureStrategy();
@@ -82,23 +82,6 @@ class TrendSurgeUmbrella extends UmbrellaStrategy {
     return active;
   }
 
-  _pickRaceWinner(candidates) {
-    if (!candidates.length) return null;
-    let best = candidates[0];
-    for (let i = 1; i < candidates.length; i++) {
-      const c = candidates[i];
-      if (c.confidence > best.confidence + 1e-9) {
-        best = c;
-        continue;
-      }
-      if (Math.abs(c.confidence - best.confidence) <= 1e-9) {
-        const cPri = RACER_PRIORITY.indexOf(c.key);
-        const bPri = RACER_PRIORITY.indexOf(best.key);
-        if (cPri >= 0 && (bPri < 0 || cPri < bPri)) best = c;
-      }
-    }
-    return best;
-  }
 
   /**
    * Race-to-confirm: evaluate active racers in parallel; winner takes the trade.

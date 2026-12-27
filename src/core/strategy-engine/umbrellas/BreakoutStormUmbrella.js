@@ -8,16 +8,13 @@
  * Rollback: set `bsCombinationMode: "single"` to run BREAKOUT_RETEST only.
  */
 
-const UmbrellaStrategy = require("../base/UmbrellaStrategy");
+const RaceUmbrellaStrategy = require("../base/RaceUmbrellaStrategy");
 const BreakoutTradingStrategy = require("../implementations/BreakoutTradingStrategy");
 const IctStyleStrategy = require("../implementations/IctStyleStrategy");
 const LiquidationSqueezeStrategy = require("../implementations/LiquidationSqueezeStrategy");
 const { BS_BR_HALTED } = require("../../../config/strategies");
 const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
-const {
-  enrichMetaWithGradedScore,
-  gradedConfidenceFromMeta,
-} = require("../scoring/ComponentScoringEngine");
+const { enrichMetaWithGradedScore } = require("../scoring/ComponentScoringEngine");
 
 const RACER_PRIORITY = ["BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"];
 const RACER_LABELS = {
@@ -32,7 +29,7 @@ function defaultActiveRacers(config = {}) {
   return halt ? new Set(["ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"]) : new Set(RACER_PRIORITY);
 }
 
-class BreakoutStormUmbrella extends UmbrellaStrategy {
+class BreakoutStormUmbrella extends RaceUmbrellaStrategy {
   constructor() {
     super({
       name: "BREAKOUT_RETEST",
@@ -42,7 +39,7 @@ class BreakoutStormUmbrella extends UmbrellaStrategy {
       version: "3.0.0",
       enabled: true,
       votingThreshold: 0.70,
-    });
+    }, { racerPriority: RACER_PRIORITY, racerLabels: RACER_LABELS });
 
     this._br = new BreakoutTradingStrategy();
     this._ict = new IctStyleStrategy();
@@ -51,9 +48,14 @@ class BreakoutStormUmbrella extends UmbrellaStrategy {
     this.addComponent("BREAKOUT_RETEST", this._br);
     this.addComponent("ICT_STYLE_TRADING", this._ict);
     this.addComponent("LIQUIDATION_SQUEEZE", this._ls);
+  }
 
-    this._lastLayerMeta = null;
-    this._lastRaceMeta = null;
+  _racerMap() {
+    return {
+      BREAKOUT_RETEST: this._br,
+      ICT_STYLE_TRADING: this._ict,
+      LIQUIDATION_SQUEEZE: this._ls,
+    };
   }
 
   _resolveActiveRacers(config = {}) {
@@ -87,106 +89,6 @@ class BreakoutStormUmbrella extends UmbrellaStrategy {
     return active;
   }
 
-  _pickRaceWinner(candidates) {
-    if (!candidates.length) return null;
-    let best = candidates[0];
-    for (let i = 1; i < candidates.length; i++) {
-      const c = candidates[i];
-      if (c.confidence > best.confidence + 1e-9) {
-        best = c;
-        continue;
-      }
-      if (Math.abs(c.confidence - best.confidence) <= 1e-9) {
-        const cPri = RACER_PRIORITY.indexOf(c.key);
-        const bPri = RACER_PRIORITY.indexOf(best.key);
-        if (cPri >= 0 && (bPri < 0 || cPri < bPri)) best = c;
-      }
-    }
-    return best;
-  }
-
-  _evalRacer(key, strategy, indicators, lastIdx, config) {
-    let signal = null;
-    let confidence = 0;
-    let reason = `${key.toLowerCase()}_no_signal`;
-    try {
-      signal = strategy.detectSignal(indicators, lastIdx, config);
-      const rawMeta = typeof strategy.getLastSignalMeta === "function"
-        ? strategy.getLastSignalMeta()
-        : null;
-      const meta = rawMeta
-        ? enrichMetaWithGradedScore(
-          { ...rawMeta, winningComponent: key, signal },
-          key,
-        )
-        : null;
-      confidence = gradedConfidenceFromMeta(meta, key)
-        || (meta?.confidence ?? (signal ? 0.65 : 0));
-      if (confidence > 1) confidence = confidence / 100;
-      reason = signal ? (meta?.reason || `${key.toLowerCase()}_trigger`) : reason;
-    } catch (err) {
-      reason = `${key.toLowerCase()}_error:${err.message}`;
-    }
-    return { signal, confidence, reason };
-  }
-
-  _detectRace(indicators, lastIdx, config = {}) {
-    const active = this._resolveActiveRacers(config);
-    const candidates = [];
-    const evaluations = {};
-    const map = {
-      BREAKOUT_RETEST: this._br,
-      ICT_STYLE_TRADING: this._ict,
-      LIQUIDATION_SQUEEZE: this._ls,
-    };
-
-    for (const key of RACER_PRIORITY) {
-      if (!active.has(key)) continue;
-      const ev = this._evalRacer(key, map[key], indicators, lastIdx, config);
-      evaluations[key] = ev;
-      if (ev.signal === "LONG" || ev.signal === "SHORT") {
-        candidates.push({
-          key,
-          label: RACER_LABELS[key],
-          signal: ev.signal,
-          confidence: ev.confidence,
-          reason: ev.reason,
-        });
-      }
-    }
-
-    const winner = this._pickRaceWinner(candidates);
-    if (!winner) {
-      this._lastRaceMeta = {
-        mode: "race",
-        winner: null,
-        candidates,
-        evaluations,
-        activeRacers: [...active],
-        reason: "no_racer_confirmed",
-      };
-      this._lastLayerMeta = this._lastRaceMeta;
-      return null;
-    }
-
-    this._lastRaceMeta = {
-      mode: "race",
-      winner,
-      candidates,
-      evaluations,
-      activeRacers: [...active],
-      reason: `race_won_by_${winner.key}`,
-      winningComponent: winner.key,
-      strategyLabel: winner.label,
-      signalComponents: {
-        BREAKOUT_RETEST: evaluations.BREAKOUT_RETEST?.signal || (active.has("BREAKOUT_RETEST") ? "NEUTRAL" : "DISABLED"),
-        ICT_STYLE_TRADING: evaluations.ICT_STYLE_TRADING?.signal || (active.has("ICT_STYLE_TRADING") ? "NEUTRAL" : "DISABLED"),
-        LIQUIDATION_SQUEEZE: evaluations.LIQUIDATION_SQUEEZE?.signal || (active.has("LIQUIDATION_SQUEEZE") ? "NEUTRAL" : "DISABLED"),
-      },
-    };
-    this._lastLayerMeta = this._lastRaceMeta;
-    return winner.signal;
-  }
 
   _detectSingle(indicators, lastIdx, config = {}) {
     // Explicit single-mode always runs BR engine (used by dedicated backtests).
@@ -239,13 +141,6 @@ class BreakoutStormUmbrella extends UmbrellaStrategy {
     }, winnerKey || baseMeta?.component || "BREAKOUT_RETEST");
   }
 
-  getLastLayerMeta() {
-    return this._lastLayerMeta;
-  }
-
-  getLastRaceMeta() {
-    return this._lastRaceMeta;
-  }
 
   calculateRiskConfig(entryPrice, atr, signal, component, opts) {
     const winner = this._lastRaceMeta?.winningComponent || component;

@@ -10,13 +10,10 @@
  * Rollback: set `mdCombinationMode: "pipeline"` to run MEAN_REVERSION only (legacy layered).
  */
 
-const UmbrellaStrategy = require("../base/UmbrellaStrategy");
+const RaceUmbrellaStrategy = require("../base/RaceUmbrellaStrategy");
 const MeanReversionStrategy = require("../implementations/MeanReversionStrategy");
 const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
-const {
-  enrichMetaWithGradedScore,
-  gradedConfidenceFromMeta,
-} = require("../scoring/ComponentScoringEngine");
+const { enrichMetaWithGradedScore } = require("../scoring/ComponentScoringEngine");
 const SupplyDemandStrategy = require("../implementations/SupplyDemandStrategy");
 const StatisticalArbitrageStrategy = require("../implementations/StatisticalArbitrageStrategy");
 
@@ -27,7 +24,7 @@ const RACER_LABELS = {
   STATISTICAL_ARBITRAGE: "Statistical Arbitrage",
 };
 
-class MeanDriftUmbrella extends UmbrellaStrategy {
+class MeanDriftUmbrella extends RaceUmbrellaStrategy {
   constructor() {
     super({
       name: "MEAN_REVERSION",
@@ -37,7 +34,7 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
       version: "4.0.0",
       enabled: true,
       votingThreshold: 0.65,
-    });
+    }, { racerPriority: RACER_PRIORITY, racerLabels: RACER_LABELS });
 
     this._mr = new MeanReversionStrategy();
     this._sd = new SupplyDemandStrategy();
@@ -46,9 +43,14 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
     this.addComponent("MEAN_REVERSION", this._mr);
     this.addComponent("SUPPLY_AND_DEMAND", this._sd);
     this.addComponent("STATISTICAL_ARBITRAGE", this._sa);
+  }
 
-    this._lastLayerMeta = null;
-    this._lastRaceMeta = null;
+  _racerMap() {
+    return {
+      MEAN_REVERSION: this._mr,
+      SUPPLY_AND_DEMAND: this._sd,
+      STATISTICAL_ARBITRAGE: this._sa,
+    };
   }
 
   _resolveActiveRacers(config = {}) {
@@ -67,106 +69,6 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
     return active;
   }
 
-  _pickRaceWinner(candidates) {
-    if (!candidates.length) return null;
-    let best = candidates[0];
-    for (let i = 1; i < candidates.length; i++) {
-      const c = candidates[i];
-      if (c.confidence > best.confidence + 1e-9) {
-        best = c;
-        continue;
-      }
-      if (Math.abs(c.confidence - best.confidence) <= 1e-9) {
-        const cPri = RACER_PRIORITY.indexOf(c.key);
-        const bPri = RACER_PRIORITY.indexOf(best.key);
-        if (cPri >= 0 && (bPri < 0 || cPri < bPri)) best = c;
-      }
-    }
-    return best;
-  }
-
-  _evalRacer(key, strategy, indicators, lastIdx, config) {
-    let signal = null;
-    let confidence = 0;
-    let reason = `${key.toLowerCase()}_no_signal`;
-    try {
-      signal = strategy.detectSignal(indicators, lastIdx, config);
-      const rawMeta = typeof strategy.getLastSignalMeta === "function"
-        ? strategy.getLastSignalMeta()
-        : null;
-      const meta = rawMeta
-        ? enrichMetaWithGradedScore(
-          { ...rawMeta, winningComponent: key, signal },
-          key,
-        )
-        : null;
-      confidence = gradedConfidenceFromMeta(meta, key)
-        || (meta?.confidence ?? (signal ? 0.65 : 0));
-      if (confidence > 1) confidence = confidence / 100;
-      reason = signal ? (meta?.reason || `${key.toLowerCase()}_trigger`) : reason;
-    } catch (err) {
-      reason = `${key.toLowerCase()}_error:${err.message}`;
-    }
-    return { signal, confidence, reason };
-  }
-
-  _detectRace(indicators, lastIdx, config = {}) {
-    const active = this._resolveActiveRacers(config);
-    const candidates = [];
-    const evaluations = {};
-    const map = {
-      MEAN_REVERSION: this._mr,
-      SUPPLY_AND_DEMAND: this._sd,
-      STATISTICAL_ARBITRAGE: this._sa,
-    };
-
-    for (const key of RACER_PRIORITY) {
-      if (!active.has(key)) continue;
-      const ev = this._evalRacer(key, map[key], indicators, lastIdx, config);
-      evaluations[key] = ev;
-      if (ev.signal === "LONG" || ev.signal === "SHORT") {
-        candidates.push({
-          key,
-          label: RACER_LABELS[key],
-          signal: ev.signal,
-          confidence: ev.confidence,
-          reason: ev.reason,
-        });
-      }
-    }
-
-    const winner = this._pickRaceWinner(candidates);
-    if (!winner) {
-      this._lastRaceMeta = {
-        mode: "race",
-        winner: null,
-        candidates,
-        evaluations,
-        activeRacers: [...active],
-        reason: "no_racer_confirmed",
-      };
-      this._lastLayerMeta = this._lastRaceMeta;
-      return null;
-    }
-
-    this._lastRaceMeta = {
-      mode: "race",
-      winner,
-      candidates,
-      evaluations,
-      activeRacers: [...active],
-      reason: `race_won_by_${winner.key}`,
-      winningComponent: winner.key,
-      strategyLabel: winner.label,
-      signalComponents: {
-        MEAN_REVERSION: evaluations.MEAN_REVERSION?.signal || (active.has("MEAN_REVERSION") ? "NEUTRAL" : "DISABLED"),
-        SUPPLY_AND_DEMAND: evaluations.SUPPLY_AND_DEMAND?.signal || (active.has("SUPPLY_AND_DEMAND") ? "NEUTRAL" : "DISABLED"),
-        STATISTICAL_ARBITRAGE: evaluations.STATISTICAL_ARBITRAGE?.signal || (active.has("STATISTICAL_ARBITRAGE") ? "NEUTRAL" : "DISABLED"),
-      },
-    };
-    this._lastLayerMeta = this._lastRaceMeta;
-    return winner.signal;
-  }
 
   /** Legacy: MEAN_REVERSION layered pipeline only. */
   _detectPipeline(indicators, lastIdx, config = {}) {
@@ -219,13 +121,6 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
     }, winnerKey || baseMeta?.component || "MEAN_REVERSION");
   }
 
-  getLastLayerMeta() {
-    return this._lastLayerMeta;
-  }
-
-  getLastRaceMeta() {
-    return this._lastRaceMeta;
-  }
 
   calculateRiskConfig(entryPrice, atr, signal, component, opts) {
     const winner = this._lastRaceMeta?.winningComponent || component;
