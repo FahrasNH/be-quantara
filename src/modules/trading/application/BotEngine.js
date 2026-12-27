@@ -9,7 +9,7 @@ const { createExchangeClient, getExchangeInfo } = require("../../../infrastructu
 const { fetchCandlesWithCache, LTF_CACHE_TTL, HTF_CACHE_TTL } = require("../../../infrastructure/exchange/candleFetch");
 const { isRateLimitError } = require("../../../infrastructure/exchange/exchangeRateGate");
 const cfg = require("../../../config/env");
-const { calcIndicators, detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, getAdaptiveFusionMeta, getBreakoutRetestMeta, getBreakoutRetestInstance, getTrendFollowingInstance, calcEMA, calcRSI, calcATR, calcSMA, calcADX, calcDonchian } = require("../../../core/analytics-engine/indicators");
+const { detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, getAdaptiveFusionMeta, getBreakoutRetestMeta, getBreakoutRetestInstance, getTrendFollowingInstance, calcEMA, calcRSI, calcATR, calcSMA, calcDonchian } = require("../../../core/analytics-engine/indicators");
 const { buildTrendFollowingMtfContext } = require("../../../core/strategy-engine/ts/trendFollowingMtf");
 // ── Quantara Patch v1.0 ─────────────────────────────────────────────────────
 const { isDuplicate } = require("../../../core/signal-engine/signalIdempotency");
@@ -59,6 +59,7 @@ const {
 } = require("../../../core/risk-engine/entryRiskGates");
 const { applyBsBrSnapshotFields } = require("../../../shared/csv/strategyMlEnrichment");
 const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+const { computeEntryIndicators, attachHtfContext } = require("./engineIndicators");
 const {
   DRY_RUN_NEWS_STRATEGY_KEY,
   isDryRunMode,
@@ -1251,18 +1252,7 @@ class BotEngine extends EventEmitter {
         return;
       }
 
-      const indicators = calcIndicators(candles, {
-        emaFast:   this.config.emaFast,
-        emaSlow:   this.config.emaSlow,
-        emaTrend:  this.config.emaTrend,
-        rsiPeriod: this.config.rsiPeriod,
-        atrPeriod: this.config.atrPeriod,
-      });
-
-      // MEAN_REVERSION ADX regime gate (MD-SUB-01) reads indicators.adx on the entry TF.
-      if (isMeanReversionKey(this.config.strategyKey) || isMeanReversionKey(this.config.signalType)) {
-        indicators.adx = calcADX(indicators.highs, indicators.lows, indicators.closes, 14).adx;
-      }
+      const indicators = computeEntryIndicators(candles, this.config);
 
       // ── HTF Trend Filter ───────────────────────────────────────────────────
       let htfCandlesCache = null;  // disimpan untuk sideways breakout detection
@@ -1451,29 +1441,7 @@ class BotEngine extends EventEmitter {
             const emaDelta  = emaS > 0 ? Math.abs(emaF - emaS) / emaS : 0;
             const trendStr  = Math.min(emaDelta * 50, 1.0); // normalisasi 0–1
 
-            let htfTrendStrength = null;
-            if (htfCandlesCache?.length >= 30) {
-              // Keep structure/ATR aligned with detectHTFTrend, which excludes
-              // the currently forming HTF candle from its decision.
-              const hLast = htfCandlesCache.length - 2;
-              const hCloses = htfCandlesCache.map(c => c.close);
-              const hHighs = htfCandlesCache.map(c => c.high);
-              const hLows = htfCandlesCache.map(c => c.low);
-              const hOpens = htfCandlesCache.map(c => c.open);
-              const hTimestamps = htfCandlesCache.map(c => c.timestamp ?? c.openTime ?? c.time ?? null);
-              const hEmaF = calcEMA(hCloses, this.config.htfEmaFast)[hLast];
-              const hEmaS = calcEMA(hCloses, this.config.htfEmaSlow)[hLast];
-              const hAtrArr = calcATR(hHighs, hLows, hCloses, this.config.atrPeriod || 14);
-              const hAtr = hAtrArr[hLast];
-              if (hAtr > 0) htfTrendStrength = Math.min(Math.abs(hEmaF - hEmaS) / hAtr, 1.0);
-              // TS structure gate reads highsHTF/lowsHTF + htfIdx (closed HTF bar).
-              indicators.highsHTF = hHighs;
-              indicators.lowsHTF = hLows;
-              indicators.closesHTF = hCloses;
-              indicators.opensHTF = hOpens;
-              indicators.timestampsHTF = hTimestamps;
-              indicators.atrHTF = hAtrArr;
-            }
+            const htfTrendStrength = attachHtfContext(indicators, htfCandlesCache, this.config);
 
             let signal = detectSignal(indicators, lastIdx, {
               ...this.config,

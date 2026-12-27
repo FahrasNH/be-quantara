@@ -12,7 +12,8 @@
 const BotEngine = require("./BotEngine");
 const PositionManager = require("../../../core/position-engine/PositionManager");
 const { strategyRegistry } = require("../../../core/strategy-engine/index");
-const { calcIndicators, detectHTFTrend, calcEMA, calcATR, calcADX, calcRSI, calcSMA } = require("../../../core/analytics-engine/indicators");
+const { detectHTFTrend, calcEMA, calcATR, calcRSI, calcSMA } = require("../../../core/analytics-engine/indicators");
+const { computeEntryIndicators, attachHtfContext } = require("./engineIndicators");
 const { isMeanReversionKey, stratLabel } = require("../../../core/execution-engine");
 const { meanReversionRegimeFilter } = require("../../../core/signal-engine/htfRegimeFilter");
 const { applyRegimeGate } = require("../../../core/signal-engine/dailyRegimeGate");
@@ -269,13 +270,7 @@ class AdaptiveStrategyEngine extends BotEngine {
       }
 
       // 2. Hitung indikator — fungsi domain (bukan method instance)
-      const indicators = calcIndicators(candles, {
-        emaFast:   this.config.emaFast,
-        emaSlow:   this.config.emaSlow,
-        emaTrend:  this.config.emaTrend,
-        rsiPeriod: this.config.rsiPeriod,
-        atrPeriod: this.config.atrPeriod,
-      });
+      const indicators = computeEntryIndicators(candles, this.config, { strategyKey: this.strategyKey });
 
       // 3. Gunakan candle terkonfirmasi (n-2), sama seperti BotEngine parent
       const lastIdx = candles.length - 2;
@@ -353,34 +348,7 @@ class AdaptiveStrategyEngine extends BotEngine {
       //     dan filter kekuatan tren HTF tidak pernah aktif di mode multi-strategi →
       //     TF/MS membentuk sinyal tanpa konteks HTF lalu ditolak step 7a
       //     (REQUIRED_ALIGN) karena bentrok dengan htfTrend versi engine.
-      let htfTrendStrength = null;
-      if (htfCandlesCache?.length >= 30) {
-        // detectHTFTrend intentionally excludes the currently forming candle;
-        // structure/ATR inputs must use the same last closed HTF bar.
-        const hLast   = htfCandlesCache.length - 2;
-        const hCloses = htfCandlesCache.map(c => c.close);
-        const hHighs  = htfCandlesCache.map(c => c.high);
-        const hLows   = htfCandlesCache.map(c => c.low);
-        const hOpens  = htfCandlesCache.map(c => c.open);
-        const hTimestamps = htfCandlesCache.map(c => c.timestamp ?? c.openTime ?? c.time ?? null);
-        const hEmaF = calcEMA(hCloses, this.config.htfEmaFast)[hLast];
-        const hEmaS = calcEMA(hCloses, this.config.htfEmaSlow)[hLast];
-        const hAtrArr = calcATR(hHighs, hLows, hCloses, this.config.atrPeriod || 14);
-        const hAtr  = hAtrArr[hLast];
-        if (hAtr > 0) htfTrendStrength = Math.min(Math.abs(hEmaF - hEmaS) / hAtr, 1.0);
-        indicators.highsHTF  = hHighs;
-        indicators.lowsHTF   = hLows;
-        indicators.closesHTF = hCloses;
-        indicators.opensHTF  = hOpens;
-        indicators.timestampsHTF = hTimestamps;
-        indicators.atrHTF = hAtrArr;
-      }
-
-      // 6e. PARITY BotEngine._tick(): MEAN_REVERSION ADX regime gate (MD-SUB-01)
-      //     membaca indicators.adx pada entry TF — tanpa ini gate regime MR mati.
-      if (isMeanReversionKey(this.strategyKey) || isMeanReversionKey(this.config.signalType)) {
-        indicators.adx = calcADX(indicators.highs, indicators.lows, indicators.closes, 14).adx;
-      }
+      const htfTrendStrength = attachHtfContext(indicators, htfCandlesCache, this.config);
 
       // 7. Deteksi sinyal — kirim htfTrend dari state (bukan hardcoded "NEUTRAL")
       //
