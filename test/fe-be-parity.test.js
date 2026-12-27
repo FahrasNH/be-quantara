@@ -29,6 +29,7 @@ import * as tsm from "./src/utils/tierStrategyMap.js";
 import * as norm from "./src/utils/strategyKeyNormalizer.js";
 import * as st from "./src/constants/strategySupportedTypes.js";
 import * as fmt from "./src/utils/strategyReasonFormatters.js";
+import * as csv from "./src/utils/tradeExportCsv.js";
 const strategies = ["SMART_MONEY_CONCEPTS","WYCKOFF","VOLUME_SPREAD_ANALYSIS","TREND_FOLLOWING","MARKET_STRUCTURE","AUCTION_MARKET_THEORY","MEAN_REVERSION","SUPPLY_AND_DEMAND","STATISTICAL_ARBITRAGE","BREAKOUT_RETEST","ICT_STYLE_TRADING","LIQUIDATION_SQUEEZE"];
 const meta = { side: "LONG", rsi: 28, volumeRatio: 1.8, relVol: 1.8, sweep: true, sweepSide: "SSL", sweepStrength: 2.2, fvg: true, fvgSizeAtr: 0.8, displacementAtr: 1.4, bos: true, choch: true, htfTrend: "BULLISH", confidence: 82, reg: "BALANCE", adx: 18, bbWidth: 0.8, rsiVal: 28, vwapDev: -1.6, zScore: -2.1, squeezeWidth: 0.6, breakoutVolume: 1.9, retestDepth: 0.35, rejectionWick: 0.55, consolidationBars: 28, spring: { detected: true, depthAtr: 0.4 }, stopVolume: true, effortResult: true, htfAlign: true, structure: "HH/HL", vwapReclaim: true, auctionEdge: true, killZone: "LONDON", liquidityRaid: true, oiSpike: true };
 const exitKeys = ["TP","TP1","TP2","SL","TRAILING_STOP","TIME_STOP","MANUAL","EMERGENCY_STOP","PARTIAL_TP","BREAK_EVEN"];
@@ -48,6 +49,7 @@ console.log(JSON.stringify({
   supported: st.STRATEGY_SUPPORTED_TYPES,
   aliases: Object.fromEntries(aliases.map(k => [k, norm.normalizeStrategyKey(k)])),
   formatters,
+  csvGeometry: csv.FULL_EXPORT_GEOMETRY_COLUMNS,
 }));
 `;
 
@@ -133,6 +135,11 @@ for (const [k, feExit] of Object.entries(fe.formatters.exits)) {
   checks++;
 }
 assert.deepEqual(fe.formatters.exitLabels, BE_FMT.EXIT_REASON_LABELS, "EXIT_REASON_LABELS differs FE vs BE");
+checks++;
+
+// Shared ML geometry columns must have identical keys/labels on both sides.
+const { FULL_EXPORT_GEOMETRY_COLUMNS: BE_GEOM } = require("../src/shared/csv/tradeExportCsv");
+assert.deepEqual(fe.csvGeometry, BE_GEOM, "FULL_EXPORT_GEOMETRY_COLUMNS differs FE vs BE");
 checks++;
 
 console.log(`\n═══ FE ↔ BE strategy parity ═══\n`);
