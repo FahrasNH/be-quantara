@@ -71,7 +71,7 @@ class WalkForwardBacktest {
       const { train, test } = this.generateWindow(sorted, windowStart, trainDays, testDays);
 
       let metrics = this._emptyWindowMetrics();
-      let predictions = [];
+      let predictions;
 
       if (test.length > 0) {
         if (this.conservativeEngine) {
