@@ -14,6 +14,7 @@ const { runRealBacktest, runTripleTypeBacktest, runMultiTypeBacktest, formatStra
 const { STRATEGY_SUPPORTED_TYPES, validateTypeOrderForStrategy, expandAllTypes } = require("../../../shared/constants/strategySupportedTypes");
 const { applyDedicatedBsBrBacktestConfig } = require("../../../config/strategies");
 const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+const { _normalizeAfRacerKeys, _isWyckoffOnlyJob } = require("./realBacktestSupport");
 const {
   normalizeExchangeType,
   resolveFeeSchedule,
@@ -226,36 +227,6 @@ function enforceTotalEntryBarCap(entryCandles, dataInfo, job) {
  * @param {string} userId
  * @param {object} opts
  */
-/** Normalize FE/BE AF component aliases to canonical racer keys. */
-function _normalizeAfRacerKeys(raw) {
-  if (!Array.isArray(raw) || !raw.length) return [];
-  const out = new Set();
-  for (const c of raw) {
-    const k = normalizeStrategyKey(String(c || "").toUpperCase());
-    if (k === "SMART_MONEY_CONCEPTS" || String(c || "").toUpperCase() === "SMC") {
-      out.add("SMART_MONEY_CONCEPTS");
-    } else if (k === "WYCKOFF" || k === "WYCKOFF") {
-      out.add("WYCKOFF");
-    } else if (k === "VOLUME_SPREAD_ANALYSIS" || k === "VSA") {
-      out.add("VOLUME_SPREAD_ANALYSIS");
-    }
-  }
-  return [...out];
-}
-
-/**
- * True when the job is a Wyckoff-only AF run — either strategyKey is WYCKOFF, or
- * FE collapsed WYCKOFF → SMART_MONEY_CONCEPTS engine with only the Wyckoff racer selected.
- */
-function _isWyckoffOnlyJob(strategyKey, parameters) {
-  if (strategyKey === "WYCKOFF") return true;
-  if (!AF_SMC_KEYS.has(strategyKey)) return false;
-  const active = _normalizeAfRacerKeys(
-    parameters.afActiveRacers || parameters.afActiveVoters || parameters.selectedComponents,
-  );
-  return active.length === 1 && active[0] === "WYCKOFF";
-}
-
 /** True when only the SMC racer is active under an AF/SMC engine key. */
 function _isSmcOnlyJob(strategyKey, parameters) {
   if (!AF_SMC_KEYS.has(strategyKey)) return false;
