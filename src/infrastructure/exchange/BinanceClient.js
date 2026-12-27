@@ -11,23 +11,6 @@ class BinanceClient extends CcxtFuturesClient {
     super("binance", apiKey, secretKey, "", { defaultType: "future" });
   }
 
-  async getPerpetualSymbols() {
-    const markets = await this.exchange.loadMarkets();
-    const out = [];
-    for (const m of Object.values(markets)) {
-      if (!m.swap || !m.linear) continue;
-      if (m.quote !== "USDT") continue;
-      if (m.active === false) continue;
-      out.push({
-        symbol: `${m.base}USDT`,
-        baseAsset: m.base,
-        quoteAsset: m.quote,
-        minQty: m.limits?.amount?.min ?? null,
-      });
-    }
-    out.sort((a, b) => a.symbol.localeCompare(b.symbol));
-    return out;
-  }
 
   /**
    * Override setTPSL for Binance USDT-M Futures.

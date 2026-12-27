@@ -10,6 +10,13 @@ const https = require("https");
 
 const BITGET_BASE = "https://api.bitget.com";
 const { withExchangeGate } = require("./exchangeRateGate");
+const { toRawSymbol, toCcxtSymbol } = require("./ccxtSymbol");
+const {
+  formatPriceToMarket,
+  placeTpslWithCcxt,
+  fetchRecentFillPriceFromExchange,
+  fetchRecentFillFeeFromExchange,
+} = require("./ccxtHelpers");
 const RETRYABLE_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|socket disconnected|TLS|timeout|network|aborted/i;
 // Rate-limit signals — Bitget's vocabulary (HTTP 429 / code 30007 "request over limit"
 // / "too many requests" / "too frequent"). Same class of bug as the OKX 50011 candle
@@ -52,11 +59,6 @@ const TF_MAP = {
   "1d": "1D", "1w": "1W",
 };
 
-function toRawSymbol(symbol) {
-  if (!symbol) return "BTCUSDT";
-  if (symbol.includes("/")) return symbol.split("/")[0].toUpperCase() + "USDT";
-  return symbol.toUpperCase();
-}
 
 class BitgetCCXTClient {
   constructor(apiKey, secretKey, passphrase) {
@@ -86,13 +88,7 @@ class BitgetCCXTClient {
    * market belum dimuat — jangan paksa 2 desimal (merusak SL/TP koin murah).
    */
   _fmtPrice(marketSymbol, price) {
-    const n = parseFloat(price);
-    if (!Number.isFinite(n)) return n;
-    try {
-      return parseFloat(this.exchange.priceToPrecision(marketSymbol, n));
-    } catch {
-      return n;
-    }
+    return formatPriceToMarket(this.exchange, marketSymbol, price);
   }
 
   /** Public market data via Bitget Mix API — hindari CCXT loadMarkets (spot/coins). */
@@ -164,11 +160,7 @@ class BitgetCCXTClient {
         throw new Error(`getCandles error: ${directErr.message}`);
       }
       try {
-        let marketSymbol = symbol;
-        if (!marketSymbol.includes("/")) {
-          const base = marketSymbol.slice(0, -4);
-          marketSymbol = `${base}/USDT:USDT`;
-        }
+        const marketSymbol = toCcxtSymbol(symbol);
         const candles = await withExchangeGate("bitget", () =>
           this.exchange.fetchOHLCV(
             marketSymbol,
@@ -204,11 +196,7 @@ class BitgetCCXTClient {
         throw new Error(`getTicker error: ${directErr.message}`);
       }
       try {
-        let marketSymbol = symbol;
-        if (!marketSymbol.includes("/")) {
-          const base = marketSymbol.slice(0, -4);
-          marketSymbol = `${base}/USDT:USDT`;
-        }
+        const marketSymbol = toCcxtSymbol(symbol);
         const ticker = await this.exchange.fetchTicker(marketSymbol);
         return {
           symbol,
@@ -296,11 +284,7 @@ class BitgetCCXTClient {
 
   async getPositions(symbol, _productType = "umcbl") {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = toCcxtSymbol(symbol);
 
       const positions = await this.exchange.fetchPositions([marketSymbol]);
 
@@ -330,11 +314,7 @@ class BitgetCCXTClient {
 
   async getOrderHistory(symbol, limit = 20) {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = toCcxtSymbol(symbol);
       const orders = await this.exchange.fetchClosedOrders(marketSymbol, undefined, limit);
       return Array.isArray(orders) ? orders : [];
     } catch (err) {
@@ -353,93 +333,11 @@ class BitgetCCXTClient {
    * @returns {number|null}  — fill price, atau null jika tidak bisa diambil
    */
   async getRecentFillPrice(symbol, side, openedAt = 0) {
-    try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
-
-      // fetchMyTrades mengembalikan actual fills (bukan order), lebih akurat
-      let fills = [];
-      try {
-        fills = await this.exchange.fetchMyTrades(marketSymbol, openedAt || undefined, 10);
-      } catch {
-        // Beberapa exchange config tidak support fetchMyTrades — fallback ke closed orders
-        const orders = await this.exchange.fetchClosedOrders(marketSymbol, openedAt || undefined, 10);
-        fills = orders
-          .filter(o => o.filled > 0 && o.average)
-          .map(o => ({ price: o.average, timestamp: o.timestamp, side: o.side }));
-      }
-
-      if (!Array.isArray(fills) || fills.length === 0) return null;
-
-      // Closing trade adalah order di sisi berlawanan dari posisi
-      // LONG ditutup via SELL order; SHORT ditutup via BUY order
-      const closingSide = side === "LONG" ? "sell" : "buy";
-
-      // Cari fill terbaru setelah posisi dibuka yang arahnya menutup posisi ini
-      const relevant = fills
-        .filter(f => {
-          const fSide = (f.side || "").toLowerCase();
-          const fTs   = f.timestamp || 0;
-          return fSide === closingSide && fTs >= (openedAt || 0);
-        })
-        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-      if (relevant.length === 0) return null;
-
-      const fillPrice = parseFloat(relevant[0].price || relevant[0].cost / relevant[0].amount || 0);
-      return fillPrice > 0 ? fillPrice : null;
-    } catch {
-      return null; // non-fatal — caller akan fallback ke SL/TP estimate
-    }
+    return fetchRecentFillPriceFromExchange(this.exchange, toCcxtSymbol(symbol), side, openedAt);
   }
 
-  /**
-   * Ambil total fee aktual (trading fee, dalam USDT) dari fills suatu posisi.
-   * Menjumlahkan fee.cost dari fetchMyTrades sejak posisi dibuka — mencakup
-   * fill entry maupun exit yang terjadi pada window tersebut.
-   *
-   * @param {string} symbol   — e.g. "SOLUSDT"
-   * @param {number} openedAt — timestamp ms saat posisi dibuka
-   * @returns {number|null}   — total fee absolut (≥0), atau null jika tak tersedia.
-   *                            Caller wajib fallback ke estimasi notional × feeRate.
-   */
   async getRecentFillFee(symbol, openedAt = 0) {
-    try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
-
-      let fills = [];
-      try {
-        fills = await this.exchange.fetchMyTrades(marketSymbol, openedAt || undefined, 50);
-      } catch {
-        return null; // exchange tidak support → caller fallback ke estimasi
-      }
-      if (!Array.isArray(fills) || fills.length === 0) return null;
-
-      const relevant = fills.filter(f => (f.timestamp || 0) >= (openedAt || 0));
-      if (relevant.length === 0) return null;
-
-      // CCXT menormalkan fee ke { cost, currency }. Bisa juga di array `fees`.
-      let total = 0;
-      let found = false;
-      for (const f of relevant) {
-        const single = f.fee && Number.isFinite(f.fee.cost) ? Math.abs(f.fee.cost) : 0;
-        const multi  = Array.isArray(f.fees)
-          ? f.fees.reduce((s, x) => s + (Number.isFinite(x?.cost) ? Math.abs(x.cost) : 0), 0)
-          : 0;
-        const fee = single || multi;
-        if (fee > 0) { total += fee; found = true; }
-      }
-      return found ? total : null;
-    } catch {
-      return null; // non-fatal — caller fallback ke estimasi
-    }
+    return fetchRecentFillFeeFromExchange(this.exchange, toCcxtSymbol(symbol), openedAt);
   }
 
   // ─────────────────────────────────────────────
@@ -448,11 +346,7 @@ class BitgetCCXTClient {
 
   async setLeverage(symbol, leverage, marginCoin = "USDT") {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = toCcxtSymbol(symbol);
       return await this.exchange.setLeverage(leverage, marketSymbol, {
         marginCoin: marginCoin,
       });
@@ -465,11 +359,7 @@ class BitgetCCXTClient {
     // Benar-benar set margin mode di exchange (#10) — sebelumnya no-op yang
     // mengembalikan success palsu, sehingga akun isolated bisa likuidasi beda
     // dari asumsi. CCXT memakai "cross"/"isolated".
-    let marketSymbol = symbol;
-    if (!marketSymbol.includes("/")) {
-      const base = marketSymbol.slice(0, -4);
-      marketSymbol = `${base}/USDT:USDT`;
-    }
+    const marketSymbol = toCcxtSymbol(symbol);
     const ccxtMode = mode === "crossed" ? "cross" : mode; // normalisasi istilah
 
     try {
@@ -494,11 +384,7 @@ class BitgetCCXTClient {
   async openPosition(symbol, side, size, _marginCoin = "USDT", slPrice = undefined, tpPrice = undefined) {
     try {
       // side: "open_long" -> buy, "open_short" -> sell
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = toCcxtSymbol(symbol);
 
       const isBuy     = side.includes("long");
       const direction = isBuy ? "buy" : "sell";
@@ -551,11 +437,7 @@ class BitgetCCXTClient {
       fallbackTaker  = true,
     } = opts;
 
-    let marketSymbol = symbol;
-    if (!marketSymbol.includes("/")) {
-      const base = marketSymbol.slice(0, -4);
-      marketSymbol = `${base}/USDT:USDT`;
-    }
+    const marketSymbol = toCcxtSymbol(symbol);
     const isBuy     = side.includes("long");
     const direction = isBuy ? "buy" : "sell";
     const sleep     = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -638,11 +520,7 @@ class BitgetCCXTClient {
 
   async closePosition(symbol, side, size, _marginCoin = "USDT") {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = toCcxtSymbol(symbol);
 
       // close_long → sell, close_short → buy
       const direction = side.includes("long") ? "sell" : "buy";
@@ -670,14 +548,8 @@ class BitgetCCXTClient {
     const closeSide = isLong ? "sell" : "buy";
 
     // Format symbol
-    let marketSymbol = symbol;
-    let rawSymbol    = symbol; // e.g. SOLUSDT (tanpa slash)
-    if (!marketSymbol.includes("/")) {
-      const base   = marketSymbol.slice(0, -4);
-      marketSymbol = `${base}/USDT:USDT`;
-    } else {
-      rawSymbol = symbol.replace("/", "").replace(":USDT", "");
-    }
+    const marketSymbol = toCcxtSymbol(symbol);
+    const rawSymbol = toRawSymbol(symbol);
 
     // Presisi tick-size, bukan 2-desimal paksa (rusak utk koin murah).
     const trigPrice = this._fmtPrice(marketSymbol, triggerPrice);
@@ -704,63 +576,19 @@ class BitgetCCXTClient {
       errors.push(`bitgetV2PosTPSL: ${e0.message}`);
     }
 
-    // ── Pendekatan 1: CCXT V2 — stopLossPrice / takeProfitPrice ──────────────
-    try {
-      const priceKey = isTP ? "takeProfitPrice" : "stopLossPrice";
-      const order = await this.exchange.createOrder(
-        marketSymbol,
-        "market",
-        closeSide,
-        size,
-        undefined,
-        { [priceKey]: trigPrice, reduceOnly: true }
-      );
-      return { success: true, method: "ccxtV2TPSL", orderId: order.id };
-    } catch (e1) {
-      errors.push(`ccxtV2TPSL: ${e1.message}`);
-    }
+    // ── Pendekatan 1-3: CCXT-native TP/SL ladder (shared with CcxtFuturesClient) ─
+    const ccxtResult = await placeTpslWithCcxt(this.exchange, {
+      marketSymbol, isTP, closeSide, size, trigPrice,
+    });
+    if (ccxtResult.success) return ccxtResult;
 
-    // ── Pendekatan 2: CCXT takeProfitMarket / stopMarket ─────────────────────
-    try {
-      const order = await this.exchange.createOrder(
-        marketSymbol,
-        isTP ? "takeProfitMarket" : "stopMarket",
-        closeSide,
-        size,
-        trigPrice,
-        { triggerPrice: trigPrice, reduceOnly: true }
-      );
-      return { success: true, method: "ccxtStopMarket", orderId: order.id };
-    } catch (e2) {
-      errors.push(`ccxtStopMarket: ${e2.message}`);
-    }
-
-    // ── Pendekatan 3: CCXT takeProfit / stop ─────────────────────────────────
-    try {
-      const order = await this.exchange.createOrder(
-        marketSymbol,
-        isTP ? "takeProfit" : "stop",
-        closeSide,
-        size,
-        trigPrice,
-        { stopPrice: trigPrice, reduceOnly: true }
-      );
-      return { success: true, method: "ccxtStop", orderId: order.id };
-    } catch (e3) {
-      errors.push(`ccxtStop: ${e3.message}`);
-    }
-
-    const detail = errors.join(" | ");
+    const detail = [...errors, ccxtResult.message].filter(Boolean).join(" | ");
     log.warn(`[setTPSL] Semua pendekatan gagal (${planType}): ${detail}`);
     return { success: false, message: detail };
   }
 
   async cancelAllPlanOrders(symbol, _planType = "profit_loss", _marginCoin = "USDT") {
-    let marketSymbol = symbol;
-    if (!marketSymbol.includes("/")) {
-      const base = marketSymbol.slice(0, -4);
-      marketSymbol = `${base}/USDT:USDT`;
-    }
+    const marketSymbol = toCcxtSymbol(symbol);
 
     try {
       return await this.exchange.cancelAllOrders(marketSymbol);

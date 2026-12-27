@@ -7,6 +7,12 @@ const log = require("#shared/logger").child({ component: "CcxtFuturesClient" });
 const ccxt = require("ccxt");
 const { toRawSymbol, toCcxtSymbol } = require("./ccxtSymbol");
 const { withExchangeGate } = require("./exchangeRateGate");
+const {
+  formatPriceToMarket,
+  placeTpslWithCcxt,
+  fetchRecentFillPriceFromExchange,
+  fetchRecentFillFeeFromExchange,
+} = require("./ccxtHelpers");
 
 const BALANCE_TYPE = {
   binance: "future",
@@ -55,19 +61,32 @@ class CcxtFuturesClient {
    * which would corrupt SL/TP for low-priced coins (e.g. XPL @ $0.094 → $0.09).
    */
   _fmtPrice(marketSymbol, price) {
-    const n = parseFloat(price);
-    if (!Number.isFinite(n)) return n;
-    try {
-      return parseFloat(this.exchange.priceToPrecision(marketSymbol, n));
-    } catch {
-      return n;
-    }
+    return formatPriceToMarket(this.exchange, marketSymbol, price);
   }
 
   _orderParams(extra = {}) {
     const params = { ...extra };
     if (this.exchangeId === "okx") params.tdMode = params.tdMode || "cross";
     return params;
+  }
+
+  /** Linear USDT perpetual symbols from loaded CCXT markets (Binance/OKX). */
+  async getPerpetualSymbols() {
+    const markets = await this.exchange.loadMarkets();
+    const out = [];
+    for (const m of Object.values(markets)) {
+      if (!m.swap || !m.linear) continue;
+      if (m.quote !== "USDT") continue;
+      if (m.active === false) continue;
+      out.push({
+        symbol: `${m.base}USDT`,
+        baseAsset: m.base,
+        quoteAsset: m.quote,
+        minQty: m.limits?.amount?.min ?? null,
+      });
+    }
+    out.sort((a, b) => a.symbol.localeCompare(b.symbol));
+    return out;
   }
 
   // ── MARKET DATA ───────────────────────────────────────────────────────────
@@ -191,66 +210,11 @@ class CcxtFuturesClient {
   }
 
   async getRecentFillPrice(symbol, side, openedAt = 0) {
-    try {
-      const marketSymbol = this._marketSymbol(symbol);
-      let fills = [];
-      try {
-        fills = await this.exchange.fetchMyTrades(marketSymbol, openedAt || undefined, 10);
-      } catch {
-        const orders = await this.exchange.fetchClosedOrders(marketSymbol, openedAt || undefined, 10);
-        fills = orders
-          .filter((o) => o.filled > 0 && o.average)
-          .map((o) => ({ price: o.average, timestamp: o.timestamp, side: o.side }));
-      }
-
-      if (!Array.isArray(fills) || fills.length === 0) return null;
-
-      const closingSide = side === "LONG" ? "sell" : "buy";
-      const relevant = fills
-        .filter((f) => {
-          const fSide = (f.side || "").toLowerCase();
-          const fTs = f.timestamp || 0;
-          return fSide === closingSide && fTs >= (openedAt || 0);
-        })
-        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-      if (relevant.length === 0) return null;
-
-      const fillPrice = parseFloat(relevant[0].price || relevant[0].cost / relevant[0].amount || 0);
-      return fillPrice > 0 ? fillPrice : null;
-    } catch {
-      return null;
-    }
+    return fetchRecentFillPriceFromExchange(this.exchange, this._marketSymbol(symbol), side, openedAt);
   }
 
   async getRecentFillFee(symbol, openedAt = 0) {
-    try {
-      const marketSymbol = this._marketSymbol(symbol);
-      let fills = [];
-      try {
-        fills = await this.exchange.fetchMyTrades(marketSymbol, openedAt || undefined, 50);
-      } catch {
-        return null;
-      }
-      if (!Array.isArray(fills) || fills.length === 0) return null;
-
-      const relevant = fills.filter((f) => (f.timestamp || 0) >= (openedAt || 0));
-      if (relevant.length === 0) return null;
-
-      let total = 0;
-      let found = false;
-      for (const f of relevant) {
-        const single = f.fee && Number.isFinite(f.fee.cost) ? Math.abs(f.fee.cost) : 0;
-        const multi = Array.isArray(f.fees)
-          ? f.fees.reduce((s, x) => s + (Number.isFinite(x?.cost) ? Math.abs(x.cost) : 0), 0)
-          : 0;
-        const fee = single || multi;
-        if (fee > 0) { total += fee; found = true; }
-      }
-      return found ? total : null;
-    } catch {
-      return null;
-    }
+    return fetchRecentFillFeeFromExchange(this.exchange, this._marketSymbol(symbol), openedAt);
   }
 
   // ── TRADING ───────────────────────────────────────────────────────────────
@@ -419,58 +383,18 @@ class CcxtFuturesClient {
 
   async setTPSL(symbol, planType, triggerPrice, holdSide, size) {
     const isTP = planType === "profit_plan";
-    const isLong = holdSide === "long";
-    const closeSide = isLong ? "sell" : "buy";
+    const closeSide = holdSide === "long" ? "sell" : "buy";
     const marketSymbol = this._marketSymbol(symbol);
     const trigPrice = this._fmtPrice(marketSymbol, triggerPrice);
-    const errors = [];
 
-    try {
-      const priceKey = isTP ? "takeProfitPrice" : "stopLossPrice";
-      const order = await this.exchange.createOrder(
-        marketSymbol,
-        "market",
-        closeSide,
-        size,
-        undefined,
-        this._orderParams({ [priceKey]: trigPrice, reduceOnly: true })
-      );
-      return { success: true, method: "ccxtV2TPSL", orderId: order.id };
-    } catch (e1) {
-      errors.push(`ccxtV2TPSL: ${e1.message}`);
-    }
+    const result = await placeTpslWithCcxt(this.exchange, {
+      marketSymbol, isTP, closeSide, size, trigPrice,
+      params: (p) => this._orderParams(p),
+    });
+    if (result.success) return result;
 
-    try {
-      const order = await this.exchange.createOrder(
-        marketSymbol,
-        isTP ? "takeProfitMarket" : "stopMarket",
-        closeSide,
-        size,
-        trigPrice,
-        this._orderParams({ triggerPrice: trigPrice, reduceOnly: true })
-      );
-      return { success: true, method: "ccxtStopMarket", orderId: order.id };
-    } catch (e2) {
-      errors.push(`ccxtStopMarket: ${e2.message}`);
-    }
-
-    try {
-      const order = await this.exchange.createOrder(
-        marketSymbol,
-        isTP ? "takeProfit" : "stop",
-        closeSide,
-        size,
-        trigPrice,
-        this._orderParams({ stopPrice: trigPrice, reduceOnly: true })
-      );
-      return { success: true, method: "ccxtStop", orderId: order.id };
-    } catch (e3) {
-      errors.push(`ccxtStop: ${e3.message}`);
-    }
-
-    const detail = errors.join(" | ");
-    log.warn(`[setTPSL] Semua pendekatan gagal (${planType}): ${detail}`);
-    return { success: false, message: detail };
+    log.warn(`[setTPSL] Semua pendekatan gagal (${planType}): ${result.message}`);
+    return result;
   }
 
   async cancelAllPlanOrders(symbol) {
