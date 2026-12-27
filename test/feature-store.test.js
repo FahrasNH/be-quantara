@@ -206,7 +206,7 @@ class PrismaMock {
 
 // ── Load services with injected mock ─────────────────────────────────────────
 
-const { TradeFeatureCollector } = require("../src/server/services/TradeFeatureCollector");
+const { TradeFeatureCollector } = require("../src/modules/ml/services/TradeFeatureCollector");
 
 // Factory: create a TradeFeatureCollector instance backed by a given prisma mock
 function makeCollector(prismaMock) {

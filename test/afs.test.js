@@ -14,7 +14,7 @@
 const StrategyBase = require("#core/strategy-engine/base/StrategyBase.js");
 const { strategyRegistry } = require("#core/strategy-engine/index.js");
 const PositionManager = require("#core/position-engine/PositionManager.js");
-const AdaptiveStrategyEngine = require("../src/application/AdaptiveStrategyEngine");
+const AdaptiveStrategyEngine = require("../src/modules/trading/application/AdaptiveStrategyEngine");
 
 console.log("🧪 TESTING ADAPTIVE FUSION STRATEGY SYSTEM (v2.0 Umbrella)\n");
 

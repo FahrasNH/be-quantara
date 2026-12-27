@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { Router } = require("express");
-const db = require("../../infrastructure/db/database");
+const db = require("../../../infrastructure/db/database");
 const {
   TRADE_EXPORT_COLUMNS,
   toCsv: toCsvShared,

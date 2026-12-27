@@ -31,7 +31,7 @@ const {
   formatSupplyDemandReasons,
   formatIctStyleReasons,
   formatLiquidationSqueezeReasons,
-} = require("../src/server/services/csv/strategyReasonFormatters");
+} = require("../src/shared/csv/strategyReasonFormatters");
 
 function test(name, fn) {
   try {

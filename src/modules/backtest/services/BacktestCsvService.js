@@ -39,7 +39,7 @@ const {
   resolveEntryReasons,
   normalizeStrategyKey,
   resolveExportColumnKeys,
-} = require("../../../server/services/csv/strategyReasonFormatters");
+} = require("../../../shared/csv/strategyReasonFormatters");
 const { formatExportDateTime } = require("../../../shared/csv/exportDateTime");
 const { enrichMetaWithGradedScore } = require("../../../core/strategy-engine/scoring/ComponentScoringEngine");
 const { detectMarketSession } = require("../../../core/risk-engine/entryRiskGates");

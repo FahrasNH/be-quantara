@@ -5,7 +5,7 @@
 const assert = require("assert");
 const crypto = require("crypto");
 const midtrans = require("../src/infrastructure/payment/midtrans");
-const { checkTierFeature } = require("../src/middleware/subscriptionGuard");
+const { checkTierFeature } = require("../src/shared/middleware/subscriptionGuard");
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {

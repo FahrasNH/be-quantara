@@ -6,7 +6,7 @@
 "use strict";
 
 const assert = require("assert");
-const { BacktestCandleCache, MIN_SLICE_COVERAGE, _coverageRatio } = require("../src/server/services/BacktestCandleCache");
+const { BacktestCandleCache, MIN_SLICE_COVERAGE, _coverageRatio } = require("../src/modules/backtest/services/BacktestCandleCache");
 
 let pass = 0;
 let fail = 0;
@@ -117,7 +117,7 @@ test("coverage helper matches slice density", () => {
     const end = new Date(candles[candles.length - 1].timestamp).toISOString();
     let exchangeCalls = 0;
 
-    const ExchangeService = require("../src/services/ExchangeService");
+    const ExchangeService = require("../src/modules/trading/services/ExchangeService");
     ExchangeService.getConnectedExchange = async () => "binance";
 
     const ccxt = require("ccxt");
@@ -140,8 +140,8 @@ test("coverage helper matches slice density", () => {
     // Re-require after mocks so destructured imports pick up stubs.
     const hksPath = require.resolve("../src/server/services/HistoricalKlinesService");
     delete require.cache[hksPath];
-    const HistoricalKlinesService = require("../src/server/services/HistoricalKlinesService");
-    const sessionCache = require("../src/server/services/BacktestCandleCache");
+    const HistoricalKlinesService = require("../src/modules/backtest/services/HistoricalKlinesService");
+    const sessionCache = require("../src/modules/backtest/services/BacktestCandleCache");
     const { _clearCaches } = HistoricalKlinesService;
 
     _clearCaches();

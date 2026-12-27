@@ -24,6 +24,8 @@ const ALLOWLIST = new Set([
   path.join(SRC_ROOT, "core/strategy-engine/implementations/TrendFollowingStrategy.js"),
   path.join(SRC_ROOT, "core/strategy-engine/implementations/MeanReversionStrategy.js"),
   path.join(SRC_ROOT, "core/strategy-engine/implementations/BreakoutTradingStrategy.js"),
+  // RAG golden-set document IDs (corpus labels in docs/*.md, not strategy keys).
+  path.join(SRC_ROOT, "modules/research/rag/RagEvalHarness.js"),
 ]);
 
 function walk(dir, acc = []) {

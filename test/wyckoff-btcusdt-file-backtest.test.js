@@ -27,8 +27,11 @@ const {
 } = require("./wyckoff-backtest-report.test.js");
 
 describe("Wyckoff offline backtest (btcusdt_data JSON, no API)", () => {
-  test("loads local 12m JSON and runs Scalping+Intraday+Swing backtest", async () => {
-    assert.ok(fs.existsSync(DATA_DIR), `missing data dir: ${DATA_DIR}`);
+  test("loads local 12m JSON and runs Scalping+Intraday+Swing backtest", async (t) => {
+    if (!fs.existsSync(DATA_DIR)) {
+      t.skip(`local dataset not present: ${DATA_DIR}`);
+      return;
+    }
     for (const f of [
       "BTCUSDT_5m_12_months.json",
       "BTCUSDT_15m_12_months.json",

@@ -2,7 +2,7 @@
  * Regression: CRITICAL GRASS/USDT bug — 2 open SHORT on same symbol.
  * Invariant: race-to-confirm → max 1 open position per symbol across strategies.
  */
-const MultiStrategyCoordinator = require("../src/application/MultiStrategyCoordinator");
+const MultiStrategyCoordinator = require("../src/modules/trading/application/MultiStrategyCoordinator");
 const AccountCoordinator = require("#modules/trading/domain/AccountCoordinator.js");
 
 let pass = 0, fail = 0;

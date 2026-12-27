@@ -10,7 +10,7 @@
  *   3. balanceCache TTL + backoff 50011  — (OPS-FIX-01) yang menjamin (2)
  */
 const AC = require("#modules/trading/domain/AccountCoordinator.js");
-const { getCachedBalance, invalidate } = require("../src/services/balanceCache");
+const { getCachedBalance, invalidate } = require("../src/modules/trading/services/balanceCache");
 
 let pass = 0, fail = 0;
 const t = (name, cond) => {

@@ -12,7 +12,7 @@ const assert = require("assert");
 const {
   _computeTripleStats,
   _applyGrokGate,
-} = require("../src/server/services/RealStrategyBacktestService");
+} = require("../src/modules/backtest/services/RealStrategyBacktestService");
 
 function trade(i, pnl, side = "LONG") {
   return {

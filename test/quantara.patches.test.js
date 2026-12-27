@@ -70,7 +70,7 @@ async function run() {
 }
 
 // ─── Import patch modules (path sesuai struktur repo Quantara) ────────────────
-const { strategyGuard, BLOCKED_STRATEGIES }            = require('../src/middleware/strategyGuard');
+const { strategyGuard, BLOCKED_STRATEGIES }            = require('../src/shared/middleware/strategyGuard');
 const { isDuplicate, makeSignalKey, _resetForTests }   = require('#core/signal-engine/signalIdempotency.js');
 const { meanReversionRegimeFilter, classifyHTFRegime } = require('#core/signal-engine/htfRegimeFilter.js');
 const { analyzeStrategyFit }                           = require('#core/analytics-engine/strategyAnalysis.js');

@@ -134,7 +134,7 @@ Module._load = function (request, parent, isMain) {
 };
 
 const { getExchangeStatus, switchExchange, validateNewExchangeKey } =
-  require('../src/services/exchangeSwitch');
+  require('../src/modules/trading/services/exchangeSwitch');
 
 // Keep BitgetClient mock for lazy requires inside validateExchangeKey (do not restore yet).
 

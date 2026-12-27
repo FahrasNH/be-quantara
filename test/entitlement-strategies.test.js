@@ -3,7 +3,7 @@
  * Menguji bagian PURE (tanpa DB): isStrategyLiveReady + filterStrategiesByMode.
  * Mencakup AC-07 (BR tidak boleh live).
  */
-const { isStrategyLiveReady, filterStrategiesByMode } = require("../src/services/entitlement");
+const { isStrategyLiveReady, filterStrategiesByMode } = require("../src/modules/users/services/entitlement");
 const { getAllDryRunComponentPool } = require("../src/config/strategies");
 
 let pass = 0, fail = 0;

@@ -14,7 +14,7 @@
 "use strict";
 
 const StrategyPerformanceAggregation = require("../../modules/ml/services/StrategyPerformanceAggregation");
-const StrategyPerformanceService = require("../../server/services/StrategyPerformanceService");
+const StrategyPerformanceService = require("../../modules/analytics/services/StrategyPerformanceService");
 const FeatureImportanceAnalyzer = require("../../modules/ml/services/FeatureImportanceAnalyzer");
 const telegram = require("../notifications/TelegramNotifier");
 const walkForwardJob = require("../jobs/WalkForwardJob");

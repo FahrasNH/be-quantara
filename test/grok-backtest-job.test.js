@@ -3,7 +3,7 @@
  * Run: node test/grok-backtest-job.test.js
  */
 
-const GrokBacktestJobService = require("../src/server/services/GrokBacktestJobService");
+const GrokBacktestJobService = require("../src/modules/research/services/GrokBacktestJobService");
 
 let pass = 0;
 let fail = 0;

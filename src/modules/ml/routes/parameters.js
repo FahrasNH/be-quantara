@@ -19,10 +19,10 @@
 "use strict";
 
 const express = require("express");
-const prisma  = require("../../infrastructure/db/prismaClient");
-const deployService = require("../services/ParameterDeployService");
-const walkForwardJob = require("../../infrastructure/jobs/WalkForwardJob");
-const { adminGuard, superAdminGuard } = require("../../middleware/adminGuard");
+const prisma  = require("../../../infrastructure/db/prismaClient");
+const deployService = require("../../analytics/services/ParameterDeployService");
+const walkForwardJob = require("../../../infrastructure/jobs/WalkForwardJob");
+const { adminGuard, superAdminGuard } = require("../../../shared/middleware/adminGuard");
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 

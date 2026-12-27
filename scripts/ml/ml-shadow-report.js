@@ -10,7 +10,7 @@
 require("dotenv").config();
 
 const prisma         = require("../../src/infrastructure/db/prismaClient");
-const MLShadowService = require("../../src/server/services/MLShadowService");
+const MLShadowService = require("../../src/modules/ml/services/MLShadowService");
 const WinPredictor   = require("#modules/ml/domain/WinPredictor.js");
 const FeatureEngineer = require("#modules/ml/domain/FeatureEngineer.js");
 

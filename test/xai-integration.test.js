@@ -3,8 +3,8 @@
  * Run: node test/xai-integration.test.js
  */
 
-const OptimizationAnalysisService = require("../src/server/services/OptimizationAnalysisService");
-const XaiTrainingService = require("../src/server/services/XaiTrainingService");
+const OptimizationAnalysisService = require("../src/modules/analytics/services/OptimizationAnalysisService");
+const XaiTrainingService = require("../src/modules/research/services/XaiTrainingService");
 
 let pass = 0;
 let fail = 0;

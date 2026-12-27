@@ -8,8 +8,8 @@ const {
   normalizeExchangeType,
   resolveFeeSchedule,
   roundtripTakerFee,
-} = require("../src/constants/exchangeFeeSchedules");
-const { resolveFeeModel, estimateFundingCost } = require("../src/server/services/RealStrategyBacktestService");
+} = require("../src/shared/constants/exchangeFeeSchedules");
+const { resolveFeeModel, estimateFundingCost } = require("../src/modules/backtest/services/RealStrategyBacktestService");
 const fs = require("fs");
 const path = require("path");
 

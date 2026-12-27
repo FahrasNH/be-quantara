@@ -8,7 +8,7 @@ const { test } = require("node:test");
 const {
   resolveExecutionStrategies,
   filterStrategiesByMode,
-} = require("../src/services/entitlement");
+} = require("../src/modules/users/services/entitlement");
 const { applyDryRunStrategyRelaxations } = require("../src/config/dryRunStrategyRelaxations");
 const {
   getComponentPoolUpToTier,

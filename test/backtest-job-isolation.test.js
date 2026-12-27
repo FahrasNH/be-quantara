@@ -10,8 +10,8 @@ const {
   enforceTotalEntryBarCap,
   getEffectivePeriod,
   MAX_TOTAL_ENTRY_BARS,
-} = require("../src/server/services/runBacktestJob");
-const BacktestJobService = require("../src/server/services/BacktestJobService");
+} = require("../src/modules/backtest/services/runBacktestJob");
+const BacktestJobService = require("../src/modules/backtest/services/BacktestJobService");
 
 let pass = 0;
 let fail = 0;
@@ -203,7 +203,7 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
   });
 
   await test("ipc settled prevents exit-code-0 false failure", () => {
-    const { BacktestJob } = require("../src/server/services/BacktestJobService");
+    const { BacktestJob } = require("../src/modules/backtest/services/BacktestJobService");
     const job = new BacktestJob("ipc-test");
     job.status = "running";
     job._ipcSettled = true;
@@ -217,7 +217,7 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
   });
 
   await test("WYCKOFF job opts get single-racer defaults in runBacktestJob", () => {
-    const { applyStrategyJobDefaults } = require("../src/server/services/runBacktestJob");
+    const { applyStrategyJobDefaults } = require("../src/modules/backtest/services/runBacktestJob");
     const out = applyStrategyJobDefaults("WYCKOFF", {});
     assert.deepStrictEqual(out.afActiveRacers, ["WYCKOFF"]);
     assert.deepStrictEqual(out.selectedComponents, ["WYCKOFF"]);
@@ -238,7 +238,7 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
   });
 
   await test("FE Advanced SMART_MONEY_CONCEPTS + Wyckoff-only voters still get balanced entryModel", () => {
-    const { applyStrategyJobDefaults } = require("../src/server/services/runBacktestJob");
+    const { applyStrategyJobDefaults } = require("../src/modules/backtest/services/runBacktestJob");
     // useBacktest collapses WYCKOFF → engine SMART_MONEY_CONCEPTS with afActiveVoters/selectedComponents
     const feCollapse = applyStrategyJobDefaults("SMART_MONEY_CONCEPTS", {
       afActiveVoters: ["WYCKOFF"],
@@ -267,7 +267,7 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
   });
 
   await test("SMC-only racer gets afCombinationMode smc_only (skip Wyckoff/VSA race)", () => {
-    const { applyStrategyJobDefaults } = require("../src/server/services/runBacktestJob");
+    const { applyStrategyJobDefaults } = require("../src/modules/backtest/services/runBacktestJob");
     const smcOnly = applyStrategyJobDefaults("SMART_MONEY_CONCEPTS", {
       afActiveVoters: ["SMART_MONEY_CONCEPTS"],
       selectedComponents: ["SMART_MONEY_CONCEPTS"],
@@ -279,8 +279,8 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
     const {
       applyStrategyJobDefaults,
       MULTI_TYPE_STRATEGY_MAP,
-    } = require("../src/server/services/runBacktestJob");
-    const { STRATEGY_SUPPORTED_TYPES } = require("../src/constants/strategySupportedTypes");
+    } = require("../src/modules/backtest/services/runBacktestJob");
+    const { STRATEGY_SUPPORTED_TYPES } = require("../src/shared/constants/strategySupportedTypes");
 
     // AMT Scalping is fee-negative and shelved across backtest, dry-run, and live.
     assert.deepStrictEqual(STRATEGY_SUPPORTED_TYPES.AUCTION_MARKET_THEORY, ["Intraday", "Swing"]);
@@ -300,7 +300,7 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
   });
 
   await test("BREAKOUT_RETEST dedicated backtest uses single mode and ignores live halt", () => {
-    const { applyStrategyJobDefaults } = require("../src/server/services/runBacktestJob");
+    const { applyStrategyJobDefaults } = require("../src/modules/backtest/services/runBacktestJob");
     const out = applyStrategyJobDefaults("BREAKOUT_RETEST", { selectedComponents: ["BREAKOUT_RETEST"] });
     assert.strictEqual(out.bsCombinationMode, "single");
     assert.strictEqual(out.bsBrHalted, false);

@@ -8,7 +8,7 @@
  */
 
 require("dotenv").config();
-const XaiTrainingService = require("../src/server/services/XaiTrainingService");
+const XaiTrainingService = require("../src/modules/research/services/XaiTrainingService");
 
 async function main() {
   console.log("🔄 Sync knowledge base ke xAI Collection…");

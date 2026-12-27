@@ -132,8 +132,8 @@ test("CONFIG: SMART_MONEY_CONCEPTS carries the tuned per-leg atrMinMult + Intrad
   assert.equal(ov.Intraday.atrMinMult, 0.4, "Intraday atrMinMult must be 0.4");
   assert.equal(ov.Swing.atrMinMult, 0.8, "Swing atrMinMult must stay 0.8");
   assert.ok(!ov.Intraday.atrGateRelative, "Intraday stays absolute ATR gate");
-  assert.equal(ov.Scalping.smcMinConfidenceA, 40, "Scalping confA must be 40");
-  assert.equal(ov.Intraday.smcMinConfidenceB, 80, "Intraday confB must be 80 (Sprint 22 SSOT)");
+  assert.equal(ov.Scalping.smcMinConfidenceA, 50, "Scalping confA must be 50 (current SSOT)");
+  assert.equal(ov.Intraday.smcMinConfidenceB, 60, "Intraday confB must be 60 (current SSOT)");
   // Top-level floor (what LIVE gating reads) is untouched at 0.8 → live unchanged.
   assert.equal(STRATEGIES.SMART_MONEY_CONCEPTS.atrMinMult, 0.8, "top-level atrMinMult (live) must stay 0.8");
   assert.equal(STRATEGIES.SMART_MONEY_CONCEPTS.smcMinConfidenceB, 60, "top-level confB (live) must stay 60");

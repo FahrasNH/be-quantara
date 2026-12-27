@@ -15,7 +15,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 
-const MultiStrategyCoordinator = require("../src/application/MultiStrategyCoordinator");
+const MultiStrategyCoordinator = require("../src/modules/trading/application/MultiStrategyCoordinator");
 const BinanceClient = require("../src/infrastructure/exchange/BinanceClient");
 const BitgetClient = require("../src/infrastructure/exchange/BitgetClient");
 

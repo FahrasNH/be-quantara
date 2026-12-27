@@ -15,7 +15,7 @@ process.env.BACKTEST_WORKER_PATH = path.join(
   "fixtures/backtest-controlled-worker.js"
 );
 
-const BacktestJobService = require("../src/server/services/BacktestJobService");
+const BacktestJobService = require("../src/modules/backtest/services/BacktestJobService");
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

@@ -67,7 +67,7 @@ function assertNoNanInf(obj, path = "") {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { RegimeClassifierEngine, PRIMARY, MODIFIER } = require("#core/signal-engine/RegimeClassifierEngine.js");
-const StrategyPerformanceService = require("../src/server/services/StrategyPerformanceService");
+const StrategyPerformanceService = require("../src/modules/analytics/services/StrategyPerformanceService");
 const { _helpers: H } = StrategyPerformanceService;
 
 // Mock Prisma — StrategyPerformanceService imports prismaClient at module level;
@@ -328,7 +328,7 @@ promises.push(test("24. buildRecord: avgHoldingHours derived correctly", () => {
 let analyticsModule;
 try {
   // analytics.js exports a factory — we test its internal helpers via mocking
-  analyticsModule = require("../src/server/routes/analytics");
+  analyticsModule = require("../src/modules/analytics/routes/analytics");
 } catch (e) {
   analyticsModule = null;
 }
@@ -375,7 +375,7 @@ promises.push(test("29. Edge: division by zero in WR calculation (0 trades) → 
 }));
 
 promises.push(test("30. Sprint 1 regression: TradeFeatureCollector.captureEntryFeatures() still works", async () => {
-  const collector = require("../src/server/services/TradeFeatureCollector");
+  const collector = require("../src/modules/ml/services/TradeFeatureCollector");
   const ctx = {
     symbol:      "BTCUSDT",
     strategyKey: "SMART_MONEY_CONCEPTS",

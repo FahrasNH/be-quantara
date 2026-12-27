@@ -535,6 +535,9 @@ for (let i = 0; i < 10; i++) {
   _promises.push(t(`#${testNum} [D] recommend() < 100ms for ${sym}`, async () => {
     clearMock();
     const e = buildEngine(PERF_BASE);
+    // Let the synchronous top-level registration burst (and microtask backlog)
+    // settle before timing — otherwise the measurement includes unrelated setup.
+    await new Promise((resolve) => setImmediate(resolve));
     const start = Date.now();
     await e.recommend(sym, inds, ["ADAPTIVE_FUSION","TREND_FOLLOWING","MEAN_REVERSION"]);
     const ms = Date.now() - start;
@@ -546,7 +549,7 @@ for (let i = 0; i < 10; i++) {
 // Group E — Shadow Collection (tests 61–75)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const ShadowCollectionService = require("../src/server/services/ShadowCollectionService");
+const ShadowCollectionService = require("../src/modules/ml/services/ShadowCollectionService");
 
 // Patch prisma inside ShadowCollectionService for tests
 const _prismaModule = require("../src/infrastructure/db/prismaClient");
@@ -757,7 +760,7 @@ _promises.push(t("#85 [F] non-admin roles all rejected by promote guard", () => 
 // Group G — API Endpoints (tests 86–95)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const createMetaSelectorRouter = require("../src/server/routes/metaSelector");
+const createMetaSelectorRouter = require("../src/modules/ml/routes/metaSelector");
 
 _promises.push(t("#86 [G] createMetaSelectorRouter is a function", () => {
   assert(typeof createMetaSelectorRouter === "function", "Should be a factory function");
@@ -843,12 +846,12 @@ _promises.push(t("#97 [H] RegimeClassifierEngine returns primary + composite + c
 }));
 
 _promises.push(t("#98 [H] StrategyPerformanceService.aggregateDaily() still exported", () => {
-  const SPS = require("../src/server/services/StrategyPerformanceService");
+  const SPS = require("../src/modules/analytics/services/StrategyPerformanceService");
   assert(typeof SPS.aggregateDaily === "function", "aggregateDaily should be a function");
 }));
 
 _promises.push(t("#99 [H] StrategyPerformanceService._helpers still exported", () => {
-  const SPS = require("../src/server/services/StrategyPerformanceService");
+  const SPS = require("../src/modules/analytics/services/StrategyPerformanceService");
   assert(SPS._helpers !== undefined, "_helpers missing");
   assert(typeof SPS._helpers.profitFactor === "function", "profitFactor helper missing");
   assert(typeof SPS._helpers.sharpe === "function", "sharpe helper missing");

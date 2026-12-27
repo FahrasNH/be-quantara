@@ -3,8 +3,8 @@
  * Run: node test/grok-trading.test.js
  */
 
-const GrokTradingService = require("../src/server/services/GrokTradingService");
-const GrokTradingPromptBuilder = require("../src/server/services/GrokTradingPromptBuilder");
+const GrokTradingService = require("../src/modules/research/services/GrokTradingService");
+const GrokTradingPromptBuilder = require("../src/modules/research/services/GrokTradingPromptBuilder");
 
 let pass = 0;
 let fail = 0;

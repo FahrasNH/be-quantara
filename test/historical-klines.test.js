@@ -17,7 +17,7 @@ const {
   MIN_HISTORICAL_MS,
   CANDLE_INTERVAL_MS,
   MAX_BARS,
-} = require("../src/server/services/HistoricalKlinesService");
+} = require("../src/modules/backtest/services/HistoricalKlinesService");
 
 // ── dedupeAndValidate ────────────────────────────────────────────────────────
 {
@@ -161,7 +161,7 @@ console.log("✓ historical-klines tests passed");
     _coalesceRangeFetch,
     _rangeFetchKey,
     _clearCaches,
-  } = require("../src/server/services/HistoricalKlinesService");
+  } = require("../src/modules/backtest/services/HistoricalKlinesService");
 
   let calls = 0;
   const key = _rangeFetchKey("binance", "BTC/USDT:USDT", "1h", 1000, 2000);

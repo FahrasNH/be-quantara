@@ -59,7 +59,7 @@ const FeatureEngineer   = require("#modules/ml/domain/FeatureEngineer.js");
 const WinPredictor      = require("#modules/ml/domain/WinPredictor.js");
 const SimilarTradeAdvisor = require("#modules/ml/domain/SimilarTradeAdvisor.js");
 const HybridAdvisor     = require("#modules/ml/domain/HybridAdvisor.js");
-const MLShadowService   = require("../src/server/services/MLShadowService");
+const MLShadowService   = require("../src/modules/ml/services/MLShadowService");
 
 // ── Test fixtures ─────────────────────────────────────────────────────────────
 

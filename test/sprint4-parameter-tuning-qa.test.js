@@ -49,7 +49,7 @@ const {
 } = require("#core/research-engine/WalkForwardOptimizer.js");
 
 const { WalkForwardJob } = require("../src/infrastructure/jobs/WalkForwardJob");
-const { ParameterDeployService, isAutoTuningEnabled } = require("../src/server/services/ParameterDeployService");
+const { ParameterDeployService, isAutoTuningEnabled } = require("../src/modules/analytics/services/ParameterDeployService");
 
 // ── Mock Prisma ───────────────────────────────────────────────────────────────
 
@@ -328,7 +328,7 @@ group("C — ParameterDeployService", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 group("D — API Endpoints (route structure)", () => {
-  const createParametersRouter = require("../src/server/routes/parameters");
+  const createParametersRouter = require("../src/modules/ml/routes/parameters");
 
   // 61–63: router factory returns an Express router
   const router = createParametersRouter();
@@ -428,7 +428,7 @@ group("F — Regression", () => {
   // 77: StrategyPerformanceService still loads
   let spLoaded = false;
   try {
-    const sp = require("../src/server/services/StrategyPerformanceService");
+    const sp = require("../src/modules/analytics/services/StrategyPerformanceService");
     spLoaded  = typeof sp.aggregateDaily === "function";
   } catch (_e) { /* */ }
   assert(spLoaded, "T77: StrategyPerformanceService.aggregateDaily still exists");
@@ -444,7 +444,7 @@ group("F — Regression", () => {
   // 79: WalkForwardOptimizer does not affect existing routes
   let analyticsLoaded = false;
   try {
-    const a = require("../src/server/routes/analytics");
+    const a = require("../src/modules/analytics/routes/analytics");
     analyticsLoaded = typeof a === "function";
   } catch (_e) { /* */ }
   assert(analyticsLoaded, "T79: analytics route still loads");
@@ -452,7 +452,7 @@ group("F — Regression", () => {
   // 80: ShadowCollectionService still loads
   let scLoaded = false;
   try {
-    const sc = require("../src/server/services/ShadowCollectionService");
+    const sc = require("../src/modules/ml/services/ShadowCollectionService");
     scLoaded  = !!sc;
   } catch (_e) { /* */ }
   assert(scLoaded, "T80: ShadowCollectionService still loads");

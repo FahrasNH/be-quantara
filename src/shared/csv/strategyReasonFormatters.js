@@ -23,7 +23,7 @@
  *   unique per-trade narrative.
  */
 
-const { normalizeStrategyKey: aclNormalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+const { normalizeStrategyKey: aclNormalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
 
 /** @type {Record<string, string>} */
 const EXIT_REASON_LABELS = {

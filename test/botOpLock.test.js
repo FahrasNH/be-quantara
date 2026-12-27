@@ -6,7 +6,7 @@
 "use strict";
 
 const { EventEmitter } = require("events");
-const { createBotOpLock } = require("../src/middleware/botOpLock");
+const { createBotOpLock } = require("../src/shared/middleware/botOpLock");
 
 let passed = 0, failed = 0;
 function t(name, cond) {

@@ -3,12 +3,12 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { Router } = require("express");
-const db = require("../../infrastructure/db/database");
-const ExchangeService = require("../../services/ExchangeService");
-const { symbolsRateLimiter } = require("../../middleware/marketRateLimiter");
-const { filterAllowedSymbolStrings, isAllowedSymbol } = require("../../shared/constants/allowedSymbols");
-const { pairClassifier } = require("../../infrastructure/classification/PairClassifier");
-const { getPairTierMetrics } = require("../services/MarketSnapshotService");
+const db = require("../../../infrastructure/db/database");
+const ExchangeService = require("../../trading/services/ExchangeService");
+const { symbolsRateLimiter } = require("../../../shared/middleware/marketRateLimiter");
+const { filterAllowedSymbolStrings, isAllowedSymbol } = require("../../../shared/constants/allowedSymbols");
+const { pairClassifier } = require("../../../infrastructure/classification/PairClassifier");
+const { getPairTierMetrics } = require("../../research/services/MarketSnapshotService");
 
 // parseInt yang aman — kembalikan `def` jika nilai tidak finite
 const safeInt = (val, def = 0) => {

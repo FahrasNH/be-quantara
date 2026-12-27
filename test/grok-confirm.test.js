@@ -3,8 +3,8 @@
  * Run: node test/grok-confirm.test.js
  */
 
-const GrokConfirmService = require("../src/server/services/GrokConfirmService");
-const GrokConfirmPromptBuilder = require("../src/server/services/GrokConfirmPromptBuilder");
+const GrokConfirmService = require("../src/modules/research/services/GrokConfirmService");
+const GrokConfirmPromptBuilder = require("../src/modules/research/services/GrokConfirmPromptBuilder");
 
 let pass = 0;
 let fail = 0;
@@ -230,14 +230,14 @@ test("GrokConfirmPromptBuilder — lite prompt fields", () => {
 });
 
 test("canUseGrokConfirm — userId kosong ditolak tanpa throw", async () => {
-  const GrokConfirmService = require("../src/server/services/GrokConfirmService");
+  const GrokConfirmService = require("../src/modules/research/services/GrokConfirmService");
   const r = await GrokConfirmService.canUseGrokConfirm(undefined, { backtest: true });
   if (r.allowed !== false) throw new Error("expected denied without userId");
   if (!r.reason?.includes("Unauthorized")) throw new Error(`unexpected reason: ${r.reason}`);
 });
 
 test("canUseGrokConfirm — backtest lolos tanpa gate langganan Vault", async () => {
-  const GrokConfirmService = require("../src/server/services/GrokConfirmService");
+  const GrokConfirmService = require("../src/modules/research/services/GrokConfirmService");
   const orig = GrokConfirmService.isApiReady;
   GrokConfirmService.isApiReady = () => true;
   try {
@@ -249,7 +249,7 @@ test("canUseGrokConfirm — backtest lolos tanpa gate langganan Vault", async ()
 });
 
 test("hasVaultSubscription — tier VAULT true, FOUNDRY false", () => {
-  const GrokConfirmService = require("../src/server/services/GrokConfirmService");
+  const GrokConfirmService = require("../src/modules/research/services/GrokConfirmService");
   if (!GrokConfirmService.hasVaultSubscription("VAULT")) throw new Error("VAULT should pass");
   if (GrokConfirmService.hasVaultSubscription("FOUNDRY")) throw new Error("FOUNDRY should fail");
 });

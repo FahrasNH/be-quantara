@@ -5,12 +5,12 @@
  */
 
 const { describe, test, expect, run } = require("./helpers/jest-lite");
-const { mapBacktestTrade, buildTradesCsv } = require("../src/server/services/BacktestCsvService");
+const { mapBacktestTrade, buildTradesCsv } = require("../src/modules/backtest/services/BacktestCsvService");
 const {
   strategyCsvColumnKeys,
   resolveExportColumnKeys,
   UNIVERSAL_CSV_COLUMN_KEYS,
-} = require("../src/server/services/csv/strategyReasonFormatters");
+} = require("../src/shared/csv/strategyReasonFormatters");
 const {
   TRADE_EXPORT_COLUMN_KEYS,
   DROPPED_ML_CSV_COLUMN_KEYS,
@@ -252,7 +252,7 @@ describe("CORE CSV schema (Sprint 14 redesign)", () => {
   });
 
   test("Full Export (exportBacktests) includes geometry + ML union columns", () => {
-    const { exportBacktests, exportBacktestsXlsx } = require("../src/server/services/BacktestCsvService");
+    const { exportBacktests, exportBacktestsXlsx } = require("../src/modules/backtest/services/BacktestCsvService");
     const XLSX = require("xlsx");
     const record = {
       id: 4, symbol: "BTCUSDT", strategy_key: "BREAKOUT_RETEST",
@@ -301,7 +301,7 @@ describe("CORE CSV schema (Sprint 14 redesign)", () => {
   });
 
   test("Strategy-specific XLSX: SMC + Wyckoff → self-contained sheets with correct column counts", () => {
-    const { exportBacktestsXlsx } = require("../src/server/services/BacktestCsvService");
+    const { exportBacktestsXlsx } = require("../src/modules/backtest/services/BacktestCsvService");
     const XLSX = require("xlsx");
     const { ML_FIELD_SETS } = require("#shared/csv/tradeExportCsv.js");
     const base = {
@@ -346,7 +346,7 @@ describe("CORE CSV schema (Sprint 14 redesign)", () => {
   });
 
   test("Full CSV SMC-only batch exposes sweepStrength", () => {
-    const { exportBacktests } = require("../src/server/services/BacktestCsvService");
+    const { exportBacktests } = require("../src/modules/backtest/services/BacktestCsvService");
     const csv = exportBacktests([{
       id: 6, symbol: "BTCUSDT", strategy_key: "SMART_MONEY_CONCEPTS",
       trades_data: [{

@@ -20,7 +20,7 @@ require("dotenv").config();
 const path = require("path");
 const fs   = require("fs");
 
-const ShadowCollectionService = require("../../src/server/services/ShadowCollectionService");
+const ShadowCollectionService = require("../../src/modules/ml/services/ShadowCollectionService");
 const { notifyInfo }          = require("../../src/infrastructure/notifications/TelegramNotifier");
 
 // ── Parse CLI args ────────────────────────────────────────────────────────────

@@ -4,10 +4,10 @@
  */
 const { resolveConflicts } = require("#core/signal-engine/SignalConflictResolver.js");
 const { buildTradeAttribution } = require("#modules/analytics/domain/tradeAttribution.js");
-const { filterStrategiesByMode, isStrategyLiveReady } = require("../src/services/entitlement");
-const { strategyGuard, DRY_RUN_ONLY_STRATEGIES } = require("../src/middleware/strategyGuard");
+const { filterStrategiesByMode, isStrategyLiveReady } = require("../src/modules/users/services/entitlement");
+const { strategyGuard, DRY_RUN_ONLY_STRATEGIES } = require("../src/shared/middleware/strategyGuard");
 const AccountCoordinator = require("#modules/trading/domain/AccountCoordinator.js");
-const MultiStrategyCoordinator = require("../src/application/MultiStrategyCoordinator");
+const MultiStrategyCoordinator = require("../src/modules/trading/application/MultiStrategyCoordinator");
 
 let pass = 0, fail = 0;
 const t = (name, cond) => {

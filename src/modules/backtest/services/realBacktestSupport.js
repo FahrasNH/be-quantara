@@ -11,7 +11,7 @@ const { STRATEGIES, resolveStrategyDefaults } = require("#config/strategyDefault
 const { normalizeSmcParams } = require("../../../core/strategy-engine/af/smcParamCompat");
 const { resolveFeeSchedule } = require("../../../shared/constants/exchangeFeeSchedules");
 const { enrichMetaWithGradedScore } = require("../../../core/strategy-engine/scoring/ComponentScoringEngine");
-const { resolveEntryReasons } = require("../../../server/services/csv/strategyReasonFormatters");
+const { resolveEntryReasons } = require("../../../shared/csv/strategyReasonFormatters");
 const { buildBacktestEntryContext } = require("../../analytics/domain/engineTradeMlAdapter");
 const {
   extractTsVpEnrichment,

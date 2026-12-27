@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { exportBacktests } = require("../src/server/services/BacktestCsvService");
+const { exportBacktests } = require("../src/modules/backtest/services/BacktestCsvService");
 
 const sample = [{
   id: 1,

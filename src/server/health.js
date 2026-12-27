@@ -10,7 +10,7 @@ const notifier = require("#infra/notifications/TelegramNotifier.js");
 
 const healthHandler = (req, res) => {
   const backtest = BacktestJobService.queueStats();
-  const { isEmailConfigured } = require("../services/EmailService");
+  const { isEmailConfigured } = require("../modules/auth/services/EmailService");
   res.json({
     ok: true,
     timestamp: new Date().toISOString(),

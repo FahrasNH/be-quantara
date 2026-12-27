@@ -11,7 +11,7 @@
 require("dotenv").config();
 const fs = require("fs");
 const db = require("../src/infrastructure/db/database");
-const XaiTrainingService = require("../src/server/services/XaiTrainingService");
+const XaiTrainingService = require("../src/modules/research/services/XaiTrainingService");
 
 function parseArgs() {
   const args = { limit: 500 };

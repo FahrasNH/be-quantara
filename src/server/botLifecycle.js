@@ -92,8 +92,8 @@ async function resumeOneBot(bot, { source = "startup" } = {}) {
 
 /** Satu percobaan resume — throw bila gagal (untuk retry loop di resumeOneBot). */
 async function _resumeOneBotAttempt(bot, prisma) {
-  const { getExchangeCredentials } = require("../services/userExchange");
-  const { getConnectedExchange } = require("../services/ExchangeService");
+  const { getExchangeCredentials } = require("../modules/trading/services/userExchange");
+  const { getConnectedExchange } = require("../modules/trading/services/ExchangeService");
   const { isAllowedSymbol } = require("../shared/constants/allowedSymbols");
 
   // Simbol di luar allowlist (delisted, mis. GRASSUSDT) resume dalam mode

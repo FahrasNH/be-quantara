@@ -17,7 +17,7 @@ const path = require("path");
 /** be-bot-trading/ — stable regardless of shell cwd */
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 require("dotenv").config({ path: path.join(REPO_ROOT, ".env") });
-const { runTripleTypeBacktest, runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("../../../src/server/services/RealStrategyBacktestService");
+const { runTripleTypeBacktest, runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("../../../src/modules/backtest/services/RealStrategyBacktestService");
 const { toCsv, TRADE_EXPORT_COLUMNS } = require("#shared/csv/tradeExportCsv.js");
 const { SMC_ML_CSV_COLUMNS } = require("../../../src/core/strategy-engine/af/smcEntry");
 const {

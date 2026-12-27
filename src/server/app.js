@@ -14,31 +14,31 @@ const backup = require("../infrastructure/backup/BackupScheduler");
 const telegramBot = require("../infrastructure/notifications/TelegramBotPoller");
 
 // Middleware
-const { authMiddleware } = require("../middleware/auth");
-const { errorHandler } = require("../middleware/errorHandler");
+const { authMiddleware } = require("../shared/middleware/auth");
+const { errorHandler } = require("../shared/middleware/errorHandler");
 
 // Routes
-const createAuthRouter = require("./routes/auth");
-const createBotsRouter = require("./routes/bots-afs");
-const createMarketRouter = require("./routes/market");
-const createHistoryRouter = require("./routes/history");
-const createBacktestRouter = require("./routes/backtest");
-const createAiRouter = require("./routes/ai");
-const createLegacyRouter = require("./routes/legacy");
-const createAccountRouter = require("./routes/account");
-const createAdminRouter = require("./routes/admin");
-const createSubscriptionRouter = require("./routes/subscription");
-const createAdminVouchersRouter = require("./routes/adminVouchers");
-const { createPaymentsRouter, createPaymentWebhookRouter } = require("./routes/payments");
-const createAnalyticsRouter    = require("./routes/analytics");
-const createMetaSelectorRouter = require("./routes/metaSelector");
-const createResearchDatasetRouter = require("./routes/researchDataset");
-const createParametersRouter   = require("./routes/parameters");
+const createAuthRouter = require("../modules/auth/routes/auth");
+const createBotsRouter = require("../modules/trading/routes/bots-afs");
+const createMarketRouter = require("../modules/market/routes/market");
+const createHistoryRouter = require("../modules/trading/routes/history");
+const createBacktestRouter = require("../modules/backtest/routes/backtest");
+const createAiRouter = require("../modules/research/routes/ai");
+const createLegacyRouter = require("../modules/trading/routes/legacy");
+const createAccountRouter = require("../modules/trading/routes/account");
+const createAdminRouter = require("../modules/admin/routes/admin");
+const createSubscriptionRouter = require("../modules/payment/routes/subscription");
+const createAdminVouchersRouter = require("../modules/payment/routes/adminVouchers");
+const { createPaymentsRouter, createPaymentWebhookRouter } = require("../modules/payment/routes/payments");
+const createAnalyticsRouter    = require("../modules/analytics/routes/analytics");
+const createMetaSelectorRouter = require("../modules/ml/routes/metaSelector");
+const createResearchDatasetRouter = require("../modules/research/routes/researchDataset");
+const createParametersRouter   = require("../modules/ml/routes/parameters");
 
 // ── Env validation (fail-fast sebelum boot) ─────────────────────────────────
 cfg.validate();
 
-const { isEmailConfigured, verifySmtpConnection } = require("../services/EmailService");
+const { isEmailConfigured, verifySmtpConnection } = require("../modules/auth/services/EmailService");
 if (!isEmailConfigured()) {
   console.warn(
     "[startup] EMAIL_* belum dikonfigurasi — email verifikasi & reset password tidak akan terkirim."
@@ -279,7 +279,7 @@ db.init()
     const performanceAggregationCron = require("../infrastructure/cron/performanceAggregationCron");
     performanceAggregationCron.start();
     // Purge soft-deleted exchange keys older than 7 days (every 6h)
-    const { scheduleKeyPurge } = require("../services/exchangeKeyPurge");
+    const { scheduleKeyPurge } = require("../modules/trading/services/exchangeKeyPurge");
     scheduleKeyPurge();
 
     pairClassifier.refreshDynamic().catch(() => {});

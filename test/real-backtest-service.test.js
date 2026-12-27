@@ -10,7 +10,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
-const { runRealBacktest, runMultiTypeBacktest } = require("../src/server/services/RealStrategyBacktestService");
+const { runRealBacktest, runMultiTypeBacktest } = require("../src/modules/backtest/services/RealStrategyBacktestService");
 
 // Deterministic regime-cycling candles (no Math.random → reproducible).
 function gen(days, iv, seed = 42) {

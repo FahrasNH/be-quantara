@@ -4,7 +4,7 @@
  *  - konsultasi AccountCoordinator (groupKey + direction lock),
  *  - hitung atribusi trade (buildTradeAttribution) → firedByStrategy + SL/TP.
  */
-const MultiStrategyCoordinator = require("../src/application/MultiStrategyCoordinator");
+const MultiStrategyCoordinator = require("../src/modules/trading/application/MultiStrategyCoordinator");
 const AccountCoordinator = require("#modules/trading/domain/AccountCoordinator.js");
 const { buildTradeAttribution } = require("#modules/analytics/domain/tradeAttribution.js");
 

@@ -15,7 +15,7 @@ const {
   formatVolumeProfileReasons,
   formatMeanReversionReasons,
   formatBreakoutReasons,
-} = require("../src/server/services/csv/strategyReasonFormatters");
+} = require("../src/shared/csv/strategyReasonFormatters");
 
 describe("formatExitReason", () => {
   test("maps TP/SL/TIME_STOP/partials", () => {

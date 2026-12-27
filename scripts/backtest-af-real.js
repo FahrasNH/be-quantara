@@ -15,7 +15,7 @@
  */
 
 require("dotenv").config();
-const { runRealBacktest } = require("../src/server/services/RealStrategyBacktestService");
+const { runRealBacktest } = require("../src/modules/backtest/services/RealStrategyBacktestService");
 
 const args = process.argv.slice(2);
 const get = (flag, def) => {
@@ -70,7 +70,7 @@ function genMock(symbol, days, intervalMin) {
 async function loadCandles(tf) {
   if (SOURCE === "mock") return genMock(SYMBOL, DAYS, TF_MIN[tf] || 15);
   // DB / exchange path
-  const HistoricalKlinesService = require("../src/server/services/HistoricalKlinesService");
+  const HistoricalKlinesService = require("../src/modules/backtest/services/HistoricalKlinesService");
   const userId = get("--user", null);
   const start = get("--start", null);
   const end = get("--end", null);

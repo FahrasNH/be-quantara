@@ -8,6 +8,8 @@
  * surface, including backtest and dry-run.
  */
 
+const { normalizeStrategyKey } = require("./strategyKeyNormalizer");
+
 const TRADE_TYPE_ALIASES = Object.freeze({
   A: "Scalping",
   B: "Intraday",
@@ -61,12 +63,12 @@ function isAmtScalpingShelved(config = {}) {
 }
 
 function isAmtStrategyKey(strategyKey) {
+  const key = normalizeStrategyKey(String(strategyKey || "").trim().toUpperCase());
   return new Set([
     "AUCTION_MARKET_THEORY",
     "AMT",
-    "TS_VP",
     "VOLUME_PROFILE",
-  ]).has(String(strategyKey || "").trim().toUpperCase());
+  ]).has(key);
 }
 
 /** Remove disabled AMT legs before candles are fetched or a leg is executed. */

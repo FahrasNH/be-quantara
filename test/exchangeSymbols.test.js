@@ -49,6 +49,10 @@ class FakeExchange {
     if (control.loadMarketsImpl) return control.loadMarketsImpl();
     return fakeMarkets();
   }
+  async fetchBalance() {
+    if (control.fetchBalanceImpl) return control.fetchBalanceImpl();
+    return {};
+  }
   async sapiGetAccountApiRestrictions() {
     return control.apiRestrictions;
   }
@@ -93,7 +97,7 @@ Module._load = function (request, parent, isMain) {
   return origLoad.apply(this, arguments);
 };
 
-const ExchangeService = require("../src/services/ExchangeService");
+const ExchangeService = require("../src/modules/trading/services/ExchangeService");
 const BinanceClient = require("../src/infrastructure/exchange/BinanceClient");
 
 // ── Tiny harness ──────────────────────────────────────────────────────────────
@@ -179,13 +183,28 @@ async function test(name, fn) {
     );
   });
 
-  await test("C-AC2: Binance key WITHOUT futures permission → rejected", async () => {
+  await test("C-AC2: fapi fetchBalance is authoritative when enableFutures flag is false", async () => {
+    // Current contract: a successful futures-domain fetchBalance proves the key
+    // works on the domain the bot trades on; the SPOT apiRestrictions flag is a
+    // secondary signal only (warns, does not reject).
     control.apiRestrictions = { enableFutures: false, enableWithdrawals: false };
     const client = new BinanceClient("k", "s");
-    await assert.rejects(
-      () => client.validatePermissions(),
-      (e) => e.statusCode === 400 && e.code === "FUTURES_PERMISSION_MISSING"
-    );
+    const r = await client.validatePermissions();
+    assert.deepStrictEqual(r, { ok: true, futures: true, withdrawal: false });
+  });
+
+  await test("C-AC2b: futures fetchBalance failure → rejected with diagnoseError code", async () => {
+    control.fetchBalanceImpl = () => { throw new Error("-2015 Invalid API-key, IP, or permissions"); };
+    try {
+      control.apiRestrictions = { enableFutures: true, enableWithdrawals: false };
+      const client = new BinanceClient("k", "s");
+      await assert.rejects(
+        () => client.validatePermissions(),
+        (e) => e.statusCode === 400 && e.code === "BINANCE_KEY_OR_IP_REJECTED"
+      );
+    } finally {
+      control.fetchBalanceImpl = null;
+    }
   });
 
   await test("C-AC3: valid key (futures, no withdrawal) → accepted", async () => {
