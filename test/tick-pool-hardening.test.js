@@ -24,10 +24,12 @@ const engine = fs.readFileSync(
   path.join(__dirname, "../src/modules/trading/application/BotEngine.js"),
   "utf8"
 );
-const db = fs.readFileSync(
-  path.join(__dirname, "../src/infrastructure/db/database.js"),
-  "utf8"
-);
+// database.js is a facade since the P1 split: pool config lives in pool.js and
+// candle cache queries in candleCacheRepository.js.
+const db = [
+  fs.readFileSync(path.join(__dirname, "../src/infrastructure/db/pool.js"), "utf8"),
+  fs.readFileSync(path.join(__dirname, "../src/infrastructure/db/candleCacheRepository.js"), "utf8"),
+].join("\n");
 const prisma = fs.readFileSync(
   path.join(__dirname, "../src/infrastructure/db/prismaClient.js"),
   "utf8"
