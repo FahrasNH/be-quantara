@@ -28,6 +28,15 @@ const FE_PROBE = `
 import * as tsm from "./src/utils/tierStrategyMap.js";
 import * as norm from "./src/utils/strategyKeyNormalizer.js";
 import * as st from "./src/constants/strategySupportedTypes.js";
+import * as fmt from "./src/utils/strategyReasonFormatters.js";
+const strategies = ["SMART_MONEY_CONCEPTS","WYCKOFF","VOLUME_SPREAD_ANALYSIS","TREND_FOLLOWING","MARKET_STRUCTURE","AUCTION_MARKET_THEORY","MEAN_REVERSION","SUPPLY_AND_DEMAND","STATISTICAL_ARBITRAGE","BREAKOUT_RETEST","ICT_STYLE_TRADING","LIQUIDATION_SQUEEZE"];
+const meta = { side: "LONG", rsi: 28, volumeRatio: 1.8, relVol: 1.8, sweep: true, sweepSide: "SSL", sweepStrength: 2.2, fvg: true, fvgSizeAtr: 0.8, displacementAtr: 1.4, bos: true, choch: true, htfTrend: "BULLISH", confidence: 82, reg: "BALANCE", adx: 18, bbWidth: 0.8, rsiVal: 28, vwapDev: -1.6, zScore: -2.1, squeezeWidth: 0.6, breakoutVolume: 1.9, retestDepth: 0.35, rejectionWick: 0.55, consolidationBars: 28, spring: { detected: true, depthAtr: 0.4 }, stopVolume: true, effortResult: true, htfAlign: true, structure: "HH/HL", vwapReclaim: true, auctionEdge: true, killZone: "LONDON", liquidityRaid: true, oiSpike: true };
+const exitKeys = ["TP","TP1","TP2","SL","TRAILING_STOP","TIME_STOP","MANUAL","EMERGENCY_STOP","PARTIAL_TP","BREAK_EVEN"];
+const formatters = {
+  exitLabels: fmt.EXIT_REASON_LABELS,
+  exits: Object.fromEntries(exitKeys.map(k => [k, fmt.formatExitReason(k)])),
+  entries: Object.fromEntries(strategies.map(k => [k, fmt.resolveEntryReasons(k, meta)])),
+};
 const aliases = [
   "AF_SMC","AF_WYCKOFF","AF_VSA","TS_TF","TS_MS","TS_VP","MD_MR","MD_SD","MD_SA",
   "BS_BR","BS_ICT","BS_LS","ADAPTIVE_FUSION","TREND_SURGE","MEAN_DRIFT","BREAKOUT_STORM",
@@ -38,6 +47,7 @@ console.log(JSON.stringify({
   tierComponents: tsm.TIER_PACKAGE_COMPONENTS,
   supported: st.STRATEGY_SUPPORTED_TYPES,
   aliases: Object.fromEntries(aliases.map(k => [k, norm.normalizeStrategyKey(k)])),
+  formatters,
 }));
 `;
 
@@ -103,6 +113,27 @@ for (const [alias, feNormalized] of Object.entries(fe.aliases)) {
   );
   checks++;
 }
+
+// Reason formatter outputs (entry reasons, exit reasons, exit labels) must match.
+const BE_FMT = require("../src/shared/csv/strategyReasonFormatters");
+const SAMPLE_META = {
+  side: "LONG", rsi: 28, volumeRatio: 1.8, relVol: 1.8, sweep: true, sweepSide: "SSL", sweepStrength: 2.2,
+  fvg: true, fvgSizeAtr: 0.8, displacementAtr: 1.4, bos: true, choch: true, htfTrend: "BULLISH", confidence: 82,
+  reg: "BALANCE", adx: 18, bbWidth: 0.8, rsiVal: 28, vwapDev: -1.6, zScore: -2.1, squeezeWidth: 0.6,
+  breakoutVolume: 1.9, retestDepth: 0.35, rejectionWick: 0.55, consolidationBars: 28,
+  spring: { detected: true, depthAtr: 0.4 }, stopVolume: true, effortResult: true, htfAlign: true,
+  structure: "HH/HL", vwapReclaim: true, auctionEdge: true, killZone: "LONDON", liquidityRaid: true, oiSpike: true,
+};
+for (const [key, feReasons] of Object.entries(fe.formatters.entries)) {
+  assert.deepEqual(feReasons, BE_FMT.resolveEntryReasons(key, SAMPLE_META), `resolveEntryReasons(${key}) differs FE vs BE`);
+  checks++;
+}
+for (const [k, feExit] of Object.entries(fe.formatters.exits)) {
+  assert.equal(feExit, BE_FMT.formatExitReason(k), `formatExitReason(${k}) differs FE vs BE`);
+  checks++;
+}
+assert.deepEqual(fe.formatters.exitLabels, BE_FMT.EXIT_REASON_LABELS, "EXIT_REASON_LABELS differs FE vs BE");
+checks++;
 
 console.log(`\n═══ FE ↔ BE strategy parity ═══\n`);
 console.log(`  ✓ ${checks} parity checks passed (${TIERS.length} tiers, ${allSupportedKeys.size} strategy type sets, ${Object.keys(fe.aliases).length} aliases)`);
