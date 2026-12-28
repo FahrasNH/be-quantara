@@ -243,3 +243,38 @@ Direction (LONG vs SHORT) not in labels.
 ---
 
 *Update when gate order or label mapping change.*
+
+---
+
+## Opt-in Swing BTC research profiles (default OFF)
+
+Swing Trend Following BTC research profiles live in
+`src/core/strategy-engine/ts/swingBtcProfiles.js` (catalog) and
+`src/core/strategy-engine/ts/swingBtcPlanner.js` (pure planner):
+
+- `BTC_SWING_TP5_TRANSITION_V1` — 2.5×ATR 4H stop clamped to 1–5% of entry,
+  TP 5% of entry, base risk 0.0035 × transition 0.75 = 0.002625 once.
+- `BTC_SWING_TP8_ATR1_REFERENCE` — 1×ATR 4H stop, TP 8%, same eligibility.
+
+Both are `RESEARCH_ONLY`, `enabled=false` in the catalog, and require both an
+explicit `profileId` (backtest opts/config or BotEngine config) and the
+`BTC_SWING_PROFILE_ENABLED=true` feature flag. Without `profileId` or with the
+flag off, the legacy Trend Following path is unchanged byte-for-byte.
+
+Eligibility: `TREND_FOLLOWING`, `Swing` leg only (one active leg),
+`BTCUSD`/`BTCUSDT` canonical symbols, closed weekly EMA9/21/50 alignment and
+ADX(14) ≥ 25, daily D−1 strength `0.50 ≤ S < 0.80` (`TRANSITION`), 4H ATR ≥
+0.8% of price, fresh Donchian 20 breakout, volume ≥ `minVolRatio`. The planner
+returns deterministic rejection reason codes (`PROFILE_*`) and quantizes
+levels/quantity to contract tick/step, rejecting minQty risk breaches instead
+of bumping to exchange minimum lot. Profile backtest metadata is recorded on
+trades/results and exported as additional columns at the end of the Full CSV
+only for profile runs. Existing SL/TP + position management stays the single
+owner (no second trailing/partial engine); `managementMode` records whether
+the run used full TP/SL or the existing partial ladder.
+
+Known deferred items: live average fill price re-planning after exchange fill
+(clients currently return `entryFill` mode strings, not average price; the
+BotEngine hook plans from closed candles + execution price and keeps existing
+protection fail-safes), exchange partial-fill/retry tick simulation, and
+forward-simulation logging/evaluation (Stage 4).

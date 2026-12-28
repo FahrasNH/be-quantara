@@ -14,7 +14,27 @@ const { buildTrendFollowingMtfContext } = require("../../../core/strategy-engine
 // ── Quantara Patch v1.0 ─────────────────────────────────────────────────────
 const { isDuplicate } = require("../../../core/signal-engine/signalIdempotency");
 const { meanReversionRegimeFilter } = require("../../../core/signal-engine/htfRegimeFilter");
-const { computeDailyTrendStrength, getRegimeForDate, applyRegimeGate } = require("../../../core/signal-engine/dailyRegimeGate");
+const {
+  computeDailyTrendStrength,
+  getRegimeForDate,
+  getDailyRegimeDetailsForDate,
+  applyRegimeGate,
+} = require("../../../core/signal-engine/dailyRegimeGate");
+const {
+  computeWeeklyIndicators,
+  weeklyValuesAtIndex,
+  lastClosedCandleIndex,
+  resolveContractRulesFromClient,
+  mapDailyDetailToProfileInput,
+  resolveSwingBtcActivationForRun,
+  createSwingBtcProfileContext,
+  buildSwingBtcProfileMetadata,
+} = require("../../../core/strategy-engine/ts/swingBtcProfileAdapter");
+const {
+  planSwingBtcProfile,
+  preflightSwingBtcProfile,
+  managementModeFromTpMode,
+} = require("../../../core/strategy-engine/ts/swingBtcPlanner");
 const { getStrategy } = require("#config/strategyDefaults.js");
 const {
   requiresHtfFailClosed,
@@ -1341,6 +1361,54 @@ class BotEngine extends EventEmitter {
 
       this.state.lastPrice = price;
 
+      // Opt-in Swing BTC profile (flag + explicit profileId only). Default
+      // bots skip this block entirely; profile path uses closed weekly candles
+      // and the D−1 daily strength snapshot.
+      let swingBtcProfile = null;
+      let swingBtcProfileSnapshot = null;
+      let swingBtcBlockedReason = null;
+      const swingBtcRequest = this._resolveSwingBtcProfileRequest();
+      if (swingBtcRequest) {
+        if (!swingBtcRequest.active) {
+          swingBtcBlockedReason = swingBtcRequest.reasonCode || "PROFILE_DISABLED";
+          this.state.lastSwingBtcProfileRejection = {
+            reasonCode: swingBtcBlockedReason,
+            profileId: swingBtcRequest.profileId ?? null,
+            at: Date.now(),
+          };
+        } else {
+          swingBtcProfile = swingBtcRequest.context;
+          const built = await this._buildSwingBtcProfileTickSnapshot({
+            profileContext: swingBtcProfile,
+            lastIdx,
+            price,
+            atr,
+            indicators,
+          });
+          swingBtcProfileSnapshot = built.snapshot;
+          if (built.preflightReason) {
+            swingBtcBlockedReason = built.preflightReason;
+            this.state.lastSwingBtcProfileRejection = {
+              reasonCode: built.preflightReason,
+              profileId: swingBtcProfile.profileId,
+              at: Date.now(),
+            };
+          } else if (built.snapshot.weeklyIndicators) {
+            const wi = built.snapshot.weeklyIndicators;
+            indicators.closesHTF = wi.closes;
+            indicators.highsHTF = wi.highs;
+            indicators.lowsHTF = wi.lows;
+            indicators.emaFastHTF = wi.ema9;
+            indicators.emaMidHTF = wi.ema21;
+            indicators.emaSlowHTF = wi.ema50;
+            indicators.adxHTF = wi.adx;
+          }
+        }
+        if (swingBtcBlockedReason && this._shouldLogDecision()) {
+          this._log("info", `[SWING-BTC-PROFILE] Entry diblok — ${swingBtcBlockedReason}`);
+        }
+      }
+
       if (this.state.checkCount % 5 === 1) {
         const htfLabel   = this.config.higherTf ? ` | HTF(${this.config.higherTf}): ${this.state.htfTrend}` : "";
         const trendLabel = emaTrend
@@ -1407,19 +1475,29 @@ class BotEngine extends EventEmitter {
         if (this._shouldLogDecision()) {
           this._log("info", "⏸ Legacy monitor-only — tidak buka posisi baru");
         }
-      } else if (!tfPendingResult.active && this.state.openPositions.length < this.config.maxPositions) {
+      } else if (!swingBtcBlockedReason && !tfPendingResult.active && this.state.openPositions.length < this.config.maxPositions) {
         // ── STEP 1: Risk gates (daily loss, cooldown, max trades, ATR, HTF) ──
         const atrLegOv = resolveAtrLegOverride(this.config, null);
         const atrBaselineArr = atrLegOv.atrGateRelative === true || this.config.atrGateRelative === true
           ? buildAtrBaseline(indicators.atr)
           : null;
         const atrBaselineNow = atrBaselineArr?.[lastIdx] ?? null;
-        const atrGateCfg = {
-          ...this.config,
-          ...atrLegOv,
-          atrBaseline: atrBaselineNow,
-          _atrBaseline: atrBaselineNow,
-        };
+        const atrGateCfg = swingBtcProfile
+          ? {
+              ...this.config,
+              ...atrLegOv,
+              atrGateRelative: false,
+              atrMinMult: swingBtcProfile.profile.atrMinPct,
+              atrMaxMult: Infinity,
+              atrBaseline: null,
+              _atrBaseline: null,
+            }
+          : {
+              ...this.config,
+              ...atrLegOv,
+              atrBaseline: atrBaselineNow,
+              _atrBaseline: atrBaselineNow,
+            };
         const gate = this._checkRiskGates(atr, price, atrGateCfg);
         if (!gate.ok) {
           if (this._shouldLogDecision()) {
@@ -1441,7 +1519,9 @@ class BotEngine extends EventEmitter {
             const emaDelta  = emaS > 0 ? Math.abs(emaF - emaS) / emaS : 0;
             const trendStr  = Math.min(emaDelta * 50, 1.0); // normalisasi 0–1
 
-            const htfTrendStrength = attachHtfContext(indicators, htfCandlesCache, this.config);
+            const htfTrendStrength = swingBtcProfile
+              ? null
+              : attachHtfContext(indicators, htfCandlesCache, this.config);
 
             let signal = detectSignal(indicators, lastIdx, {
               ...this.config,
@@ -1469,7 +1549,12 @@ class BotEngine extends EventEmitter {
               htfTrendStrengthMin:  this.config.htfTrendStrengthMin,
               pairTier:             this.config.pairTier,
               tierOverrides:        this.config.tierOverrides,
-              htfIdx: htfCandlesCache?.length >= 30 ? htfCandlesCache.length - 2 : undefined,
+              htfIdx: swingBtcProfileSnapshot
+                ? swingBtcProfileSnapshot.weeklyIndex
+                : (htfCandlesCache?.length >= 30 ? htfCandlesCache.length - 2 : undefined),
+              adxMinStrength: swingBtcProfile
+                ? Math.max(this.config.adxMinStrength ?? 0, swingBtcProfile.profile.weeklyAdxMin)
+                : this.config.adxMinStrength,
               mtfIdx: tfMtfContext?.indexByEntry?.[lastIdx],
               tsCombinationMode:    this.config.tsCombinationMode || "race",
               tsUseStructureGate:   this.config.tsUseStructureGate,
@@ -1484,7 +1569,7 @@ class BotEngine extends EventEmitter {
             // fail-open here because the existing HTF availability gate below
             // is the authoritative data-safety guard.
             const tfLegOverride = this._resolveTrendFollowingLeg();
-            if (signal && tfLegOverride?.tfRequireStrongTrend === true
+            if (signal && !swingBtcProfile && tfLegOverride?.tfRequireStrongTrend === true
                 && this.state.dailyRegime !== "STRONG_TREND") {
               this._log("info",
                 `[TF] ${signal} diblok — daily regime ${this.state.dailyRegime}, `
@@ -1563,7 +1648,7 @@ class BotEngine extends EventEmitter {
             const htfModeKey = normalizeStrategyKey(this.config.signalType)
               || normalizeStrategyKey(this.config.strategyKey);
             let filteredSignal = mrSignal;
-            if (mrSignal) {
+            if (mrSignal && !swingBtcProfile) {
               if (
                 this.config.higherTf
                 && this.state.htfTrend === "UNKNOWN"
@@ -1587,6 +1672,43 @@ class BotEngine extends EventEmitter {
             if (filteredSignal && this.state.lastLossSetup === `${filteredSignal}@${price}`) {
               this._log("info", `[CHURN] Entry diblok — setup identik dengan loss terakhir (${filteredSignal} @ $${price}); tunggu candle baru`);
               filteredSignal = null;
+            }
+
+            // Opt-in Swing BTC profile pre-plan at the closed signal candle.
+            // The full plan (risk budget, quantized levels/quantity) is rebuilt
+            // inside _handleSignal with the live available equity.
+            let swingBtcSignalOptions = null;
+            if (filteredSignal && swingBtcProfile && swingBtcProfileSnapshot) {
+              const prePlan = this._planSwingBtcProfileFromSnapshot({
+                profileContext: swingBtcProfile,
+                snapshot: swingBtcProfileSnapshot,
+                side: filteredSignal,
+                entryPrice: price,
+                equity: this.state.capital,
+              });
+              if (prePlan.status !== "READY") {
+                this._log("info",
+                  `[SWING-BTC-PROFILE] ${filteredSignal} ditolak — ${prePlan.reasonCode}`
+                );
+                this.state.lastSwingBtcProfileRejection = {
+                  reasonCode: prePlan.reasonCode,
+                  profileId: swingBtcProfile.profileId,
+                  side: filteredSignal,
+                  at: Date.now(),
+                };
+                filteredSignal = null;
+              } else {
+                swingBtcSignalOptions = {
+                  swingBtcProfile: {
+                    context: swingBtcProfile,
+                    snapshot: swingBtcProfileSnapshot,
+                    prePlan,
+                  },
+                  slDist: prePlan.stopDistance,
+                  tpDist: prePlan.tpDistance,
+                  riskPerTrade: prePlan.effectiveRiskFraction,
+                };
+              }
             }
 
             // ── MULTI-POSITION MODE (v3.0): ADAPTIVE_FUSION independent components ──
@@ -1700,6 +1822,16 @@ class BotEngine extends EventEmitter {
 
               // P1: For ADAPTIVE_FUSION, use component-aware SL/TP
               let signalOptions = {};
+              if (swingBtcSignalOptions) {
+                Object.assign(signalOptions, swingBtcSignalOptions);
+                const prePlan = swingBtcSignalOptions.swingBtcProfile?.prePlan;
+                if (prePlan) {
+                  Object.assign(
+                    indicatorSnapshot,
+                    buildSwingBtcProfileMetadata(prePlan, swingBtcProfile),
+                  );
+                }
+              }
               const strategyMeta = typeof this.strategy?.getLastSignalMeta === "function"
                 ? this.strategy.getLastSignalMeta()
                 : null;
@@ -1828,9 +1960,11 @@ class BotEngine extends EventEmitter {
                 signalOptions.tpDist = signalOptions.slDist * this.config.riskReward;
               }
 
-              const grokGate = await this._applyGrokConfirmGate(
-                filteredSignal, price, atr, indicatorSnapshot, signalOptions
-              );
+              const grokGate = swingBtcProfile
+                ? { signal: filteredSignal, signalOptions }
+                : await this._applyGrokConfirmGate(
+                    filteredSignal, price, atr, indicatorSnapshot, signalOptions
+                  );
               if (!grokGate.signal) {
                 filteredSignal = null;
               } else {
@@ -1853,14 +1987,16 @@ class BotEngine extends EventEmitter {
               if (dup) {
                 this._log("warn", `Duplicate signal dibuang — ${filteredSignal} @candle ${candleOpenTime}`);
               } else {
-                const queuedRetest = this._queueTrendFollowingRetest(
-                  filteredSignal,
-                  price,
-                  atr,
-                  indicatorSnapshot,
-                  signalOptions,
-                  candleOpenTime,
-                );
+                const queuedRetest = swingBtcProfile
+                  ? false
+                  : this._queueTrendFollowingRetest(
+                      filteredSignal,
+                      price,
+                      atr,
+                      indicatorSnapshot,
+                      signalOptions,
+                      candleOpenTime,
+                    );
                 if (!queuedRetest) {
                   await this._handleSignal(filteredSignal, price, atr, indicatorSnapshot, signalOptions);
                 }
@@ -2056,6 +2192,170 @@ class BotEngine extends EventEmitter {
       name: leg,
       ...(this.config.typeOverrides?.[leg] || {}),
     };
+  }
+
+  /**
+   * Opt-in Swing BTC profile activation for live/dry-run. Returns null unless
+   * profileId is configured AND BTC_SWING_PROFILE_ENABLED=true, so default
+   * bots are completely unaffected.
+   */
+  _resolveSwingBtcProfileRequest() {
+    const leg = this._resolveTrendFollowingLeg();
+    const configuredId = this.config.profileId
+      ?? (leg?.name ? this.config.typeOverrides?.[leg.name]?.profileId : null);
+    if (!configuredId) return null;
+    const strategyKey = this.config.strategyKey || this.config.signalType;
+    const tradeType = leg?.name
+      || this.config.tradeType
+      || this.config.tradeTypeName
+      || null;
+    const activation = resolveSwingBtcActivationForRun({
+      opts: { profileId: this.config.profileId },
+      config: this.config,
+      strategyKey,
+      tradeType,
+      activeTypes: tradeType ? [tradeType] : null,
+      symbol: this.config.symbol,
+      env: process.env,
+    });
+    if (!activation.requested || !activation.featureEnabled) return null;
+    if (!activation.active) {
+      return {
+        requested: true,
+        active: false,
+        reasonCode: activation.reasonCode || "PROFILE_DISABLED",
+        profileId: activation.profileId ?? configuredId,
+      };
+    }
+    const legOverrides = this.config.typeOverrides?.["Swing"] || {};
+    const explicitContract = this.config.contract ?? legOverrides.contract ?? null;
+    const contract = explicitContract
+      || resolveContractRulesFromClient(this.client, this.config.symbol);
+    const context = createSwingBtcProfileContext(activation, {
+      config: this.config,
+      legOverrides,
+      contract,
+      managementMode: managementModeFromTpMode(this.config.tpMode),
+    });
+    if (!context) {
+      return { requested: true, active: false, reasonCode: "PROFILE_DISABLED", profileId: configuredId };
+    }
+    return { requested: true, active: true, context };
+  }
+
+  /**
+   * Build the closed-candle profile snapshot for the current tick. Weekly
+   * candles are fetched separately (120 bars) so EMA50/ADX14 are ready; the
+   * last closed weekly bar is picked with timestamp+7d <= decision time.
+   */
+  async _buildSwingBtcProfileTickSnapshot({ profileContext, lastIdx, price, atr, indicators }) {
+    let weeklyCandles;
+    try {
+      weeklyCandles = await fetchCandlesWithCache(this.client, {
+        exchange: this.config.exchange,
+        symbol: this.config.symbol,
+        interval: "1w",
+        limit: 120,
+        cacheTtlSeconds: HTF_CACHE_TTL,
+        minBars: 60,
+      });
+    } catch {
+      weeklyCandles = null;
+    }
+    const weeklyIndicators = computeWeeklyIndicators(weeklyCandles);
+    const entryIntervalMs = this._trendFollowingIntervalMs();
+    const lastClosedTs = Number(
+      this._lastCandles?.[lastIdx]?.timestamp
+      ?? this._lastCandles?.[lastIdx]?.openTime
+      ?? 0,
+    );
+    const decisionAt = Number.isFinite(lastClosedTs) && lastClosedTs > 0
+      ? lastClosedTs + entryIntervalMs
+      : Date.now();
+    const weeklyIndex = lastClosedCandleIndex(weeklyCandles, 7 * 86400000, decisionAt);
+    const weekly = weeklyValuesAtIndex(weeklyIndicators, weeklyIndex);
+    const weeklyClosed = weeklyIndex >= 0;
+    const entryDate = Number.isFinite(lastClosedTs) && lastClosedTs > 0
+      ? new Date(lastClosedTs).toISOString().split("T")[0]
+      : new Date().toISOString().split("T")[0];
+    const dailyDetail = this._dailyTrendCache
+      ? getDailyRegimeDetailsForDate(entryDate, this._dailyTrendCache)
+      : null;
+    const dailyInput = mapDailyDetailToProfileInput(dailyDetail);
+    const snapshot = {
+      weeklyIndicators,
+      weeklyIndex,
+      weeklyClosed,
+      weekly,
+      ...dailyInput,
+      atr4h: atr,
+      entryPrice: price,
+      signalClose: price,
+      signalAt: Number.isFinite(lastClosedTs) && lastClosedTs > 0 ? lastClosedTs : Date.now(),
+      volume: indicators?.volumes?.[lastIdx] ?? null,
+      volumeSMA: indicators?.volSMA?.[lastIdx] ?? null,
+      contract: profileContext.contract ?? null,
+      managementMode: profileContext.managementMode,
+    };
+    const preflightInput = {
+      atr4h: atr,
+      entryPrice: price,
+      weeklyClosed,
+      ...weekly,
+      ...dailyInput,
+    };
+    const preflightReason = preflightSwingBtcProfile(profileContext.profile, preflightInput);
+    return { snapshot, preflightReason };
+  }
+
+  _planSwingBtcProfileFromSnapshot({ profileContext, snapshot, side, entryPrice, equity }) {
+    const weekly = snapshot.weekly || {
+      weeklyAdx: snapshot.weeklyAdx,
+      weeklyClose: snapshot.weeklyClose,
+      weeklyEma9: snapshot.weeklyEma9,
+      weeklyEma21: snapshot.weeklyEma21,
+      weeklyEma50: snapshot.weeklyEma50,
+      weeklyBars: snapshot.weeklyBars,
+    };
+    return planSwingBtcProfile({
+      profileId: profileContext.profileId,
+      profileVersion: profileContext.profileVersion,
+      profileEnabled: true,
+      symbol: profileContext.canonicalSymbol || this.config.symbol,
+      strategyKey: this.config.strategyKey || this.config.signalType,
+      tradeType: "Swing",
+      activeTypes: ["Swing"],
+      side,
+      signalAt: snapshot.signalAt,
+      signalClosed: true,
+      signalClose: snapshot.signalClose,
+      entryPrice,
+      atr4h: snapshot.atr4h,
+      weeklyAdx: weekly.weeklyAdx,
+      weeklyClose: weekly.weeklyClose,
+      weeklyEma9: weekly.weeklyEma9,
+      weeklyEma21: weekly.weeklyEma21,
+      weeklyEma50: weekly.weeklyEma50,
+      weeklyBars: weekly.weeklyBars,
+      weeklyClosed: snapshot.weeklyClosed,
+      dailyStrengthD1: snapshot.dailyStrengthD1,
+      dailyWarmup: snapshot.dailyWarmup,
+      dailyStale: snapshot.dailyStale,
+      volume: snapshot.volume,
+      volumeSMA: snapshot.volumeSMA,
+      equity,
+      baseRiskFraction: profileContext.baseRiskFraction,
+      transitionMultiplier: profileContext.transitionMultiplier,
+      effectiveRiskFraction: profileContext.effectiveRiskFraction,
+      contract: snapshot.contract ?? profileContext.contract ?? null,
+      perSideFee: this.config.entryMode === "maker"
+        ? (this.config.makerFeeRate ?? 0.0002)
+        : (this.config.feeRate ?? 0.0006),
+      perSideSlippage: this.config.slippagePct ?? 0,
+      minEdgeFeeMultiple: profileContext.minEdgeFeeMultiple,
+      managementMode: profileContext.managementMode,
+      enforceAtrMinPct: true,
+    });
   }
 
   _trendFollowingIntervalMs() {
@@ -2436,6 +2736,7 @@ class BotEngine extends EventEmitter {
 
   async _handleSignal(signal, price, atr, indicatorSnapshot = null, options = {}) {
     if (!atr) { this._log("warn", "ATR tidak tersedia, skip signal"); return; }
+    const swingBtcProfileOpt = options.swingBtcProfile || null;
 
     // BUG-003: dedup open — cegah pembukaan posisi duplikat untuk symbol+side yang
     // sama dalam jendela singkat (mis. tick ganda / restart bot men-trigger ulang
@@ -2478,19 +2779,19 @@ class BotEngine extends EventEmitter {
     // Grok News supplies absolute TP/SL; those prices are authoritative and must not
     // be silently moved by pair-tier multipliers.
     const hasAbsoluteSlTp = options.slPrice != null && options.tpPrice != null;
-    const pairSlMult = hasAbsoluteSlTp ? 1 : (this.config.pairSlMultiplier || 1);
+    const pairSlMult = swingBtcProfileOpt ? 1 : (hasAbsoluteSlTp ? 1 : (this.config.pairSlMultiplier || 1));
     const baseSlDist = options.slDist != null ? options.slDist : atr * this.config.atrMultiplier;
     const derivedSlDist = baseSlDist * pairSlMult;
     // tpDist can be overridden independently (used by ADAPTIVE_FUSION per-component RR)
     const derivedTpDist = options.tpDist != null ? options.tpDist * pairSlMult : derivedSlDist * this.config.riskReward;
-    const sl = hasAbsoluteSlTp
+    let sl = hasAbsoluteSlTp
       ? Number(options.slPrice)
       : (signal === "LONG" ? price - derivedSlDist : price + derivedSlDist);
-    const tp = hasAbsoluteSlTp
+    let tp = hasAbsoluteSlTp
       ? Number(options.tpPrice)
       : (signal === "LONG" ? price + derivedTpDist : price - derivedTpDist);
-    const slDist = hasAbsoluteSlTp ? Math.abs(price - sl) : derivedSlDist;
-    const tpDist = hasAbsoluteSlTp ? Math.abs(tp - price) : derivedTpDist;
+    let slDist = hasAbsoluteSlTp ? Math.abs(price - sl) : derivedSlDist;
+    let tpDist = hasAbsoluteSlTp ? Math.abs(tp - price) : derivedTpDist;
 
     // BUG-08: Hard guard — SL/TP harus finite, positif, dan berada di sisi yang benar.
     // Sinyal dengan SL/TP invalid tidak boleh membuka posisi (unlimited-loss risk).
@@ -2795,12 +3096,57 @@ class BotEngine extends EventEmitter {
       }
     }
 
+    // Opt-in Swing BTC profile: recompute the pure plan with the real equity
+    // base used for sizing, then use planned levels/quantity without applying
+    // pair-tier multipliers or the transition 0.75 multiplier a second time.
+    let profilePlanMeta = null;
+    if (swingBtcProfileOpt) {
+      const profileContext = swingBtcProfileOpt.context;
+      const plan = this._planSwingBtcProfileFromSnapshot({
+        profileContext,
+        snapshot: swingBtcProfileOpt.snapshot,
+        side: signal,
+        entryPrice: price,
+        equity: availCap,
+      });
+      if (plan.status !== "READY") {
+        this._log("info", `[SWING-BTC-PROFILE] ${signal} ditolak — ${plan.reasonCode}`);
+        this.state.lastSwingBtcProfileRejection = {
+          reasonCode: plan.reasonCode,
+          profileId: profileContext.profileId,
+          side: signal,
+          at: Date.now(),
+        };
+        return;
+      }
+      sl = plan.initialStopLoss;
+      tp = plan.initialTakeProfit;
+      slDist = plan.stopDistance;
+      tpDist = plan.tpDistance;
+      profilePlanMeta = buildSwingBtcProfileMetadata(plan, profileContext);
+      if (enrichedSnapshot) {
+        Object.assign(
+          enrichedSnapshot,
+          buildTradeAttribution({
+            strategyKey: attributionKey,
+            strategyLabel: attributionLabel,
+            sl, tp, slDist, tpDist, atr,
+          }),
+          profilePlanMeta,
+        );
+      }
+    }
+
     // Pair-tier position adjustment (v2.3): VOLATILE 0.55× / SEMI_VOLATILE 0.75× /
     // STABLE 0.95× / LIQUID 1.0×. Mengecilkan posisi (manajemen risiko) di koin
     // berisiko tinggi. SELALU dikalikan ke sizing (STRATEGIES.md §9). Default 1.
-    const pairPosAdj = this.config.pairPositionSizeAdjustment || 1;
-    const riskPct = options.riskPerTrade ?? this.config.riskPerTrade;
-    const size = calcPositionSize(availCap, riskPct, price, sl) * pairPosAdj;
+    const pairPosAdj = swingBtcProfileOpt ? 1 : (this.config.pairPositionSizeAdjustment || 1);
+    const riskPct = swingBtcProfileOpt
+      ? profilePlanMeta.effectiveRiskFraction
+      : (options.riskPerTrade ?? this.config.riskPerTrade);
+    const size = swingBtcProfileOpt
+      ? profilePlanMeta.quantity
+      : calcPositionSize(availCap, riskPct, price, sl) * pairPosAdj;
     if (size <= 0) { this._log("warn", "Position size terlalu kecil, skip signal"); return; }
 
     // ── Minimum lot size Bitget — flexible leverage guard ─────────────────────
@@ -2814,7 +3160,14 @@ class BotEngine extends EventEmitter {
     let finalSize    = size;
     let actualRiskPct = riskPct;
 
-    if (finalSize < minLot) {
+    if (swingBtcProfileOpt && finalSize < minLot) {
+      this._log("warn",
+        `[SWING-BTC-PROFILE] qty ${finalSize} < min lot ${minLot} ${sym} — skip (no silent min-lot bump)`
+      );
+      return;
+    }
+
+    if (!swingBtcProfileOpt && finalSize < minLot) {
       const riskIfMinLot = (minLot * Math.abs(price - sl)) / availCap;
       // Batas penerimaan min-lot dibuat lebih ketat (#11): maksimal 2x risk normal,
       // dan tidak boleh melewati maxRiskPerTrade. Sebelumnya boleh sampai 5% (5x niat).
@@ -2914,6 +3267,16 @@ class BotEngine extends EventEmitter {
 
     // requiredMargin mungkin berubah jika size di-scale-down oleh koordinator
     const finalMargin = (price * finalSize) / lev;
+    const profileMetaFinal = profilePlanMeta
+      ? {
+          ...profilePlanMeta,
+          quantity: finalSize,
+          riskAfterRounding: finalSize * slDist,
+        }
+      : null;
+    if (profileMetaFinal && enrichedSnapshot) {
+      Object.assign(enrichedSnapshot, profileMetaFinal);
+    }
 
     // Increment trade counter harian
     this.state.dailyTradeCount += 1;
@@ -3015,6 +3378,7 @@ class BotEngine extends EventEmitter {
           entrySnapshot: enrichedSnapshot,
           // Persist winning-racer / attribution key (not umbrella engine alone).
           strategyName:  attributionKey ?? this.config.strategyKey ?? null,
+          ...(profileMetaFinal ? { profile: profileMetaFinal } : {}),
           // SL+ tracking
           remainingSize: finalSize,
           R:             slDist,   // 1R = jarak SL asli dari entry
@@ -3172,6 +3536,7 @@ class BotEngine extends EventEmitter {
         // BUG-004: snapshot entry untuk diwariskan ke partial-close.
         entrySnapshot: enrichedSnapshot,
         strategyName:  attributionKey ?? this.config.strategyKey ?? null,
+        ...(profileMetaFinal ? { profile: profileMetaFinal } : {}),
         // SL+ tracking
         remainingSize: finalSize,
         R:             slDist,

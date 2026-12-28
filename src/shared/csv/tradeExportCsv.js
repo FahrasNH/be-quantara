@@ -64,6 +64,34 @@ const FULL_EXPORT_GEOMETRY_COLUMNS = [
 ];
 
 /**
+ * Opt-in Swing BTC profile audit columns — appended at the END of Full export
+ * only when at least one exported row carries profile metadata. Legacy exports
+ * (no profile) keep the exact previous header/column order.
+ */
+const PROFILE_EXPORT_COLUMNS = [
+  ["profileId", "Profile ID"],
+  ["profileVersion", "Profile Version"],
+  ["profileConfigHash", "Profile Config Hash"],
+  ["profileRegimeD1", "Regime D-1"],
+  ["profileDailyStrengthD1", "Daily Strength D-1"],
+  ["profileWeeklyAdx", "Weekly ADX"],
+  ["profileAtr4h", "ATR 4H"],
+  ["profileReferenceEntry", "Reference Entry"],
+  ["profileEntryPrice", "Profile Entry Price"],
+  ["profileInitialStopLoss", "Initial Stop Loss"],
+  ["profileInitialTakeProfit", "Initial Take Profit"],
+  ["profilePlannedRR", "Profile Planned R:R"],
+  ["profileBaseRiskFraction", "Base Risk Fraction"],
+  ["profileEffectiveRiskFraction", "Effective Risk Fraction"],
+  ["profileRiskBudget", "Risk Budget"],
+  ["profileQuantity", "Quantity (Rounded)"],
+  ["profileExpectedFees", "Expected Fees"],
+  ["profileExitMode", "Exit Mode"],
+  ["profileManagementMode", "Management Mode"],
+  ["profileReasonCodes", "Profile Reason Codes"],
+];
+
+/**
  * @deprecated Legacy 37-col Full superset (sessionId, status, marketCond, …).
  * Use buildFullExportColumns() — 31 base + dynamic ML union.
  */
@@ -372,7 +400,15 @@ function buildFullExportColumns(rows, { adminFormat = true, strategies = null } 
   const coreCols = adminFormat ? ADMIN_TRADE_EXPORT_COLUMNS : TRADE_EXPORT_COLUMNS;
   const stratList = resolveMlStrategyList(rows, strategies);
   const mlCols = buildMlExportColumns(stratList);
-  return [...coreCols, ...FULL_EXPORT_GEOMETRY_COLUMNS, ...mlCols];
+  const hasProfile = (rows || []).some(
+    (r) => r && r.profileId != null && r.profileId !== "" && r.profileId !== "N/A",
+  );
+  return [
+    ...coreCols,
+    ...FULL_EXPORT_GEOMETRY_COLUMNS,
+    ...mlCols,
+    ...(hasProfile ? PROFILE_EXPORT_COLUMNS : []),
+  ];
 }
 
 /**
@@ -487,6 +523,7 @@ module.exports = {
   TRADE_EXPORT_COLUMNS,
   ADMIN_TRADE_EXPORT_COLUMNS,
   FULL_EXPORT_GEOMETRY_COLUMNS,
+  PROFILE_EXPORT_COLUMNS,
   FULL_TRADE_EXPORT_COLUMNS,
   TRADE_EXPORT_COLUMN_KEYS,
   FULL_TRADE_EXPORT_COLUMN_KEYS,

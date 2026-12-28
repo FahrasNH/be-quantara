@@ -89,6 +89,78 @@ function getRegimeForDate(date, cache) {
   return "TRANSITION";
 }
 
+/** Daily history warmup: EMA21 needs 21 closed daily candles (index 0..20). */
+const DAILY_REGIME_WARMUP_BARS = 21;
+
+/**
+ * Detailed causal D−1 lookup used by opt-in profiles that need the raw
+ * strength value and stale/warmup status. Mirrors getRegimeForDate lookup
+ * (including the up-to-3-day gap backfill) without changing it; callers that
+ * reject stale data can inspect `backfilledDays` / `stale`.
+ *
+ * @param {Date|string} date
+ * @param {{ dailyTrend: number[], dateMap: Map<string, number> }} cache
+ * @returns {{ regime: string, strength: number|null, idx: number, status: string,
+ *   stale: boolean, backfilledDays: number, warmup: boolean }}
+ */
+function getDailyRegimeDetailsForDate(date, cache) {
+  const empty = {
+    regime: "UNKNOWN",
+    strength: null,
+    idx: -1,
+    status: "UNKNOWN",
+    stale: false,
+    backfilledDays: 0,
+    warmup: false,
+  };
+  if (!cache?.dateMap || !Array.isArray(cache.dailyTrend)) return empty;
+
+  const dateStr = typeof date === "string" ? date.split("T")[0] : date.toISOString().split("T")[0];
+  let idx = cache.dateMap.get(dateStr);
+  let backfilledDays = 0;
+  if (idx === undefined) {
+    const base = new Date(`${dateStr}T00:00:00.000Z`);
+    if (!Number.isNaN(base.getTime())) {
+      for (let d = 1; d <= 3; d++) {
+        const prev = new Date(base.getTime() - d * 86400000).toISOString().split("T")[0];
+        idx = cache.dateMap.get(prev);
+        if (idx !== undefined) {
+          backfilledDays = d;
+          break;
+        }
+      }
+    }
+  }
+  if (idx === undefined) return empty;
+
+  const warmup = idx < DAILY_REGIME_WARMUP_BARS - 1;
+  const strengthRaw = cache.dailyTrend[idx];
+  const strength = strengthRaw == null || Number.isNaN(strengthRaw) ? null : strengthRaw;
+  if (strength == null) {
+    return {
+      regime: "UNKNOWN",
+      strength: null,
+      idx,
+      status: "UNKNOWN",
+      stale: backfilledDays > 0,
+      backfilledDays,
+      warmup,
+    };
+  }
+  let regime = "TRANSITION";
+  if (strength >= TREND_STRENGTH_THRESHOLD_STRONG) regime = "STRONG_TREND";
+  else if (strength < TREND_STRENGTH_THRESHOLD_CHOP) regime = "CHOP";
+  return {
+    regime,
+    strength,
+    idx,
+    status: "OK",
+    stale: backfilledDays > 0,
+    backfilledDays,
+    warmup,
+  };
+}
+
 /**
  * Apply gate to signal & return modified risk/size.
  *
@@ -185,7 +257,9 @@ function applyRegimeGate(params) {
 module.exports = {
   computeDailyTrendStrength,
   getRegimeForDate,
+  getDailyRegimeDetailsForDate,
   applyRegimeGate,
   TREND_STRENGTH_THRESHOLD_STRONG,
   TREND_STRENGTH_THRESHOLD_CHOP,
+  DAILY_REGIME_WARMUP_BARS,
 };

@@ -28,6 +28,7 @@ const fs = require("fs");
 const path = require("path");
 const { calcIndicators, detectHTFTrend, calcEMA, calcATR, calcRSI, calcSMA, calcADX, calcDonchian } = require("../../../core/analytics-engine/indicators");
 const { buildTrendFollowingMtfContext } = require("../../../core/strategy-engine/ts/trendFollowingMtf");
+const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
 
 
 // ── Extracted helpers (realBacktestSupport / Gates / Report) ───────────────
@@ -115,7 +116,28 @@ const {
   checkNoTradeSessionGate,
   evaluateFeeEdgeGate,
 } = require("../../../core/risk-engine/entryRiskGates");
-const { computeDailyTrendStrength, getRegimeForDate, applyRegimeGate } = require("../../../core/signal-engine/dailyRegimeGate");
+const {
+  computeDailyTrendStrength,
+  getRegimeForDate,
+  getDailyRegimeDetailsForDate,
+  applyRegimeGate,
+} = require("../../../core/signal-engine/dailyRegimeGate");
+const {
+  planSwingBtcProfile,
+  checkWeeklyBtcData,
+  classifyWeeklyBtcDirection,
+  checkDailyBtcTransition,
+  checkAtrVolatilityGate,
+  managementModeFromTpMode,
+} = require("../../../core/strategy-engine/ts/swingBtcPlanner");
+const {
+  computeWeeklyIndicators,
+  weeklyValuesAtIndex,
+  mapDailyDetailToProfileInput,
+  resolveSwingBtcActivationForRun,
+  createSwingBtcProfileContext,
+  buildSwingBtcProfileMetadata,
+} = require("../../../core/strategy-engine/ts/swingBtcProfileAdapter");
 const {
   resolveScalpingGateFlags,
   resolveIntradayGateFlags,
@@ -140,6 +162,64 @@ const {
   requiresHtfDirectionalBlock,
   requiresHtfFailClosed,
 } = require("../../../config/htfMode");
+
+/** Structured rejection error for explicit-but-ineligible profile requests. */
+function profileRejectionError(reasonCode, detail = "") {
+  const err = new Error(
+    `Swing BTC profile rejected: ${reasonCode}${detail ? ` (${detail})` : ""}`
+  );
+  err.code = reasonCode;
+  err.reasonCode = reasonCode;
+  return err;
+}
+
+/** Infer single-TF profile leg when the caller did not pass tradeType. */
+function resolveSingleProfileTradeType(opts = {}, cfg = {}) {
+  const explicit = opts.tradeType ?? opts.config?.tradeType ?? cfg.tradeType;
+  if (explicit) return explicit;
+  const tf = String(
+    opts.entryTfOverride ?? opts.entryTf ?? opts.config?.entryTf ?? cfg.entryTf ?? ""
+  ).toLowerCase();
+  if (tf === "4h") return "Swing";
+  if (tf === "15m") return "Intraday";
+  if (tf === "5m") return "Scalping";
+  if (opts.config?.typeOverrides?.Swing?.profileId) return "Swing";
+  // Infer from entry-candle spacing for direct runRealBacktest calls without
+  // an explicit tradeType (the standard multi-type path passes Swing already).
+  const arr = Array.isArray(opts.entryCandles) ? opts.entryCandles : null;
+  if (arr && arr.length >= 2) {
+    const tsLast = Number(arr[arr.length - 1]?.timestamp);
+    const tsPrev = Number(arr[arr.length - 2]?.timestamp);
+    const diff = tsLast - tsPrev;
+    if (Math.abs(diff - 4 * 3600_000) < 60_000) return "Swing";
+    if (Math.abs(diff - 15 * 60_000) < 5_000) return "Intraday";
+    if (Math.abs(diff - 5 * 60_000) < 5_000) return "Scalping";
+  }
+  return null;
+}
+
+/** Resolve + validate an explicit profile request; throws only when flag is ON. */
+function resolveRunProfileContext({ opts, cfg, strategyKey, tradeType, activeTypes = null, managementMode = null, contract = null, symbol = null }) {
+  const activation = resolveSwingBtcActivationForRun({
+    opts,
+    config: opts.config || cfg,
+    strategyKey,
+    tradeType,
+    activeTypes,
+    symbol: symbol ?? opts.symbol ?? opts.config?.symbol ?? cfg.symbol ?? null,
+    env: opts.profileEnv ?? process.env,
+  });
+  if (activation.requested && activation.featureEnabled && !activation.active) {
+    throw profileRejectionError(activation.reasonCode, activation.profileId || strategyKey);
+  }
+  if (!activation.active) return null;
+  return createSwingBtcProfileContext(activation, {
+    config: cfg,
+    legOverrides: cfg.typeOverrides?.Swing ?? {},
+    managementMode: managementMode ?? managementModeFromTpMode(cfg.tpMode),
+    contract,
+  });
+}
 
 /**
  * Run a faithful server-side backtest.
@@ -1097,6 +1177,23 @@ async function runTripleTypeBacktest(opts = {}) {
   const typeOrder = Array.isArray(opts.typeOrder) && opts.typeOrder.length
     ? opts.typeOrder
     : ["Scalping", "Intraday", "Swing"];
+  // The Swing BTC profile adapter is wired into the single-position engine
+  // (runMultiTypeBacktest / runRealBacktest), not the AF triple-type engine.
+  const tripleProfileActivation = resolveSwingBtcActivationForRun({
+    opts,
+    config: cfg,
+    strategyKey,
+    tradeType: typeOrder.length === 1 ? typeOrder[0] : null,
+    activeTypes: typeOrder,
+    symbol: opts.symbol ?? opts.config?.symbol ?? cfg.symbol ?? null,
+    env: opts.profileEnv ?? process.env,
+  });
+  if (tripleProfileActivation.requested && tripleProfileActivation.featureEnabled) {
+    throw profileRejectionError(
+      tripleProfileActivation.reasonCode || "PROFILE_TRADE_TYPE_CONFLICT",
+      "triple-type engine does not run profiles",
+    );
+  }
   const allTrades = [];
   const perTypeStats = {};
 
@@ -1364,11 +1461,28 @@ async function runRealBacktest(opts = {}) {
   // Multi-position mode (v3.0): ADAPTIVE_FUSION opens up to 3 concurrent positions
   const multiPosMode = opts.useMultiPosition || strategyKey === "ADAPTIVE_FUSION";
 
+  // Opt-in Swing BTC profile: flag off / no profileId => legacy path untouched.
+  const singleTradeType = resolveSingleProfileTradeType(opts, cfg);
+  const profileContext = resolveRunProfileContext({
+    opts,
+    cfg,
+    strategyKey,
+    tradeType: singleTradeType,
+    activeTypes: Array.isArray(opts.config?.activeTypes) ? opts.config.activeTypes : null,
+    contract: opts.contract ?? cfg.contract ?? opts.config?.contract ?? null,
+    symbol: opts.symbol ?? opts.config?.symbol ?? null,
+  });
+  if (profileContext && multiPosMode) {
+    throw profileRejectionError("PROFILE_TRADE_TYPE_CONFLICT", "multi-position engine");
+  }
+
   if (multiPosMode) {
     return await _runMultiPositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles);
   }
 
-  return await _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles);
+  return await _runSinglePositionBacktest(
+    opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles, profileContext
+  );
 }
 
 /**
@@ -1379,9 +1493,23 @@ async function runRealBacktest(opts = {}) {
  * degrades to 0 trades instead of killing the whole backtest, mirroring AF's
  * triple-TF resilience without AF's detectSignalMulti fusion logic).
  */
-async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles) {
+async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles, profileContext = null) {
   const strategyKey = opts.strategyKey || "ADAPTIVE_FUSION";
   const startCapital = opts.capital || 1000;
+  const profileActive = Boolean(
+    profileContext?.active
+    && profileContext.profile
+    && normalizeStrategyKey(String(strategyKey || "").toUpperCase()) === "TREND_FOLLOWING"
+  );
+  const profile = profileActive ? profileContext.profile : null;
+  if (profileActive) {
+    if (!htfCandles?.length) {
+      throw profileRejectionError("PROFILE_WARMUP", "weekly candles required for profile");
+    }
+    if (!opts.dailyCandles?.length) {
+      throw profileRejectionError("PROFILE_REGIME_UNKNOWN", "daily candles required for D-1 regime");
+    }
+  }
   const tsCombo = resolveTsCombination(cfg);
   const tsCombinationMode = tsCombo.tsCombinationMode;
   const tsUseStructureGate = tsCombo.tsUseStructureGate;
@@ -1635,6 +1763,22 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     atrGateBlock: 0, validateBlock: 0, sessionBlock: 0, feeEdgeBlock: 0, opened: 0,
   };
 
+  // Opt-in profile state (only present when a profile is active; legacy runs
+  // keep diag/meta/trades byte-identical).
+  const profileWeekly = profileActive ? computeWeeklyIndicators(htfCandles) : null;
+  const profileWeeklyAdxMin = profileActive
+    ? Math.max(cfg.adxMinStrength ?? 0, profile.weeklyAdxMin)
+    : null;
+  if (profileActive) {
+    diag.profileEvaluated = 0;
+    diag.profileReady = 0;
+    diag.profileRejections = {};
+  }
+  const recordProfileRejection = (reasonCode) => {
+    if (!profileActive || !reasonCode) return;
+    diag.profileRejections[reasonCode] = (diag.profileRejections[reasonCode] || 0) + 1;
+  };
+
   // SL+ Trailing Partial Take Profit (mirrors BotEngine._checkSLPlusMilestones).
   // BREAKOUT_RETEST Sprint 14 QA: prefer full TP; if partial forced, first take ≤33%.
   const brPartialCap = isBRKey(strategyKey);
@@ -1696,6 +1840,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
         htfTrend: position.htfTrend ?? null,
         dailyRegime: position.dailyRegime ?? null,
         entryMeta: position.entryMeta ?? null,
+        ...(position.profile || {}),
         reason,
         result: pnl > 0 ? "win" : "loss",
         isPartial: true,
@@ -1820,6 +1965,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       mfePercent: excursions.mfePercent,
       maePercent: excursions.maePercent,
       exitEfficiency: excursions.exitEfficiency,
+      ...(position.profile || {}),
       reason,
       result: pnl > 0 ? "win" : "loss",
       isPartial: false,
@@ -2003,6 +2149,37 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     const entryDate = new Date(c.timestamp).toISOString().split("T")[0];
     const dailyRegime = dailyTrendCache ? getRegimeForDate(entryDate, dailyTrendCache) : "UNKNOWN";
 
+    // Opt-in profile preflight: closed-weekly data/ADX/direction + D−1 daily
+    // transition + ATR validity/volatility. Same helpers the planner uses, and
+    // the single weeklyAdx value is carried into the signal + planner metadata.
+    let profilePreflight = null;
+    if (profileActive) {
+      diag.profileEvaluated += 1;
+      const jWeek = htfPtr ? ((htfPtr[i] ?? 0) - 1) : -1;
+      const weekly = weeklyValuesAtIndex(profileWeekly, jWeek);
+      const dailyDetail = dailyTrendCache
+        ? getDailyRegimeDetailsForDate(entryDate, dailyTrendCache)
+        : null;
+      const dailyInput = mapDailyDetailToProfileInput(dailyDetail);
+      let preReason = null;
+      if (jWeek < 0) preReason = "PROFILE_WARMUP";
+      if (!preReason) preReason = checkWeeklyBtcData(profile, weekly);
+      if (!preReason) {
+        const weeklyDirection = classifyWeeklyBtcDirection(weekly);
+        if (!weeklyDirection) preReason = "PROFILE_WEEKLY_TREND_MISMATCH";
+      }
+      if (!preReason) {
+        preReason = checkDailyBtcTransition(profile, dailyInput.dailyStrengthD1, dailyInput);
+      }
+      if (!preReason) preReason = checkAtrVolatilityGate(profile, atr, price);
+      if (preReason) {
+        recordProfileRejection(preReason);
+        equity.push({ date: isoOf(c), value: round2(capital) });
+        continue;
+      }
+      profilePreflight = { jWeek, weekly, dailyInput };
+    }
+
     const signal = strategy.detectSignal(indicators, i, {
       ...cfg,
       balance: capital,
@@ -2056,7 +2233,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       // IDENTICAL to ADX25 (the stale inner gate silently floored it) — invisible
       // only because the shipped default (30) happens to exceed the stale one.
       donchianPeriod: cfg.donchianPeriod,
-      adxMinStrength: cfg.adxMinStrength,
+      adxMinStrength: profileActive ? profileWeeklyAdxMin : cfg.adxMinStrength,
       minVolRatio: cfg.minVolRatio,
       dailyRegime,
     });
@@ -2082,16 +2259,26 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     // adx null (warmup) or no closed bar yet → skip entry, never "assume strong".
     if (tfHtfLayer && htfIndicators?.adx && htfPtr) {
       const j = (htfPtr[i] ?? 0) - 1;
-      const adxVal = j >= 0 && j < htfIndicators.adx.length ? htfIndicators.adx[j] : null;
-      // Weekly ADX ≥ 30 is rare; soft-cap when HTF is 1w so Swing legs can fire.
-      // Per-leg typeOverrides.Swing.adxMinStrength (20) also merges into cfg.
-      let adxMin = cfg.adxMinStrength ?? 25;
-      const htfLabel = String(higherTf || cfg.higherTf || "").toLowerCase();
-      if (htfLabel === "1w" || htfLabel === "1d") {
-        adxMin = Math.min(adxMin, 20);
+      let adxVal;
+      let adxMin;
+      if (profileActive) {
+        // Profile: one closed-weekly ADX value, effective floor max(25, config);
+        // never softened to 20 for 1w.
+        adxVal = profilePreflight?.weekly?.weeklyAdx ?? null;
+        adxMin = profileWeeklyAdxMin;
+      } else {
+        adxVal = j >= 0 && j < htfIndicators.adx.length ? htfIndicators.adx[j] : null;
+        // Weekly ADX ≥ 30 is rare; soft-cap when HTF is 1w so Swing legs can fire.
+        // Per-leg typeOverrides.Swing.adxMinStrength (20) also merges into cfg.
+        adxMin = cfg.adxMinStrength ?? 25;
+        const htfLabel = String(higherTf || cfg.higherTf || "").toLowerCase();
+        if (htfLabel === "1w" || htfLabel === "1d") {
+          adxMin = Math.min(adxMin, 20);
+        }
       }
       if (adxVal == null || adxVal < adxMin) {
         diag.adxHTFGate = (diag.adxHTFGate || 0) + 1;
+        if (profileActive) recordProfileRejection("PROFILE_WEEKLY_ADX_LOW");
         equity.push({ date: isoOf(c), value: round2(capital) });
         continue;
       }
@@ -2116,7 +2303,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
 
     // days (default gate only blocks CHOP; the 0.5-0.8 transition band still
     // bled through in every chop month: Feb, then Jun 2026).
-    if (cfg.tfRequireStrongTrend && dailyTrendCache && dailyRegime !== "STRONG_TREND") {
+    if (!profileActive && cfg.tfRequireStrongTrend && dailyTrendCache && dailyRegime !== "STRONG_TREND") {
       equity.push({ date: isoOf(c), value: round2(capital) });
       continue;
     }
@@ -2175,16 +2362,18 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     }
     if (dailyBase > 0 && (dailyLoss + floatingLoss) / dailyBase >= maxDailyLossPct) { diag.dailyLossBlock += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
     const atrPct = (atr / price) * 100;
-    if (atrBaseline) {
-      const base = atrBaseline[i];
-      const rel = base > 0 ? atr / base : 1;
-      if (rel < atrRelMin || rel > atrRelMax) { diag.atrGateBlock += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
-      if (legAtrOv.atrMinMult != null && legAtrOv.atrMinMult > 0 && atrPct < legAtrOv.atrMinMult) {
-        diag.atrGateBlock += 1;
-        equity.push({ date: isoOf(c), value: round2(capital) });
-        continue;
-      }
-    } else if (atrPct < atrMinPct || atrPct > atrMaxPct) { diag.atrGateBlock += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
+    if (!profileActive) {
+      if (atrBaseline) {
+        const base = atrBaseline[i];
+        const rel = base > 0 ? atr / base : 1;
+        if (rel < atrRelMin || rel > atrRelMax) { diag.atrGateBlock += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
+        if (legAtrOv.atrMinMult != null && legAtrOv.atrMinMult > 0 && atrPct < legAtrOv.atrMinMult) {
+          diag.atrGateBlock += 1;
+          equity.push({ date: isoOf(c), value: round2(capital) });
+          continue;
+        }
+      } else if (atrPct < atrMinPct || atrPct > atrMaxPct) { diag.atrGateBlock += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
+    }
 
     // ── 7. validateEntry (mirror step 9) ────────────────────────────────────
     const meta = entryMeta;
@@ -2193,12 +2382,23 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
         const legName = meta?.component || meta?.winningComponent;
         const legOverride = legName ? (cfg.typeOverrides?.[legName] || {}) : {};
         const baselineNow = atrBaseline?.[i] ?? null;
-        const v = strategy.validateEntry(price, atr, c.volume, indicators.volSMA?.[i] || 0, {
-          ...cfg,
-          ...legOverride,
-          _atrBaseline: baselineNow,
-          atrBaseline: baselineNow,
-        });
+        const validateConfig = profileActive
+          ? {
+              ...cfg,
+              ...legOverride,
+              _atrBaseline: null,
+              atrBaseline: null,
+              atrGateRelative: false,
+              atrMinMult: profile.atrMinPct,
+              atrMaxMult: Infinity,
+            }
+          : {
+              ...cfg,
+              ...legOverride,
+              _atrBaseline: baselineNow,
+              atrBaseline: baselineNow,
+            };
+        const v = strategy.validateEntry(price, atr, c.volume, indicators.volSMA?.[i] || 0, validateConfig);
         if (v && v.valid === false) { diag.validateBlock += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
       } catch { /* degrade open — same as live */ }
     }
@@ -2210,10 +2410,69 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       || cfg.tradeType
       || null;
     let slDist, tpDist, component = "B", marketCond = null, plannedRR, confidence = null;
+    let profileTradeMeta = null;
     const pairSlMult = cfg.pairSlMultiplier || 1; // STABLE/VOLATILE tier adjustment
     let brEnrich = {};
     let mlEnrich = {};
-    if (meta && typeof strategy.calculateRiskConfig === "function") {
+    if (profileActive) {
+      const makerForPlan = cfg.makerEntry === true || cfg.entryMode === "maker";
+      const plan = planSwingBtcProfile({
+        profileId: profileContext.profileId,
+        profileVersion: profileContext.profileVersion,
+        profileEnabled: true,
+        symbol: profileContext.canonicalSymbol || opts.symbol || opts.config?.symbol || cfg.symbol,
+        strategyKey,
+        tradeType: "Swing",
+        activeTypes: ["Swing"],
+        side: signal,
+        signalAt: c.timestamp,
+        signalClosed: true,
+        signalClose: price,
+        entryPrice: price,
+        atr4h: atr,
+        weeklyAdx: profilePreflight.weekly.weeklyAdx,
+        weeklyClose: profilePreflight.weekly.weeklyClose,
+        weeklyEma9: profilePreflight.weekly.weeklyEma9,
+        weeklyEma21: profilePreflight.weekly.weeklyEma21,
+        weeklyEma50: profilePreflight.weekly.weeklyEma50,
+        weeklyBars: profilePreflight.weekly.weeklyBars,
+        weeklyClosed: true,
+        dailyStrengthD1: profilePreflight.dailyInput.dailyStrengthD1,
+        dailyWarmup: profilePreflight.dailyInput.dailyWarmup,
+        dailyStale: profilePreflight.dailyInput.dailyStale,
+        volume: indicators.volumes?.[i],
+        volumeSMA: indicators.volSMA?.[i],
+        equity: capital,
+        baseRiskFraction: profileContext.baseRiskFraction,
+        transitionMultiplier: profileContext.transitionMultiplier,
+        effectiveRiskFraction: profileContext.effectiveRiskFraction,
+        contract: profileContext.contract ?? opts.contract ?? cfg.contract ?? null,
+        perSideFee: makerForPlan ? (cfg.makerFeeRate ?? 0.0002) : feeRate,
+        perSideSlippage: slip,
+        minEdgeFeeMultiple: profileContext.minEdgeFeeMultiple,
+        managementMode: profileContext.managementMode,
+        enforceAtrMinPct: true,
+      });
+      if (plan.status !== "READY") {
+        recordProfileRejection(plan.reasonCode);
+        equity.push({ date: isoOf(c), value: round2(capital) });
+        continue;
+      }
+      diag.profileReady += 1;
+      slDist = plan.stopDistance;
+      tpDist = plan.tpDistance;
+      plannedRR = plan.plannedRR;
+      component = meta
+        ? resolveWinningComponentKey(meta, strategy, strategyKey)
+        : component;
+      marketCond = meta?.marketCond ?? null;
+      confidence = meta
+        ? (meta.gradedScore ?? meta.componentConfidence ?? meta.aggregateConfidence ?? null)
+        : null;
+      brEnrich = extractBsBrEnrichment(meta);
+      mlEnrich = extractStrategyMlEnrichment(meta);
+      profileTradeMeta = buildSwingBtcProfileMetadata(plan, profileContext);
+    } else if (meta && typeof strategy.calculateRiskConfig === "function") {
 
       // Backtest passes full type names (Scalping/Intraday/Swing), not legacy A/B/C
       const typeOverride = cfg.typeOverrides?.[meta.component] || {};
@@ -2274,7 +2533,8 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
 
 
     // chasing the breakout close. Latest signal replaces any unfilled pending.
-    if (cfg.retestEntryEnabled) {
+    // Profile runs use the audit entry model (direct entry at signal close).
+    if (!profileActive && cfg.retestEntryEnabled) {
       const pullback = (cfg.retestPullbackAtr ?? 0.5) * atr;
       pendingOrder = {
         side: signal,
@@ -2304,13 +2564,20 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
 
     // ── 9. Open position (risk-based sizing; leverage irrelevant to PnL) ─────
     const entry = price;
-    const size = (capital * adjustedRiskPerTrade) / slDist;
-    const openSl = signal === "LONG" ? entry - slDist : entry + slDist;
+    const size = profileActive
+      ? profileTradeMeta.quantity
+      : (capital * adjustedRiskPerTrade) / slDist;
+    const openSl = profileActive
+      ? profileTradeMeta.initialStopLoss
+      : (signal === "LONG" ? entry - slDist : entry + slDist);
+    const openTp = profileActive
+      ? profileTradeMeta.initialTakeProfit
+      : (signal === "LONG" ? entry + tpDist : entry - tpDist);
     position = {
       side: signal,
       entry,
       sl: openSl,
-      tp: signal === "LONG" ? entry + tpDist : entry - tpDist,
+      tp: openTp,
       slDist,
       size,
       openIdx: i,
@@ -2326,6 +2593,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       entryMeta: meta || null,
       strategyLabel: tradeLabel,
       winningComponent: resolveWinningComponentKey(meta, strategy, strategyKey) || component,
+      ...(profileActive ? { profile: profileTradeMeta } : {}),
       ...brEnrich,
       ...mlEnrich,
       // SL+ partial-TP state (see checkPartialMilestones) — R is the risk distance,
@@ -2347,6 +2615,28 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     equity.push({ date: isoOf(c), value: round2(capital) });
   }
 
+  const profileResult = profileActive ? {
+    requested: true,
+    active: true,
+    profileId: profileContext.profileId,
+    profileVersion: profileContext.profileVersion,
+    configHash: profileContext.profileConfigHash,
+    strategyKey: "TREND_FOLLOWING",
+    tradeType: "Swing",
+    symbol: profileContext.canonicalSymbol ?? null,
+    regimeD1: profileContext.profile.regimeRequired,
+    baseRiskFraction: profileContext.baseRiskFraction,
+    transitionMultiplier: profileContext.transitionMultiplier,
+    effectiveRiskFraction: profileContext.effectiveRiskFraction,
+    minEdgeFeeMultiple: profileContext.minEdgeFeeMultiple,
+    exitMode: profileContext.exitMode,
+    managementMode: profileContext.managementMode,
+    contract: profileContext.contract ?? null,
+    evaluated: diag.profileEvaluated,
+    ready: diag.profileReady,
+    rejections: { ...diag.profileRejections },
+  } : null;
+
   return {
     trades,
     equity,
@@ -2359,6 +2649,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       ? strategy.getAblation(ablComponentKey)
       : null,
     ablationKey: ablComponentKey,
+    ...(profileResult ? { profile: profileResult } : {}),
     meta: {
       strategyKey,
       entryBars: entryCandles.length,
@@ -2374,6 +2665,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
         makerFeeRate: cfg._feeModel.makerFeeRate,
         fundingRate8h: cfg._feeModel.fundingRate8h,
       } : undefined,
+      ...(profileResult ? { profile: profileResult } : {}),
     },
   };
 }
@@ -2453,6 +2745,23 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       ? opts.naturalTypeOrder
       : filteredTypeOrder,
   );
+
+  // Opt-in Swing BTC profile: validate before running any leg. Flag off /
+  // no profileId => activation inactive and every leg stays on the legacy path.
+  const profileActivation = resolveSwingBtcActivationForRun({
+    opts,
+    config: cfg,
+    strategyKey,
+    tradeType: filteredTypeOrder.length === 1 ? filteredTypeOrder[0] : null,
+    activeTypes: filteredTypeOrder,
+    symbol: opts.symbol ?? opts.config?.symbol ?? cfg.symbol ?? null,
+    env: opts.profileEnv ?? process.env,
+  });
+  if (profileActivation.requested && profileActivation.featureEnabled && !profileActivation.active) {
+    throw profileRejectionError(profileActivation.reasonCode, profileActivation.profileId || strategyKey);
+  }
+  let profileSummary = null;
+
   for (const tradeType of filteredTypeOrder) {
 
     const timeframe = resolveStrategyTimeframe(strategyKey, tradeType);
@@ -2490,6 +2799,15 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       continue;
     }
 
+    const legProfileContext = profileActivation?.active && tradeType === "Swing"
+      ? createSwingBtcProfileContext(profileActivation, {
+          config: typeConfig,
+          legOverrides: legOv,
+          managementMode: managementModeFromTpMode(effectiveTpMode),
+          contract: opts.contract ?? cfg.contract ?? opts.config?.contract ?? legOv.contract ?? null,
+        })
+      : null;
+
     const typeResult = await _runSinglePositionBacktest(
       {
         ...opts,
@@ -2508,11 +2826,13 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       slip,
       entryCandles,
       htfCandles || null,
+      legProfileContext,
     );
 
     for (const t of typeResult.trades) {
       allTrades.push({ ...t, component: tradeType, tradeType });
     }
+    if (typeResult.meta?.profile) profileSummary = typeResult.meta.profile;
     perTypeStats[tradeType] = {
       trades: typeResult.trades.length,
       wins: typeResult.trades.filter(t => t.result === "win").length,
@@ -2529,6 +2849,7 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       // surface THEIR own gate breakdown, mirroring the AF path.
       ablation: typeResult.ablation ?? null,
       ablationKey: typeResult.ablationKey ?? null,
+      ...(typeResult.meta?.profile ? { profile: typeResult.meta.profile } : {}),
     };
 
     // Inline funnel log for every trade type — parity with runTripleTypeBacktest's
@@ -2584,6 +2905,7 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
     equity,
     perTypeStats: reconciledPerTypeStats,
     stats,
+    ...(profileSummary ? { profile: profileSummary } : {}),
     grokGate: !!opts.grokGate,
     grokStats: grokResult?.stats ?? null,
     grokLogs: grokResult?.logs ?? null,
@@ -2605,6 +2927,7 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
         makerFeeRate: feeModel.makerFeeRate,
         fundingRate8h: feeModel.fundingRate8h,
       },
+      ...(profileSummary ? { profile: profileSummary } : {}),
     },
   };
 }

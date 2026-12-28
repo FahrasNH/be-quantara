@@ -451,6 +451,29 @@ function mapBacktestTrade(trade, ctx, index) {
     closeTime: formatDateTime(closeTime, ctx.timeZone),
     isPartial,
     result: pnlNet > 0 ? "win" : "loss",
+    // Additive Swing BTC profile metadata (NA when trade has no profile).
+    profileId: trade.profileId ?? NA,
+    profileVersion: trade.profileVersion ?? NA,
+    profileConfigHash: trade.profileConfigHash ?? NA,
+    profileRegimeD1: trade.regimeD1 ?? NA,
+    profileDailyStrengthD1: trade.dailyStrengthD1 ?? NA,
+    profileWeeklyAdx: trade.weeklyAdx ?? NA,
+    profileAtr4h: trade.atr4h ?? NA,
+    profileReferenceEntry: trade.referenceEntry ?? NA,
+    profileEntryPrice: trade.entryPrice ?? trade.entry ?? NA,
+    profileInitialStopLoss: trade.initialStopLoss ?? trade.sl ?? NA,
+    profileInitialTakeProfit: trade.initialTakeProfit ?? trade.tp ?? NA,
+    profilePlannedRR: trade.profilePlannedRR ?? trade.plannedRR ?? NA,
+    profileBaseRiskFraction: trade.baseRiskFraction ?? NA,
+    profileEffectiveRiskFraction: trade.effectiveRiskFraction ?? NA,
+    profileRiskBudget: trade.riskBudget ?? NA,
+    profileQuantity: trade.quantity ?? trade.size ?? NA,
+    profileExpectedFees: trade.expectedFees ?? NA,
+    profileExitMode: trade.exitMode ?? NA,
+    profileManagementMode: trade.managementMode ?? NA,
+    profileReasonCodes: Array.isArray(trade.reasonCodes)
+      ? trade.reasonCodes.join(",")
+      : (trade.reasonCodes ?? NA),
   };
 }
 
