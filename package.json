@@ -12,6 +12,7 @@
     "backtest": "node scripts/backtest-af-real.js --source mock --days 120",
     "research:btc-p1": "node scripts/backtest-btc-p1.js",
     "research:btc-p1-candidates": "node scripts/backtest-btc-p1-candidates.js",
+    "research:btc-p1-sizing-choppy": "node scripts/backtest-btc-p1-sizing-choppy.js",
     "seed:admin": "node scripts/seed-super-admin.js",
     "seed:payment": "node scripts/seed-payment.js",
     "analyze:fees": "node scripts/analyze-net-of-fee.js",

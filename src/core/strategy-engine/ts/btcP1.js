@@ -23,18 +23,27 @@ function positive(price) {
   return Number.isFinite(price) && price > 0;
 }
 
-function grossBtc(plan, price) {
+function grossBtc(plan, price, contractUsd = USD_PER_CONTRACT) {
   if (!positive(price)) throw new RangeError("Invalid BTC mark");
-  return plan.sign * USD_PER_CONTRACT * (1 / plan.entry - 1 / price);
+  if (!positive(contractUsd)) throw new RangeError("Invalid contract denomination");
+  return plan.sign * contractUsd * (1 / plan.entry - 1 / price);
 }
 
-function settlePerContract(plan, quote, reason, costs) {
+function settlePerContract(plan, quote, reason, costs, contractUsd = USD_PER_CONTRACT) {
+  if (!positive(contractUsd)) throw new RangeError("Invalid contract denomination");
   const makerExit = reason === "TP" && plan.limit;
   const price = makerExit ? quote : quote * (1 - plan.sign * costs.slip);
-  const gross = grossBtc(plan, price);
-  const fee = USD_PER_CONTRACT * ((plan.limit ? costs.maker : costs.taker) / plan.entry +
+  const gross = grossBtc(plan, price, contractUsd);
+  const fee = contractUsd * ((plan.limit ? costs.maker : costs.taker) / plan.entry +
     (makerExit ? costs.maker : costs.taker) / price);
   return { price, gross, fee, net: gross - fee };
+}
+
+function riskBtcPerContract(plan, contractUsd = USD_PER_CONTRACT) {
+  if (!positive(contractUsd) || !positive(plan?.entry) || !positive(plan?.stop)) {
+    return 0;
+  }
+  return contractUsd * Math.abs(1 / plan.entry - 1 / plan.stop);
 }
 
 function planP1(signal, swing = P1, actualEntry) {
@@ -65,19 +74,21 @@ function planP1(signal, swing = P1, actualEntry) {
   };
 }
 
-function contractsForBalance(balance, plan) {
-  if (!positive(balance) || !positive(plan.riskBtc) || !positive(plan.riskFraction) || plan.riskFraction >= 1) return 0;
+function contractsForBalance(balance, plan, contractUsd = USD_PER_CONTRACT) {
+  const riskBtc = riskBtcPerContract(plan, contractUsd);
+  if (!positive(balance) || !positive(riskBtc) || !positive(plan.riskFraction) || plan.riskFraction >= 1) return 0;
   const budget = balance * plan.riskFraction;
-  const n = Math.floor(budget / plan.riskBtc);
+  const n = Math.floor(budget / riskBtc);
   if (!Number.isSafeInteger(n)) return 0;
-  return n * plan.riskBtc > budget ? Math.max(0, n - 1) : n;
+  return n * riskBtc > budget ? Math.max(0, n - 1) : n;
 }
 
 // Evaluate the two possible exits before seeing the next bar. Funding depends
 // on holding time and belongs to realized PnL, never to the model inputs.
-function shadowDecision(plan, pWin, costs = COSTS.base) {
-  const winR = settlePerContract(plan, plan.target, "TP", costs).net / plan.riskBtc;
-  const lossR = -settlePerContract(plan, plan.stop, "SL", costs).net / plan.riskBtc;
+function shadowDecision(plan, pWin, costs = COSTS.base, contractUsd = USD_PER_CONTRACT) {
+  const riskBtc = riskBtcPerContract(plan, contractUsd);
+  const winR = settlePerContract(plan, plan.target, "TP", costs, contractUsd).net / riskBtc;
+  const lossR = -settlePerContract(plan, plan.stop, "SL", costs, contractUsd).net / riskBtc;
   const breakEven = lossR / (winR + lossR);
   const scored = Number.isFinite(pWin) && pWin >= 0 && pWin <= 1;
   const evR = scored ? pWin * winR - (1 - pWin) * lossR : null;
@@ -89,5 +100,5 @@ function shadowDecision(plan, pWin, costs = COSTS.base) {
 
 module.exports = {
   INTRADAY, P1, CONTROL, USD_PER_CONTRACT, COSTS, M15,
-  planP1, contractsForBalance, grossBtc, settlePerContract, shadowDecision,
+  planP1, contractsForBalance, riskBtcPerContract, grossBtc, settlePerContract, shadowDecision,
 };

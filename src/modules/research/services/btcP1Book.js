@@ -2,7 +2,7 @@
 
 const {
   P1, INTRADAY, M15, COSTS, USD_PER_CONTRACT, planP1,
-  contractsForBalance, grossBtc, settlePerContract, shadowDecision,
+  contractsForBalance, riskBtcPerContract, grossBtc, settlePerContract, shadowDecision,
 } = require("../../../core/strategy-engine/ts/btcP1");
 const { DAY } = require("./btcP1Signals");
 
@@ -12,10 +12,18 @@ const FUNDING_PERIOD = 8 * 3600000;
 // A single position per account. Run the same tape again for each policy so a
 // rejected trade can actually release a slot and change later sizing.
 function replayBook({ bars, signals, from, until, initialBtc, swing = P1, costs = COSTS.base,
-  scores = new Map(), simulateFilter = false, labelOnly = false }) {
+  scores = new Map(), simulateFilter = false, labelOnly = false,
+  contractUsd = USD_PER_CONTRACT, planSignal = null }) {
   if (!Number.isFinite(initialBtc) || initialBtc <= 0 || !Number.isFinite(from) || !Number.isFinite(until) || from >= until) {
     throw new RangeError("Invalid account or replay period");
   }
+  if (!Number.isFinite(contractUsd) || contractUsd <= 0) {
+    throw new RangeError("Contract denomination must be positive");
+  }
+  if (planSignal != null && typeof planSignal !== "function") {
+    throw new TypeError("planSignal must be a function");
+  }
+  const planner = planSignal || ((signal, profile, actualEntry) => planP1(signal, profile, actualEntry));
   const orders = [], trades = [], daily = [];
   const consumed = new Set();
   let cash = initialBtc, equity = cash, high = cash, maxDD = 0;
@@ -46,7 +54,7 @@ function replayBook({ bars, signals, from, until, initialBtc, swing = P1, costs 
     fills++;
     position = { ...ticket, entryTime: timestamp, fundingBtc: 0 };
     const fee = ticket.plan.limit ? costs.maker : costs.taker;
-    mark(cash - ticket.quantity * USD_PER_CONTRACT * fee / ticket.plan.entry);
+    mark(cash - ticket.quantity * contractUsd * fee / ticket.plan.entry);
   }
   function submit(signal, bar) {
     if (signal.breakoutKey) {
@@ -54,11 +62,12 @@ function replayBook({ bars, signals, from, until, initialBtc, swing = P1, costs 
       if (!position) consumed.add(signal.breakoutKey);
     }
     if (signal.unavailable) return;
-    const plan = planP1(signal, swing);
-    if (!plan) return;
+    const proposed = planner(signal, swing, undefined, bar);
+    if (!proposed) return;
+    const plan = { ...proposed, riskBtc: riskBtcPerContract(proposed, contractUsd) };
     const prediction = scores.get(signal.decision);
-    const score = shadowDecision(plan, prediction?.pWin, costs);
-    const order = { ...signal, ...plan, ...score, trainSize: prediction?.trainSize ?? 0 };
+    const score = shadowDecision(plan, prediction?.pWin, costs, contractUsd);
+    const order = { ...signal, ...plan, ...score, contractUsd, trainSize: prediction?.trainSize ?? 0 };
     orders.push(order);
     if (position || signal.decision < pauseUntil || blocked()) {
       order.state = position ? "OCCUPIED" : "RISK_PAUSE";
@@ -73,10 +82,14 @@ function replayBook({ bars, signals, from, until, initialBtc, swing = P1, costs 
       return;
     }
     // Only execution, never scoring, may use the next opening price.
-    const actual = !plan.limit && costs.swingSlip
-      ? planP1(signal, swing, bar.open * (1 + plan.sign * costs.swingSlip)) : plan;
-    if (!actual) throw new Error("Invalid execution levels");
-    const quantity = labelOnly ? cash * actual.riskFraction / actual.riskBtc : contractsForBalance(cash, actual);
+    const executionPlan = !plan.limit && (costs.swingSlip || planSignal)
+      ? planner(signal, swing, bar.open * (1 + plan.sign * costs.swingSlip), bar) : plan;
+    if (!executionPlan) throw new Error("Invalid execution levels");
+    const actual = { ...executionPlan, riskBtc: riskBtcPerContract(executionPlan, contractUsd) };
+    const riskBtc = riskBtcPerContract(actual, contractUsd);
+    const quantity = labelOnly
+      ? cash * actual.riskFraction / riskBtc
+      : contractsForBalance(cash, actual, contractUsd);
     if (!quantity) { order.state = "BELOW_MINIMUM"; return; }
     const ticket = { plan: actual, order, quantity };
     if (!plan.limit) {
@@ -93,18 +106,20 @@ function replayBook({ bars, signals, from, until, initialBtc, swing = P1, costs 
     const stopped = long ? bar.low <= plan.stop : bar.high >= plan.stop;
     const canTake = !plan.limit || Math.floor(bar.timestamp / M15) > Math.floor(entryTime / M15);
     const targetHit = canTake && (long ? bar.high >= plan.target : bar.low <= plan.target);
-    if (!stopped && !targetHit) {
-      const entryFee = USD_PER_CONTRACT * (plan.limit ? costs.maker : costs.taker) / plan.entry;
-      mark(cash + quantity * (grossBtc(plan, bar.close) - entryFee) - fundingBtc);
+    const timeExpired = Number.isFinite(plan.maxHoldMs) && plan.maxHoldMs > 0 &&
+      bar.timestamp + M5 - entryTime >= plan.maxHoldMs;
+    if (!stopped && !targetHit && !timeExpired) {
+      const entryFee = contractUsd * (plan.limit ? costs.maker : costs.taker) / plan.entry;
+      mark(cash + quantity * (grossBtc(plan, bar.close, contractUsd) - entryFee) - fundingBtc);
       return;
     }
-    const reason = stopped ? "SL" : "TP";
+    const reason = stopped ? "SL" : targetHit ? "TP" : "TIME";
     const gap = stopped && costs === COSTS.stress && entryTime < bar.timestamp &&
       plan.sign * (bar.open - plan.stop) < 0;
-    const quote = stopped ? (gap ? bar.open : plan.stop) : plan.target;
-    const settlement = settlePerContract(plan, quote, reason, costs);
+    const quote = stopped ? (gap ? bar.open : plan.stop) : targetHit ? plan.target : bar.close;
+    const settlement = settlePerContract(plan, quote, reason, costs, contractUsd);
     const pnlBtc = quantity * settlement.net - fundingBtc;
-    const risk = plan.riskBtc * quantity;
+    const risk = riskBtcPerContract(plan, contractUsd) * quantity;
     if (pnlBtc < 0) {
       losses++;
       lost += -pnlBtc / cash;
@@ -136,7 +151,7 @@ function replayBook({ bars, signals, from, until, initialBtc, swing = P1, costs 
     }
     if (position && costs.funding8h && priorMark) {
       const n = Math.floor(now / FUNDING_PERIOD) - Math.floor(priorMark.timestamp / FUNDING_PERIOD);
-      position.fundingBtc += n * costs.funding8h * position.quantity * USD_PER_CONTRACT / priorMark.close;
+      position.fundingBtc += n * costs.funding8h * position.quantity * contractUsd / priorMark.close;
     }
     if (pending && now >= pending.expires) cancel("EXPIRED");
     while (cursor < signals.length && signals[cursor].decision <= now) submit(signals[cursor++], bar);
@@ -154,7 +169,7 @@ function replayBook({ bars, signals, from, until, initialBtc, swing = P1, costs 
   const gains = trades.reduce((sum, t) => sum + Math.max(t.pnlBtc, 0), 0);
   const loss = trades.reduce((sum, t) => sum - Math.min(t.pnlBtc, 0), 0);
   const summary = {
-    initialBtc, balanceBtc: cash, equityBtc: equity, returnBtc: equity / initialBtc - 1, maxDD,
+    initialBtc, contractUsd, balanceBtc: cash, equityBtc: equity, returnBtc: equity / initialBtc - 1, maxDD,
     longestUnderwaterDays: longest, n: trades.length, wins: trades.filter(t => t.pnlBtc > 0).length,
     profitFactor: loss ? gains / loss : null,
     meanR: trades.length ? trades.reduce((s, t) => s + t.realizedR, 0) / trades.length : null,
