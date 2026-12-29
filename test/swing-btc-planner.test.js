@@ -69,6 +69,7 @@ test("profile catalog: RESEARCH_ONLY / disabled defaults, reference profile para
   assert.deepEqual(SWING_BTC_PROFILE_IDS, [
     "BTC_SWING_TP5_TRANSITION_V1",
     "BTC_SWING_TP8_ATR1_REFERENCE",
+    "BTC_SWING_TP8_TRANSITION_V1",
   ]);
   const main = getSwingBtcProfile("BTC_SWING_TP5_TRANSITION_V1");
   assert.equal(main.profileVersion, 1);

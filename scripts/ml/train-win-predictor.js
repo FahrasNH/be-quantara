@@ -87,6 +87,7 @@ function loadCachedEngineDataset() {
       features: new Float32Array(s.features),
       label:    s.label,
       timestamp: s.timestamp,
+      closedAt: s.closedAt,
     }));
     return { dataset, skipped: 0, source: "ml-engine-dataset.json" };
   } catch {
@@ -182,14 +183,23 @@ async function main() {
   console.log("[train-win-predictor] Walk-forward results:");
   for (let i = 0; i < wfResult.splits.length; i++) {
     const s = wfResult.splits[i];
+    if (s.skipped) {
+      console.log("  Skipped split", i + 1, "insufficient examples or classes", s.trainSize, s.testSize);
+      continue;
+    }
     console.log(`  Split ${i+1}: AUC=${s.auc.toFixed(3)}, Accuracy=${(s.accuracy*100).toFixed(1)}%, Train=${s.trainSize}, Test=${s.testSize}`);
   }
-  console.log(`  Avg AUC: ${wfResult.avgAuc.toFixed(3)}, Avg Accuracy: ${(wfResult.avgAccuracy*100).toFixed(1)}%`);
+  if (wfResult.validSplits) {
+    console.log(`  Avg AUC: ${wfResult.avgAuc.toFixed(3)}, Avg Accuracy: ${(wfResult.avgAccuracy*100).toFixed(1)}%`);
+  } else console.warn("[train-win-predictor] No valid walk-forward splits");
 
   console.log("\n[train-win-predictor] Training final model on full dataset...");
   const splitIdx   = Math.floor(dataset.length * 0.8);
-  const trainData  = dataset.slice(0, splitIdx);
   const valData    = dataset.slice(splitIdx);
+  const cutoff = new Date(valData[0].timestamp).getTime();
+  const trainData = dataset.slice(0, splitIdx).filter(row =>
+    row.closedAt == null || new Date(row.closedAt).getTime() < cutoff);
+  if (!trainData.length) throw new Error("No resolved training examples before validation");
 
   const trainResult = await predictor.train(trainData, valData);
   predictor.model.trainedAt   = new Date().toISOString();
@@ -218,8 +228,9 @@ async function main() {
     precision:       trainResult.precision,
     recall:          trainResult.recall,
     splits:          wfResult.splits,
-    avgAuc:          wfResult.avgAuc,
-    avgAccuracy:     wfResult.avgAccuracy,
+    validSplits:     wfResult.validSplits,
+    avgAuc:          wfResult.validSplits ? wfResult.avgAuc : null,
+    avgAccuracy:     wfResult.validSplits ? wfResult.avgAccuracy : null,
     featureImportance: fi,
     hyperparams:     predictor.model.hyperparams,
     trainedAt:       predictor.model.trainedAt,

@@ -224,6 +224,15 @@ function preflightSwingBtcProfile(profile, input = {}) {
   return checkAtrVolatilityGate(profile, input.atr4h, input.entryPrice);
 }
 
+// Shared by the linear planner and the isolated BTC-settled research book.
+function swingStopDistance(profile, entryPrice, atr4h) {
+  const floor = Math.max(0, Number(profile.minStopPct) || 0) * entryPrice;
+  const cap = profile.maxStopPct != null && Number.isFinite(Number(profile.maxStopPct))
+    ? Number(profile.maxStopPct) * entryPrice
+    : Infinity;
+  return Math.min(cap, Math.max(floor, profile.atrStopMultiple * atr4h));
+}
+
 function managementModeFromTpMode(tpMode) {
   const normalized = String(tpMode ?? "").trim().toLowerCase();
   if (normalized === "partial") return "partial_sl_plus";
@@ -407,12 +416,7 @@ function planSwingBtcProfile(input = {}) {
 
   // Raw stop/target levels (unrounded) and RR.
   const sign = side === "LONG" ? 1 : -1;
-  const atrStopDistance = profile.atrStopMultiple * atr4h;
-  const minStopDistance = Math.max(0, Number(profile.minStopPct) || 0) * entryPrice;
-  const maxStopDistance = profile.maxStopPct != null && Number.isFinite(Number(profile.maxStopPct))
-    ? Number(profile.maxStopPct) * entryPrice
-    : Infinity;
-  const rawStopDistance = Math.min(maxStopDistance, Math.max(minStopDistance, atrStopDistance));
+  const rawStopDistance = swingStopDistance(profile, entryPrice, atr4h);
   if (!(rawStopDistance > 0) || !Number.isFinite(rawStopDistance)) {
     return reject(profileId, profileVersion, R.PROFILE_INVALID_LEVELS);
   }
@@ -592,6 +596,7 @@ function planSwingBtcProfile(input = {}) {
 }
 
 module.exports = {
+  swingStopDistance,
   SWING_BTC_REASON_CODES,
   planSwingBtcProfile,
   planSwingProfile: planSwingBtcProfile,

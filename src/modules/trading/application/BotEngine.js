@@ -30,6 +30,7 @@ const {
   createSwingBtcProfileContext,
   buildSwingBtcProfileMetadata,
 } = require("../../../core/strategy-engine/ts/swingBtcProfileAdapter");
+const { getSwingBtcProfile } = require("../../../core/strategy-engine/ts/swingBtcProfiles");
 const {
   planSwingBtcProfile,
   preflightSwingBtcProfile,
@@ -2204,6 +2205,10 @@ class BotEngine extends EventEmitter {
     const configuredId = this.config.profileId
       ?? (leg?.name ? this.config.typeOverrides?.[leg.name]?.profileId : null);
     if (!configuredId) return null;
+    // Research-only P1 requests must never fall through to a live legacy order.
+    if (getSwingBtcProfile(configuredId)?.backtestOnly) {
+      return { requested: true, active: false, reasonCode: "PROFILE_BACKTEST_ONLY", profileId: configuredId };
+    }
     const strategyKey = this.config.strategyKey || this.config.signalType;
     const tradeType = leg?.name
       || this.config.tradeType

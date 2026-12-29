@@ -279,6 +279,35 @@ test("profile backtest integration: TREND_FOLLOWING Swing metadata, levels, sizi
   });
 });
 
+test("P1 Swing uses a bounded 2.5 ATR stop and TP8 on the existing backtest engine only", async () => {
+  const profileId = "BTC_SWING_TP8_TRANSITION_V1";
+  await withProfileFlag("true", async () => {
+    const result = await runProfile(profileId);
+    assert.ok(result.trades.length > 0);
+    const { mapTradeRow, mlDatasetColumns } = require("../scripts/dataset-expand/lib/runDatasetExpand");
+    const { csvRowToEntryContext } = require("../scripts/ml/bootstrap-from-walkforward-csv");
+    const first = mapTradeRow(result.trades[0], "BTCUSDT", 0, "TREND_FOLLOWING", "Swing");
+    const fields = mlDatasetColumns("TREND_FOLLOWING");
+    const exported = Object.fromEntries(fields.map(([key, name]) => [name, first[key]]));
+    const ctx = csvRowToEntryContext(exported);
+    assert.deepEqual(ctx.missing, []);
+    assert.equal(ctx.adxValue, result.trades[0].weeklyAdx);
+    assert.equal(ctx.plannedRR, result.trades[0].plannedRR);
+    assert.ok(Date.parse(exported["Label Available At"]) > Date.parse(exported["Decision Time"]));
+    for (const t of result.trades) {
+      const sign = t.side === "LONG" ? 1 : -1;
+      const gap = Math.min(t.entry * 0.05, Math.max(t.entry * 0.01, t.atr4h * 2.5));
+      assert.equal(t.profileId, profileId);
+      assert.ok(Math.abs(t.sl - (t.entry - sign * gap)) <= CONTRACT.tickSize / 2 + 1e-9);
+      assert.ok(Math.abs(t.tp - t.entry * (1 + sign * 0.08)) <= CONTRACT.tickSize / 2 + 1e-9);
+      assert.ok(Math.abs(t.effectiveRiskFraction - 0.002625) < 1e-12);
+      assert.equal(t.htfAdx, t.weeklyAdx);
+      assert.ok(t.volumeRatio >= 1);
+      assert.ok(Number.isFinite(Date.parse(t.decisionAt)));
+    }
+  });
+});
+
 test("reference profile backtest: TP 8%, stop 1×ATR4H, risk 0.002625 once", async () => {
   await withProfileFlag("true", async () => {
     const result = await runProfile(REFERENCE_ID);
@@ -520,6 +549,14 @@ test("unit case 10: BotEngine profile hook is flag-gated, uses closed snapshot, 
     const off = BotEngine.prototype._resolveSwingBtcProfileRequest.call(fakeEngine());
     assert.equal(off, null, "flag off must ignore profileId completely");
   });
+  for (const flag of [null, "true"]) {
+    await withProfileFlag(flag, async () => {
+      const engine = fakeEngine({ profileId: "BTC_SWING_TP8_TRANSITION_V1" });
+      const request = engine._resolveSwingBtcProfileRequest();
+      assert.equal(request.active, false);
+      assert.equal(request.reasonCode, "PROFILE_BACKTEST_ONLY");
+    });
+  }
 
   await withProfileFlag("true", async () => {
     const req = BotEngine.prototype._resolveSwingBtcProfileRequest.call(fakeEngine());

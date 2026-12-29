@@ -27,7 +27,7 @@
 const fs = require("fs");
 const path = require("path");
 const { calcIndicators, detectHTFTrend, calcEMA, calcATR, calcRSI, calcSMA, calcADX, calcDonchian } = require("../../../core/analytics-engine/indicators");
-const { buildTrendFollowingMtfContext } = require("../../../core/strategy-engine/ts/trendFollowingMtf");
+const { buildTrendFollowingMtfContext, intervalToMs } = require("../../../core/strategy-engine/ts/trendFollowingMtf");
 const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
 
 
@@ -2099,6 +2099,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
             htfTrend: pendingOrder.htfTrend ?? null,
             dailyRegime: pendingOrder.dailyRegime ?? null,
             entryMeta: pendingOrder.entryMeta ?? null,
+            tfSnapshot: pendingOrder.tfSnapshot,
             strategyLabel: pendingOrder.strategyLabel || strategyDisplayName,
             winningComponent: pendingOrder.winningComponent || pendingOrder.component,
             // Sprint 14/15 ML enrichments carried on the pending order
@@ -2405,6 +2406,13 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
 
     // ── 8. Component-aware SL/TP (mirror step 11d) ──────────────────────────
     const tradeLabel = resolveTradeDisplayName(strategyKey, cfg, meta, strategyDisplayName);
+    // Freeze signal-time inputs here. A later retest fill must not update them.
+    const entryInterval = intervalToMs(cfg.entryTf);
+    const tfSnapshot = tfHtfLayer ? {
+      decisionAt: entryInterval && Number.isFinite(c.timestamp) ? new Date(c.timestamp + entryInterval).toISOString() : null,
+      htfAdx: profilePreflight?.weekly?.weeklyAdx ?? htfIndicators?.adx?.[(htfPtr?.[i] ?? 0) - 1] ?? null,
+      volumeRatio: indicators.volSMA?.[i] > 0 ? c.volume / indicators.volSMA[i] : null,
+    } : null;
     const tradeLeg = meta?.tradeType
       || (TRADE_LEG_NAMES.has(meta?.component) ? meta.component : null)
       || cfg.tradeType
@@ -2553,6 +2561,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
         htfTrend,
         dailyRegime,
         entryMeta: meta || null,
+        tfSnapshot,
         strategyLabel: tradeLabel,
         winningComponent: meta?.winningComponent || resolveWinningComponentKey(meta, strategy, strategyKey) || component,
         ...brEnrich,
@@ -2591,6 +2600,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       htfTrend,
       dailyRegime,
       entryMeta: meta || null,
+      tfSnapshot,
       strategyLabel: tradeLabel,
       winningComponent: resolveWinningComponentKey(meta, strategy, strategyKey) || component,
       ...(profileActive ? { profile: profileTradeMeta } : {}),

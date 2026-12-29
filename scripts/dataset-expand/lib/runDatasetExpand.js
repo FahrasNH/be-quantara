@@ -19,6 +19,7 @@ const REPO_ROOT = path.resolve(__dirname, "../../..");
 require("dotenv").config({ path: path.join(REPO_ROOT, ".env") });
 const { runTripleTypeBacktest, runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("../../../src/modules/backtest/services/RealStrategyBacktestService");
 const { toCsv, TRADE_EXPORT_COLUMNS } = require("#shared/csv/tradeExportCsv.js");
+const { intervalToMs } = require("../../../src/core/strategy-engine/ts/trendFollowingMtf");
 const { SMC_ML_CSV_COLUMNS } = require("../../../src/core/strategy-engine/af/smcEntry");
 const {
   applyStrategyJobDefaults,
@@ -108,6 +109,11 @@ function defaultDaysForType(tradeType) {
 
 function mlDatasetColumns(strategyKey) {
   const core = TRADE_EXPORT_COLUMNS.filter(([k]) => CORE_CSV_KEYS.includes(k));
+  if (strategyKey === "TREND_FOLLOWING") {
+    return [...core, ["tradeType", "Trade Type"], ["decisionAt", "Decision Time"], ["labelAt", "Label Available At"],
+      ["htfAdx", "HTF ADX"], ["entryRsi", "Entry RSI"], ["volumeRatio", "Volume Ratio"],
+      ["plannedRR", "Planned R:R"], ["dailyRegime", "Daily Regime"], ["profileId", "Profile ID"]];
+  }
   if (isAfStrategy(strategyKey)) {
     return [...core, ...SMC_ML_CSV_COLUMNS];
   }
@@ -415,6 +421,10 @@ function buildConfig(strategyKey, tradeType, relax) {
 }
 
 function mapTradeRow(t, symbol, idx, strategyKey, tradeType) {
+  // The engine stamps the opening of the exit candle. Its outcome is known
+  // only after that candle has closed, even for same-bar stop-throughs.
+  const interval = intervalToMs(TYPE_TF[tradeType]?.entry);
+  const exitBar = Date.parse(t.closeTime || t.date);
   return {
     id: `${symbol}-${idx + 1}`,
     sessionId: `EXPAND-${strategyKey}-${tradeType}-${symbol}`,
@@ -423,6 +433,9 @@ function mapTradeRow(t, symbol, idx, strategyKey, tradeType) {
     strategy: strategyKey,
     status: "Closed",
     entryPrice: t.entry,
+    decisionAt: t.decisionAt,
+    labelAt: interval && Number.isFinite(exitBar) ? new Date(exitBar + interval).toISOString() : null,
+    profileId: t.profileId,
     exitPrice: t.exit,
     sl: t.sl,
     tp: t.tp,
@@ -749,6 +762,8 @@ async function main({ strategyKey, tradeType, argv = process.argv.slice(2) }) {
 }
 
 module.exports = {
+  mlDatasetColumns,
+  mapTradeRow,
   main,
   parseArgs,
   buildConfig,

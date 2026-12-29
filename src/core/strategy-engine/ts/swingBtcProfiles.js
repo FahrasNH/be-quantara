@@ -87,6 +87,18 @@ const SWING_BTC_PROFILES = deepFreeze({
     maxStopPct: null,
     takeProfitPct: 0.08,
   },
+  BTC_SWING_TP8_TRANSITION_V1: {
+    ...SHARED_PROFILE_RULES,
+    profileId: "BTC_SWING_TP8_TRANSITION_V1",
+    profileVersion: 1,
+    status: "RESEARCH_ONLY",
+    enabled: false,
+    backtestOnly: true,
+    atrStopMultiple: 2.5,
+    minStopPct: 0.01,
+    maxStopPct: 0.05,
+    takeProfitPct: 0.08,
+  },
 });
 
 const SWING_BTC_PROFILE_IDS = Object.freeze(Object.keys(SWING_BTC_PROFILES));

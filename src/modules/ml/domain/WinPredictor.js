@@ -55,9 +55,14 @@ function computeAUC(labels, scores) {
     .sort((a, b) => a.s - b.s);
   let aucVal = 0, cumPos = 0, cumNeg = 0;
   let prevFpr = 0, prevTpr = 0;
-  for (let i = sortedByScore.length - 1; i >= 0; i--) {
-    const { y } = sortedByScore[i];
-    if (y) cumPos++; else cumNeg++;
+  let i = sortedByScore.length - 1;
+  while (i >= 0) {
+    // Advance once for equal scores, so a tied pair receives half credit.
+    const score = sortedByScore[i].s;
+    do {
+      if (sortedByScore[i].y) cumPos++; else cumNeg++;
+      i--;
+    } while (i >= 0 && sortedByScore[i].s === score);
     const tpr = cumPos / pos;
     const fpr = cumNeg / neg;
     aucVal += Math.abs(fpr - prevFpr) * (tpr + prevTpr) / 2;
@@ -103,6 +108,8 @@ function findBestStump(X, residuals, featureIndices, minSamplesLeaf) {
     // Try thresholds between consecutive unique feature values
     const tried = new Set();
     for (let j = 0; j < n - 1; j++) {
+      // Equal values must follow the same branch at prediction time.
+      if (pairs[j].fv === pairs[j + 1].fv) continue;
       const thresh = (pairs[j].fv + pairs[j + 1].fv) / 2;
       const tKey = thresh.toFixed(6);
       if (tried.has(tKey)) continue;
@@ -187,7 +194,7 @@ class WinPredictor {
       const sampleIndices = [];
       const available    = Array.from({ length: n }, (_, i) => i);
       for (let k = 0; k < sampleSize && k < n; k++) {
-        const idx = Math.floor(Math.random() * available.length);
+        const idx = sampleSize >= n ? 0 : Math.floor(Math.random() * available.length);
         sampleIndices.push(available[idx]);
         available.splice(idx, 1);
       }
@@ -200,7 +207,7 @@ class WinPredictor {
       const featureIndices = [];
       const afCopy = [...allFeatures];
       for (let k = 0; k < hp.maxFeatures && afCopy.length > 0; k++) {
-        const idx = Math.floor(Math.random() * afCopy.length);
+        const idx = hp.maxFeatures >= VECTOR_DIM ? 0 : Math.floor(Math.random() * afCopy.length);
         featureIndices.push(afCopy[idx]);
         afCopy.splice(idx, 1);
       }
@@ -326,7 +333,7 @@ class WinPredictor {
   async walkForwardValidate(allData, options = {}) {
     const { trainDays = 90, testDays = 30, splits: numSplits = 4 } = options;
     if (!allData || allData.length === 0) {
-      return { splits: [], avgAuc: 0.5, avgAccuracy: 0.5 };
+      return { splits: [], validSplits: 0, avgAuc: 0.5, avgAccuracy: 0.5 };
     }
 
     // Sort by timestamp
@@ -351,15 +358,19 @@ class WinPredictor {
 
       const trainSet = sorted.filter((d) => {
         const t = new Date(d.timestamp || 0).getTime();
-        return t >= trainStart && t < trainEnd;
+        // Legacy rows may lack closedAt. New exports must not use labels
+        // from positions which were still open when the test period began.
+        const resolved = d.closedAt == null ? t : new Date(d.closedAt).getTime();
+        return t >= trainStart && t < trainEnd && resolved >= t && resolved < trainEnd;
       });
       const testSet  = sorted.filter((d) => {
         const t = new Date(d.timestamp || 0).getTime();
         return t >= trainEnd && t < testEnd;
       });
 
-      if (trainSet.length < 10 || testSet.length < 5) {
-        splitResults.push({ auc: 0.5, accuracy: 0.5, trainSize: trainSet.length, testSize: testSet.length });
+      if (trainSet.length < 10 || testSet.length < 5 ||
+          new Set(trainSet.map(d => d.label)).size < 2 || new Set(testSet.map(d => d.label)).size < 2) {
+        splitResults.push({ skipped: true, auc: null, accuracy: null, trainSize: trainSet.length, testSize: testSet.length });
         continue;
       }
 
@@ -377,14 +388,15 @@ class WinPredictor {
       });
     }
 
-    const avgAuc      = splitResults.length > 0
-      ? splitResults.reduce((s, r) => s + r.auc, 0) / splitResults.length
+    const valid = splitResults.filter(split => !split.skipped);
+    const avgAuc      = valid.length > 0
+      ? valid.reduce((s, r) => s + r.auc, 0) / valid.length
       : 0.5;
-    const avgAccuracy = splitResults.length > 0
-      ? splitResults.reduce((s, r) => s + r.accuracy, 0) / splitResults.length
+    const avgAccuracy = valid.length > 0
+      ? valid.reduce((s, r) => s + r.accuracy, 0) / valid.length
       : 0.5;
 
-    return { splits: splitResults, avgAuc, avgAccuracy };
+    return { splits: splitResults, validSplits: valid.length, avgAuc, avgAccuracy };
   }
 
   // ── Feature importance ─────────────────────────────────────────────────────

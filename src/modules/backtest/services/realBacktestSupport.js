@@ -557,6 +557,7 @@ function withBacktestEntryContext(tradeObj, position, strategyKey, displayName) 
   };
   tradeObj.strategy = label;
   tradeObj.strategyLabel = label;
+  if (position?.tfSnapshot) Object.assign(tradeObj, position.tfSnapshot);
 
   // Sprint 14/15: pass through strategy ML enrichment columns for CSV / WinPredictor
   const ENRICH_KEYS = [
