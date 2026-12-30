@@ -358,6 +358,17 @@ async function runBacktestJob(job, userId, opts) {
   const exchangeTypeOverride = normalizeExchangeType(exchangeTypeIn);
   const klinesExchangeOpts = exchangeTypeOverride ? { exchangeType: exchangeTypeOverride } : {};
 
+  // TREND_SURGE is a portfolio-level BTC spot/perpetual simulation. Dispatch
+  // it before legacy key defaults normalize the umbrella to TREND_FOLLOWING.
+  if (String(strategyKey || "").trim().toUpperCase() === "TREND_SURGE") {
+    const { runTrendSurgeJob, validateTrendRequest } = require("./trendSurgeBacktest");
+    const problem = validateTrendRequest({ ...opts, strategyKey, exchangeType: exchangeTypeOverride });
+    if (problem) throw new Error(problem);
+    job.status = "running";
+    assertHeapHeadroom(job);
+    return runTrendSurgeJob(job, userId, { ...opts, exchangeType: exchangeTypeOverride });
+  }
+
   let parameters = applyStrategyJobDefaults(strategyKey, parametersIn);
   parameters = await ensurePairTierOnParameters(parameters, {
     symbol: sym,
