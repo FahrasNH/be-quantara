@@ -171,291 +171,27 @@ async function runProfile(profileId = PROFILE_ID, optsOverride = {}) {
   );
 }
 
-test("regression: no profileId / feature flag off is byte-identical to legacy path", async () => {
-  await withProfileFlag(null, async () => {
-    const legacy = await runMultiTypeBacktest(baseOpts(), ["Swing"]);
-    assert.ok(legacy.trades.length > 0, "baseline fixture should produce trades");
-    assert.equal(legacy.meta.profile, undefined);
-    assert.equal(legacy.perTypeStats.Swing.profile, undefined);
-    assert.equal(legacy.perTypeStats.Swing.execAblation.profileRejections, undefined);
-
-    const withIdFlagOff = await runMultiTypeBacktest(
-      baseOpts({ config: { profileId: PROFILE_ID } }),
-      ["Swing"],
-    );
-    assert.deepEqual(withIdFlagOff.trades, legacy.trades);
-    assert.deepEqual(withIdFlagOff.stats, legacy.stats);
-    assert.deepEqual(withIdFlagOff.equity, legacy.equity);
-    assert.equal(withIdFlagOff.meta.profile, undefined);
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(withIdFlagOff.perTypeStats.Swing.execAblation, "profileRejections"),
-      false,
-    );
-
-    // Flag explicitly "false" behaves like unset even for invalid profile/symbol.
-    await withProfileFlag("false", async () => {
-      const bad = await runMultiTypeBacktest(
-        { ...baseOpts({ config: { profileId: PROFILE_ID } }), symbol: "ETHUSDT" },
-        ["Swing"],
-      );
-      assert.deepEqual(bad.trades, legacy.trades);
+test("archived Swing profiles cannot restart a retired engine, including via feature flags", async () => {
+  for (const flag of [null, "true"]) {
+    await withProfileFlag(flag, async () => {
+      await assert.rejects(runProfile(PROFILE_ID), /not found/);
+      await assert.rejects(runProfile("BTC_SWING_TP8_TRANSITION_V1"), /not found/);
+      await assert.rejects(runRealBacktest(baseOpts()), /not found/);
     });
-
-    // Flag ON but no profileId must remain byte-identical to the legacy path.
-    await withProfileFlag("true", async () => {
-      const flagOnNoProfile = await runMultiTypeBacktest(baseOpts(), ["Swing"]);
-      assert.deepEqual(flagOnNoProfile.trades, legacy.trades);
-      assert.deepEqual(flagOnNoProfile.stats, legacy.stats);
-      assert.equal(flagOnNoProfile.meta.profile, undefined);
-    });
-  });
-});
-
-test("profile backtest integration: TREND_FOLLOWING Swing metadata, levels, sizing, risk applied once", async () => {
-  await withProfileFlag("true", async () => {
-    const result = await runProfile(PROFILE_ID);
-    assert.ok(result.trades.length > 0, "profile fixture should open trades");
-    const profileMeta = result.meta.profile;
-    assert.equal(profileMeta.active, true);
-    assert.equal(profileMeta.profileId, PROFILE_ID);
-    assert.equal(profileMeta.profileVersion, 1);
-    assert.equal(profileMeta.baseRiskFraction, 0.0035);
-    assert.equal(profileMeta.transitionMultiplier, 0.75);
-    assert.equal(profileMeta.effectiveRiskFraction, 0.002625);
-    assert.equal(profileMeta.exitMode, "full_sl_tp");
-    assert.equal(profileMeta.managementMode, "full_sl_tp");
-    assert.equal(typeof profileMeta.configHash, "string");
-    assert.equal(profileMeta.configHash.length, 64);
-    assert.ok(profileMeta.evaluated > 0);
-    assert.ok(profileMeta.ready >= result.trades.length);
-    assert.ok(profileMeta.rejections && profileMeta.rejections.PROFILE_WARMUP > 0);
-    assert.equal(result.perTypeStats.Swing.profile.profileId, PROFILE_ID);
-
-    const first = result.trades[0];
-    for (const trade of result.trades) {
-      assert.equal(trade.profileId, PROFILE_ID);
-      assert.equal(trade.profileVersion, 1);
-      assert.equal(trade.profileConfigHash.length, 64);
-      assert.equal(trade.regimeD1, "TRANSITION");
-      assert.ok(trade.dailyStrengthD1 >= 0.5 && trade.dailyStrengthD1 < 0.8);
-      assert.ok(trade.weeklyAdx >= 25);
-      assert.ok(trade.atr4h > 0);
-      assert.equal(trade.baseRiskFraction, 0.0035);
-      assert.equal(trade.transitionMultiplier, 0.75);
-      assert.equal(trade.effectiveRiskFraction, 0.002625);
-      assert.equal(trade.exitMode, "full_sl_tp");
-      assert.equal(trade.managementMode, "full_sl_tp");
-      assert.ok(Array.isArray(trade.reasonCodes));
-      assert.equal(trade.referenceEntry, trade.entry);
-
-      const sign = trade.side === "LONG" ? 1 : -1;
-      const expectedTp = quantizePriceToTick(trade.entry + sign * 0.05 * trade.entry, CONTRACT.tickSize, "nearest");
-      const expectedSl = quantizePriceToTick(trade.entry - sign * trade.stopDistance, CONTRACT.tickSize, "nearest");
-      assert.equal(trade.initialTakeProfit, expectedTp);
-      assert.equal(trade.initialStopLoss, expectedSl);
-      assert.ok(Math.abs(trade.initialStopLoss - trade.sl) < 1e-9);
-      assert.ok(Math.abs(trade.initialTakeProfit - trade.tp) < 1e-9);
-      const stopDistance = Math.abs(trade.entry - trade.initialStopLoss);
-      const tpDistance = Math.abs(trade.initialTakeProfit - trade.entry);
-      assert.ok(stopDistance / trade.entry >= 0.01 - 1e-12);
-      assert.ok(stopDistance / trade.entry <= 0.05 + 1e-12);
-      assert.ok(Math.abs(trade.plannedRR - Number((tpDistance / stopDistance).toFixed(6))) < 1e-6);
-      // Quantity floored to stepSize, recomputed risk <= risk budget, never MIN_LOT bumped.
-      assert.ok(Math.abs(trade.quantity / CONTRACT.stepSize - Math.round(trade.quantity / CONTRACT.stepSize)) < 1e-9);
-      assert.equal(trade.size, trade.quantity);
-      assert.ok(Math.abs(trade.riskAfterRounding - trade.quantity * stopDistance) < 1e-6);
-      assert.ok(trade.riskAfterRounding <= trade.riskBudget + 1e-9);
-      assert.ok(trade.quantity * trade.entry >= CONTRACT.minNotional);
-    }
-
-    // First trade opens with initial capital 100,000: budget = 100000 × 0.002625 = 262.5
-    assert.equal(first.riskBudget, 262.5);
-    assert.equal(first.riskAfterRounding <= 262.5, true);
-    // Not double-scaled (0.00196875) and not risk-ladder share.
-    assert.notEqual(first.effectiveRiskFraction, 0.00196875);
-    assert.notEqual(first.effectiveRiskFraction, 0.015);
-    // Typed reasons recorded for rejected bars.
-    assert.ok(profileMeta.rejections.PROFILE_REGIME_NOT_TRANSITION > 0);
-  });
-});
-
-test("P1 Swing uses a bounded 2.5 ATR stop and TP8 on the existing backtest engine only", async () => {
-  const profileId = "BTC_SWING_TP8_TRANSITION_V1";
-  await withProfileFlag("true", async () => {
-    const result = await runProfile(profileId);
-    assert.ok(result.trades.length > 0);
-    const { mapTradeRow, mlDatasetColumns } = require("../scripts/dataset-expand/lib/runDatasetExpand");
-    const { csvRowToEntryContext } = require("../scripts/ml/bootstrap-from-walkforward-csv");
-    const first = mapTradeRow(result.trades[0], "BTCUSDT", 0, "TREND_FOLLOWING", "Swing");
-    const fields = mlDatasetColumns("TREND_FOLLOWING");
-    const exported = Object.fromEntries(fields.map(([key, name]) => [name, first[key]]));
-    const ctx = csvRowToEntryContext(exported);
-    assert.deepEqual(ctx.missing, []);
-    assert.equal(ctx.adxValue, result.trades[0].weeklyAdx);
-    assert.equal(ctx.plannedRR, result.trades[0].plannedRR);
-    assert.ok(Date.parse(exported["Label Available At"]) > Date.parse(exported["Decision Time"]));
-    for (const t of result.trades) {
-      const sign = t.side === "LONG" ? 1 : -1;
-      const gap = Math.min(t.entry * 0.05, Math.max(t.entry * 0.01, t.atr4h * 2.5));
-      assert.equal(t.profileId, profileId);
-      assert.ok(Math.abs(t.sl - (t.entry - sign * gap)) <= CONTRACT.tickSize / 2 + 1e-9);
-      assert.ok(Math.abs(t.tp - t.entry * (1 + sign * 0.08)) <= CONTRACT.tickSize / 2 + 1e-9);
-      assert.ok(Math.abs(t.effectiveRiskFraction - 0.002625) < 1e-12);
-      assert.equal(t.htfAdx, t.weeklyAdx);
-      assert.ok(t.volumeRatio >= 1);
-      assert.ok(Number.isFinite(Date.parse(t.decisionAt)));
-    }
-  });
-});
-
-test("reference profile backtest: TP 8%, stop 1×ATR4H, risk 0.002625 once", async () => {
-  await withProfileFlag("true", async () => {
-    const result = await runProfile(REFERENCE_ID);
-    assert.ok(result.trades.length > 0);
-    for (const trade of result.trades) {
-      assert.equal(trade.profileId, REFERENCE_ID);
-      const sign = trade.side === "LONG" ? 1 : -1;
-      const expectedTp = quantizePriceToTick(trade.entry + sign * 0.08 * trade.entry, CONTRACT.tickSize, "nearest");
-      assert.equal(trade.initialTakeProfit, expectedTp);
-      const expectedStopDist = Math.abs(trade.entry - quantizePriceToTick(
-        trade.entry - sign * trade.atr4h, CONTRACT.tickSize, "nearest"
-      ));
-      assert.ok(Math.abs(trade.stopDistance - expectedStopDist) < 1e-6);
-      assert.equal(trade.effectiveRiskFraction, 0.002625);
-      const tpDist = Math.abs(trade.initialTakeProfit - trade.entry);
-      assert.ok(Math.abs(trade.plannedRR - Number((tpDist / trade.stopDistance).toFixed(6))) < 1e-6);
-    }
-  });
-});
-
-test("run-level profile rejections: symbol, trade type/multiple legs, strategy, unknown profile", async () => {
-  await withProfileFlag("true", async () => {
-    // Wrong symbol
-    await assert.rejects(
-      runMultiTypeBacktest(
-        { ...baseOpts({ config: { profileId: PROFILE_ID } }), symbol: "ETHUSDT" },
-        ["Swing"],
-      ),
-      (err) => err.code === "PROFILE_SYMBOL_UNSUPPORTED",
-    );
-    // Multiple active legs (Swing + Intraday)
-    await assert.rejects(
-      runMultiTypeBacktest(
-        {
-          ...baseOpts({ config: { profileId: PROFILE_ID, activeTypes: ["Swing", "Intraday"] } }),
-          entryCandles: { Swing: DATASET.h4, Intraday: [] },
-        },
-        ["Swing", "Intraday"],
-      ),
-      (err) => err.code === "PROFILE_TRADE_TYPE_CONFLICT",
-    );
-    // Non-TREND_FOLLOWING strategy
-    await assert.rejects(
-      runMultiTypeBacktest(
-        {
-          ...baseOpts({ config: { profileId: PROFILE_ID } }),
-          strategyKey: "MEAN_REVERSION",
-        },
-        ["Swing"],
-      ),
-      (err) => err.code === "PROFILE_TRADE_TYPE_CONFLICT",
-    );
-    // Unknown profile id
-    await assert.rejects(
-      runProfile("BTC_SWING_UNKNOWN_V9"),
-      (err) => err.code === "PROFILE_DISABLED",
-    );
-    // Single-TF runRealBacktest path validation also rejects wrong type
-    await assert.rejects(
-      runRealBacktest({
-        entryCandles: DATASET.h4,
-        htfCandles: DATASET.weekly,
-        dailyCandles: DATASET.daily,
-        symbol: "BTCUSDT",
-        strategyKey: "TREND_FOLLOWING",
-        config: { ...AUDIT_CONFIG, profileId: PROFILE_ID, tradeType: "Intraday" },
-      }),
-      (err) => err.code === "PROFILE_TRADE_TYPE_CONFLICT",
-    );
-  });
-});
-
-test("single-TF runRealBacktest supports explicit Swing profile opt-in", async () => {
-  await withProfileFlag("true", async () => {
-    const result = await runRealBacktest({
-      entryCandles: DATASET.h4,
-      htfCandles: DATASET.weekly,
-      dailyCandles: DATASET.daily,
-      symbol: "BTCUSDT",
-      strategyKey: "TREND_FOLLOWING",
-      capital: 100000,
-      enableFees: true,
-      enableSlippage: false,
-      contract: CONTRACT,
-      config: {
-        ...AUDIT_CONFIG,
-        profileId: PROFILE_ID,
-        tradeType: "Swing",
-        higherTf: "1w",
-        entryTf: "4h",
-      },
-    });
-    assert.ok(result.trades.length > 0);
-    assert.equal(result.meta.profile.profileId, PROFILE_ID);
-    assert.equal(result.trades[0].effectiveRiskFraction, 0.002625);
-  });
-});
-
-test("unit cases 8 & 9: same-bar SL+TP precedence is SL; gap through stop closes at stop in replay", async () => {
-  await withProfileFlag("true", async () => {
-    const base = await runProfile(PROFILE_ID);
-    const first = base.trades[0];
-    const entryIdx = DATASET.h4.findIndex(
-      (c) => new Date(c.timestamp).toISOString() === first.openTime,
-    );
-    assert.ok(entryIdx >= 0);
-    const nextIdx = entryIdx + 1;
-
-    // Case 8: next candle touches both SL and TP → SL checked first.
-    const bothH4 = DATASET.h4.map((c, i) => (i === nextIdx
-      ? {
-          ...c,
-          high: Math.max(c.high, first.tp * 1.01),
-          low: Math.min(c.low, first.sl * 0.99),
-        }
-      : c));
-    const bothResult = await runProfile(PROFILE_ID, { dataset: { ...DATASET, h4: bothH4 } });
-    const bothFirst = bothResult.trades[0];
-    assert.equal(bothFirst.openTime, first.openTime);
-    assert.equal(bothFirst.reason, "SL");
-    assert.equal(bothFirst.exit, first.sl);
-
-    // Case 9: candle gaps past SL — replay still exits via SL at the stop level
-    // (conservative price model; exchange partial fills are modeled through
-    // contract step/minQty quantization in the planner, not by inventing fills).
-    const gapOpen = first.sl * 0.98;
-    const gapH4 = DATASET.h4.map((c, i) => (i === nextIdx
-      ? {
-          ...c,
-          open: gapOpen,
-          high: gapOpen * 1.005,
-          low: gapOpen * 0.99,
-          close: gapOpen * 0.995,
-        }
-      : c));
-    const gapResult = await runProfile(PROFILE_ID, { dataset: { ...DATASET, h4: gapH4 } });
-    const gapFirst = gapResult.trades[0];
-    assert.equal(gapFirst.openTime, first.openTime);
-    assert.equal(gapFirst.reason, "SL");
-    assert.equal(gapFirst.exit, first.sl);
-    assert.ok(gapFirst.pnl < 0);
-  });
+  }
 });
 
 test("profile CSV export: new audit columns appended at END with snapshot/hash; legacy header unchanged", async () => {
   await withProfileFlag("true", async () => {
-    const profileRun = await runProfile(PROFILE_ID);
-    const profileTrade = profileRun.trades[0];
+    // A historical trade can still be exported after the producing engine is retired.
+    const profileTrade = {
+      strategyKey: "TREND_FOLLOWING", profileId: PROFILE_ID, profileVersion: 1,
+      profileConfigHash: "a".repeat(64), regimeD1: "TRANSITION", weeklyAdx: 31,
+      entry: 100, initialStopLoss: 95, initialTakeProfit: 105, quantity: 2,
+      exitMode: "full_sl_tp", managementMode: "full_sl_tp",
+      effectiveRiskFraction: 0.002625, baseRiskFraction: 0.0035, side: "LONG",
+      openTime: "2024-01-01T00:00:00.000Z", closeTime: "2024-01-02T00:00:00.000Z",
+    };
     const record = {
       id: 7,
       symbol: "BTCUSDT",
@@ -501,11 +237,11 @@ test("profile CSV export: new audit columns appended at END with snapshot/hash; 
     assert.ok(profileCsv.includes(profileTrade.profileConfigHash));
 
     // Legacy trade (no profile metadata) keeps old column set/order (no profile cols).
-    const legacyRun = await withProfileFlag(null, () => runMultiTypeBacktest(baseOpts(), ["Swing"]));
+
     const legacyRecord = {
       ...record,
       id: 8,
-      trades_data: [legacyRun.trades[0]],
+      trades_data: [{ strategyKey: "TREND_FOLLOWING", side: "LONG", entry: 100 }],
     };
     const legacyCsv = exportBacktests([legacyRecord], "trades");
     const legacyHeader = legacyCsv.split("\n").find((l) => l.startsWith("ID,")).split(",");

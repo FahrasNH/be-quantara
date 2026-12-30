@@ -30,7 +30,7 @@ import * as norm from "./src/utils/strategyKeyNormalizer.js";
 import * as st from "./src/constants/strategySupportedTypes.js";
 import * as fmt from "./src/utils/strategyReasonFormatters.js";
 import * as csv from "./src/utils/tradeExportCsv.js";
-const strategies = ["SMART_MONEY_CONCEPTS","WYCKOFF","VOLUME_SPREAD_ANALYSIS","TREND_FOLLOWING","MARKET_STRUCTURE","AUCTION_MARKET_THEORY","MEAN_REVERSION","SUPPLY_AND_DEMAND","STATISTICAL_ARBITRAGE","BREAKOUT_RETEST","ICT_STYLE_TRADING","LIQUIDATION_SQUEEZE"];
+const strategies = ["SMART_MONEY_CONCEPTS","WYCKOFF","VOLUME_SPREAD_ANALYSIS","TREND_SURGE","TREND_FOLLOWING","MARKET_STRUCTURE","AUCTION_MARKET_THEORY","MEAN_REVERSION","SUPPLY_AND_DEMAND","STATISTICAL_ARBITRAGE","BREAKOUT_RETEST","ICT_STYLE_TRADING","LIQUIDATION_SQUEEZE"];
 const meta = { side: "LONG", rsi: 28, volumeRatio: 1.8, relVol: 1.8, sweep: true, sweepSide: "SSL", sweepStrength: 2.2, fvg: true, fvgSizeAtr: 0.8, displacementAtr: 1.4, bos: true, choch: true, htfTrend: "BULLISH", confidence: 82, reg: "BALANCE", adx: 18, bbWidth: 0.8, rsiVal: 28, vwapDev: -1.6, zScore: -2.1, squeezeWidth: 0.6, breakoutVolume: 1.9, retestDepth: 0.35, rejectionWick: 0.55, consolidationBars: 28, spring: { detected: true, depthAtr: 0.4 }, stopVolume: true, effortResult: true, htfAlign: true, structure: "HH/HL", vwapReclaim: true, auctionEdge: true, killZone: "LONDON", liquidityRaid: true, oiSpike: true };
 const exitKeys = ["TP","TP1","TP2","SL","TRAILING_STOP","TIME_STOP","MANUAL","EMERGENCY_STOP","PARTIAL_TP","BREAK_EVEN"];
 const formatters = {
@@ -75,10 +75,12 @@ const TIERS = ["FOUNDRY", "FORGE", "MINT", "VAULT"];
 let checks = 0;
 
 for (const tier of TIERS) {
-  // Live umbrella engines unlocked at this tier (BREAKOUT_RETEST excluded while halted).
+  // The FE package includes the backtest-only portfolio. The live pool excludes it.
+  assert.ok(!filterStrategiesByMode(TIER_CONFIG[tier].strategies, "live").includes("TREND_SURGE"));
+  assert.equal(fe.tierComponents[tier].includes("TREND_SURGE"), tier !== "FOUNDRY");
   assert.deepEqual(
     fe.packageStrategies[tier],
-    filterStrategiesByMode(TIER_CONFIG[tier].strategies, "live"),
+    TIER_CONFIG[tier].strategies.filter(k => k !== "BREAKOUT_RETEST"),
     `FE TIER_PACKAGE_STRATEGIES.${tier} drifted from BE live entitlement`,
   );
   checks++;
@@ -88,7 +90,7 @@ for (const tier of TIERS) {
   // backtest validation while the BE live/dry-run pool excludes it (BS_BR halt),
   // so VAULT is compared against the full dry-run component pool instead.
   assert.deepEqual(
-    fe.tierComponents[tier],
+    fe.tierComponents[tier].filter(k => k !== "TREND_SURGE"),
     tier === "VAULT" ? getAllDryRunComponentPool() : getComponentPoolUpToTier(tier),
     `FE TIER_PACKAGE_COMPONENTS.${tier} drifted from BE component pool`,
   );

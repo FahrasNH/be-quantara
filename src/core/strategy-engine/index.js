@@ -12,9 +12,6 @@ const UmbrellaStrategy = require("./base/UmbrellaStrategy");
 const SmartMoneyConceptsStrategy = require("./implementations/SmartMoneyConceptsStrategy");
 const WyckoffStrategy            = require("./implementations/WyckoffStrategy");
 const VsaStrategy                = require("./implementations/VsaStrategy");
-const TrendFollowingStrategy     = require("./implementations/TrendFollowingStrategy");
-const MarketStructureStrategy    = require("./implementations/MarketStructureStrategy");
-const VolumeProfileStrategy      = require("./implementations/VolumeProfileStrategy");
 const MeanReversionStrategy      = require("./implementations/MeanReversionStrategy");
 const SupplyDemandStrategy       = require("./implementations/SupplyDemandStrategy");
 const StatisticalArbitrageStrategy = require("./implementations/StatisticalArbitrageStrategy");
@@ -25,7 +22,7 @@ const GrokAiTradingStrategy      = require("./implementations/GrokAiTradingStrat
 
 // Umbrella wrappers
 const AdaptiveFusionUmbrella = require("./umbrellas/AdaptiveFusionUmbrella");
-const TrendSurgeUmbrella     = require("./umbrellas/TrendSurgeUmbrella");
+const TrendSurgeStrategy     = require("./implementations/TrendSurgeStrategy");
 const MeanDriftUmbrella      = require("./umbrellas/MeanDriftUmbrella");
 const BreakoutStormUmbrella  = require("./umbrellas/BreakoutStormUmbrella");
 
@@ -41,9 +38,6 @@ module.exports = {
   SmartMoneyConceptsStrategy,
   WyckoffStrategy,
   VsaStrategy,
-  TrendFollowingStrategy,
-  MarketStructureStrategy,
-  VolumeProfileStrategy,
   MeanReversionStrategy,
   SupplyDemandStrategy,
   StatisticalArbitrageStrategy,
@@ -54,7 +48,7 @@ module.exports = {
 
   // Umbrella wrappers
   AdaptiveFusionUmbrella,
-  TrendSurgeUmbrella,
+  TrendSurgeStrategy,
   MeanDriftUmbrella,
   BreakoutStormUmbrella,
 

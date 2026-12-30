@@ -20,8 +20,6 @@ const {
   evaluateVolumeProfileEntry,
 } = require("#core/strategy-engine/ts/volumeProfileEntry.js");
 const { getActiveComponentsForTier, isActiveComponent } = require("../src/config/strategies");
-const TrendSurgeUmbrella = require("#core/strategy-engine/umbrellas/TrendSurgeUmbrella.js");
-const MarketStructureStrategy = require("#core/strategy-engine/implementations/MarketStructureStrategy.js");
 
 function test(name, fn) {
   try {
@@ -241,87 +239,6 @@ test("rejects SHORT after a close above the latest LH", () => {
   assert.strictEqual(r.reason, "structure_invalidated_above_lh");
 });
 
-test("MarketStructureStrategy uses HTF structure, HTF ATR, and entry-TF confirmation", () => {
-  const base = buildUptrendSeries();
-  const highs = [...base.highs];
-  const lows = [...base.lows];
-  const htfCloses = [...base.closes];
-  const entryCloses = [...base.closes];
-  const idx = entryCloses.length - 1;
-  const classified = classifyMarketStructure(highs, lows, idx, {
-    leftLook: 2, rightLook: 2, scanBars: 120, minSwingPairs: 2,
-  });
-  const hl = classified.meta.lastSwingLow.price;
-  entryCloses[idx - 1] = hl + 5;
-  entryCloses[idx] = hl + 0.2;
-  highs[idx] = hl + 1;
-  lows[idx] = hl - 0.2;
-  const entryOpens = entryCloses.map((c, i) => (i === idx ? hl - 1 : c));
-  const strategy = new MarketStructureStrategy();
-  const indicators = {
-    highsHTF: highs,
-    lowsHTF: lows,
-    closesHTF: htfCloses,
-    // Deliberately provide a misleading HTF open; confirmation must use entry TF.
-    opensHTF: Array(htfCloses.length).fill(hl + 100),
-    closes: entryCloses,
-    opens: entryOpens,
-    highs: entryCloses.map((c, i) => (i === idx ? hl + 2 : c + 1)),
-    lows: entryCloses.map((c, i) => (i === idx ? hl - 1 : c - 1)),
-    timestamps: entryCloses.map((_, i) => Date.UTC(2026, 0, 1) + i * 3_600_000),
-    // Entry-TF ATR is deliberately unusable; the HTF ATR must win.
-    atr: Array(entryCloses.length).fill(0.01),
-    atrHTF: Array(htfCloses.length).fill(2),
-  };
-  const config = {
-    htfIdx: idx,
-    leftLook: 2, rightLook: 2, scanBars: 120, minSwingPairs: 2,
-  };
-  const signal = strategy.detectSignal(indicators, idx, config);
-  assert.strictEqual(signal, "LONG");
-  assert.strictEqual(strategy.getLastSignalMeta().atr, 2);
-  assert.strictEqual(strategy.getLastSignalMeta().lastSwingLow.price, hl);
-  assert.strictEqual(strategy.detectSignal(indicators, idx, config), null);
-  assert.strictEqual(strategy.getLastSignalMeta().reason, "duplicate_htf_structure_signal");
-  strategy.resetSignalState();
-  assert.strictEqual(strategy.detectSignal(indicators, idx, config), "LONG");
-});
-
-test("DOW rejects HTF sideways and requires an entry-candle retest", () => {
-  const base = buildUptrendSeries();
-  const idx = base.closes.length - 1;
-  const classified = classifyMarketStructure(base.highs, base.lows, idx, {
-    leftLook: 2, rightLook: 2, scanBars: 120, minSwingPairs: 2,
-  });
-  const hl = classified.meta.lastSwingLow.price;
-  const strategy = new MarketStructureStrategy();
-  const indicators = {
-    highsHTF: [...base.highs],
-    lowsHTF: [...base.lows],
-    closesHTF: [...base.closes],
-    highs: [...base.highs],
-    lows: [...base.lows],
-    closes: [...base.closes],
-    opens: [...base.closes],
-    atr: Array(idx + 1).fill(2),
-    atrHTF: Array(idx + 1).fill(2),
-  };
-  indicators.closes[idx - 1] = hl + 5;
-  indicators.closes[idx] = hl + 1.5;
-  indicators.opens[idx] = hl;
-  indicators.highs[idx] = hl + 2;
-  indicators.lows[idx] = hl + 1.2;
-  assert.strictEqual(strategy.detectSignal(indicators, idx, { htfIdx: idx, htfTrend: "SIDEWAYS" }), null);
-  assert.strictEqual(strategy.getLastSignalMeta().reason, "htf_sideways_regime");
-
-  strategy.resetSignalState();
-  assert.strictEqual(strategy.detectSignal(indicators, idx, { htfIdx: idx, htfTrend: "BULLISH" }), null);
-  assert.strictEqual(strategy.getLastSignalMeta().reason, "awaiting_hl_retest");
-
-  indicators.lows[idx] = hl - 0.2;
-  assert.strictEqual(strategy.detectSignal(indicators, idx, { htfIdx: idx, htfTrend: "BULLISH" }), "LONG");
-});
-
 test("DOW blocks a freshly confirmed structure when maturity is required", () => {
   const base = buildUptrendSeries();
   const idx = base.closes.length - 1;
@@ -383,80 +300,6 @@ test("DOW local acceptance blocks counter-trend entry and accepts aligned entry"
   assert.strictEqual(accepted.signal, "LONG");
   assert.strictEqual(accepted.meta.localTrendAligned, true);
 });
-
-test("DOW uses structural invalidation for Intraday risk when the stop is bounded", () => {
-  const strategy = new MarketStructureStrategy();
-  const risk = strategy.calculateRiskConfig(105, 2, "LONG", "Intraday", {
-    slMultiplier: 1.5,
-    tpMultiplier: 3,
-    msUseStructureStop: true,
-    msStructureBufferAtr: 0.25,
-    msMinStopAtr: 0.75,
-    msMaxStopAtr: 2.5,
-    structureMeta: { lastSwingLow: { price: 102 } },
-    structureAtr: 4,
-  });
-  assert.strictEqual(risk.stopSource, "market_structure");
-  assert.strictEqual(risk.stopLoss, 101);
-  assert.strictEqual(risk.slDistance, 4);
-  assert.strictEqual(risk.tpDistance, 8);
-  assert.strictEqual(risk.riskReward, 2);
-
-  const nestedRisk = strategy.calculateRiskConfig(105, 2, "LONG", "Intraday", {
-    slMultiplier: 1.5,
-    tpMultiplier: 3,
-    msUseStructureStop: true,
-    msStructureBufferAtr: 0.25,
-    msMinStopAtr: 0.75,
-    msMaxStopAtr: 2.5,
-    // TrendSurgeUmbrella wraps the component result under `meta`.
-    structureMeta: { meta: { lastSwingLow: { price: 102 } } },
-    structureAtr: 4,
-  });
-  assert.strictEqual(nestedRisk.stopSource, "market_structure");
-  assert.strictEqual(nestedRisk.stopLoss, 101);
-
-  const rejected = strategy.calculateRiskConfig(105, 2, "LONG", "Intraday", {
-    slMultiplier: 1.5,
-    tpMultiplier: 3,
-    msUseStructureStop: true,
-    msStructureBufferAtr: 0.25,
-    msMinStopAtr: 0.75,
-    msMaxStopAtr: 2.5,
-    structureMeta: { lastSwingLow: { price: 90 } },
-    structureAtr: 4,
-  });
-  assert.strictEqual(rejected, null);
-});
-
-test("DOW can explicitly shelve the Scalping leg", () => {
-  const base = buildUptrendSeries();
-  const strategy = new MarketStructureStrategy();
-  const indicators = {
-    highsHTF: [...base.highs],
-    lowsHTF: [...base.lows],
-    closesHTF: [...base.closes],
-    highs: [...base.highs],
-    lows: [...base.lows],
-    closes: [...base.closes],
-    opens: [...base.closes],
-    atr: Array(base.closes.length).fill(2),
-    atrHTF: Array(base.closes.length).fill(2),
-  };
-  const idx = base.closes.length - 1;
-  assert.strictEqual(
-    strategy.detectSignal(indicators, idx, {
-      htfIdx: idx,
-      htfTrend: "BULLISH",
-      tradeType: "Scalping",
-      typeOverrides: { Scalping: { msEnabled: false } },
-    }),
-    null,
-  );
-  assert.strictEqual(strategy.getLastSignalMeta().reason, "market_structure_disabled");
-});
-
-console.log("\n═══ Auction Market Theory / VWAP (TS-SUB-02) ═══");
 
 test("session VWAP computes", () => {
   const { highs, lows, closes, volumes } = buildUptrendSeries(5);
@@ -757,37 +600,6 @@ test("AMT live timeframe resolves the matching leg override", () => {
   assert.strictEqual(r.meta?.minBodyAtr, 2);
 });
 
-test("AMT parent Trend Surge config still inherits AMT leg thresholds", () => {
-  const n = 30;
-  const highs = Array(n).fill(100.1);
-  const lows = Array(n).fill(99.9);
-  const closes = Array(n).fill(100);
-  const opens = Array(n).fill(100);
-  const volumes = Array(n).fill(1000);
-  const atr = Array(n).fill(1);
-  const timestamps = Array.from({ length: n }, (_, j) => Date.UTC(2026, 0, 2) + j * 60_000);
-  const i = n - 1;
-  closes[i - 1] = 99.5;
-  opens[i] = 100;
-  closes[i] = 100.17; // passes the generic 0.15 ATR gate, fails AMT Intraday 2.0
-  highs[i] = 100.2;
-  lows[i] = 99.95;
-
-  const r = evaluateVolumeProfileEntry(
-    { highs, lows, closes, opens, volumes, timestamps, atr },
-    i,
-    {
-      interval: "15m",
-      minSessionBars: 8,
-      // Shape this like the live Trend Surge parent: no AMT-specific keys.
-      typeOverrides: { Intraday: { amtMinBodyAtr: 2, amtMinVolumeRatio: 0 } },
-    }
-  );
-  assert.strictEqual(r.reason, "amt_body_too_small");
-  assert.strictEqual(r.meta?.amtTradeTier, "Intraday");
-  assert.strictEqual(r.meta?.minBodyAtr, 2);
-});
-
 test("AMT race entry fails closed without timestamps (no whole-history session)", () => {
   const n = 40;
   const highs = Array(n).fill(100.1);
@@ -871,110 +683,7 @@ test("AMT Intraday still uses UTC-day + minSessionBars 20 (4h day-session remain
 
 console.log("\n═══ TrendSurge Race (Sprint 12) ═══");
 
-test("FORGE active components include MARKET_STRUCTURE + AUCTION_MARKET_THEORY", () => {
-  const active = getActiveComponentsForTier("FORGE");
-  assert.ok(active.includes("TREND_FOLLOWING"));
-  assert.ok(active.includes("MARKET_STRUCTURE"));
-  assert.ok(active.includes("AUCTION_MARKET_THEORY"));
-  assert.ok(isActiveComponent("MARKET_STRUCTURE"));
-  assert.ok(isActiveComponent("AUCTION_MARKET_THEORY"));
+test("FORGE now lists only the Trend Surge portfolio", () => {
+  const { getActiveComponentsForTier } = require("../src/config/strategies");
+  assert.deepStrictEqual(getActiveComponentsForTier("FORGE"), ["TREND_SURGE"]);
 });
-
-test("FOUNDRY still lists AF Wyckoff + VSA", () => {
-  const active = getActiveComponentsForTier("FOUNDRY");
-  assert.deepStrictEqual(active, ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"]);
-});
-
-test("umbrella registers three components", () => {
-  const umb = new TrendSurgeUmbrella();
-  assert.ok(umb._tf);
-  assert.ok(umb._ms);
-  assert.ok(umb._vp);
-});
-
-test("race: highest confidence wins with attribution", () => {
-  const umb = new TrendSurgeUmbrella();
-  umb._tf.detectSignal = () => "LONG";
-  umb._tf.getLastSignalMeta = () => ({ confidence: 0.5, reason: "tf" });
-  umb._ms.detectSignal = () => "LONG";
-  umb._ms.getLastSignalMeta = () => ({ confidence: 0.9, reason: "dow_hl_pullback_bounce" });
-  umb._vp.detectSignal = () => null;
-  umb._vp.getLastSignalMeta = () => ({ confidence: 0, reason: "awaiting" });
-  const sig = umb.detectSignal({ closes: new Array(60).fill(100) }, 59, {
-    tsCombinationMode: "race",
-    selectedComponents: ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"],
-  });
-  assert.strictEqual(sig, "LONG");
-  const meta = umb.getLastSignalMeta();
-  assert.strictEqual(meta.winningComponent, "MARKET_STRUCTURE");
-  assert.strictEqual(meta.strategyLabel, "Dow Theory");
-  assert.strictEqual(umb.getLastRaceMeta().mode, "race");
-});
-
-test("race: TF-only selected → MS/VP do not participate", () => {
-  const umb = new TrendSurgeUmbrella();
-  umb._tf.detectSignal = () => "SHORT";
-  umb._tf.getLastSignalMeta = () => ({ confidence: 0.7 });
-  let msCalled = false;
-  let vpCalled = false;
-  umb._ms.detectSignal = () => { msCalled = true; return "LONG"; };
-  umb._vp.detectSignal = () => { vpCalled = true; return "LONG"; };
-  const sig = umb.detectSignal({ closes: new Array(60).fill(100) }, 59, {
-    tsCombinationMode: "race",
-    selectedComponents: ["TREND_FOLLOWING"],
-  });
-  assert.strictEqual(sig, "SHORT");
-  assert.strictEqual(msCalled, false);
-  assert.strictEqual(vpCalled, false);
-  assert.strictEqual(umb.getLastSignalMeta().winningComponent, "TREND_FOLLOWING");
-});
-
-test("gate mode rollback: structure gate still blocks", () => {
-  const umb = new TrendSurgeUmbrella();
-  umb._tf.detectSignal = () => "LONG";
-  umb._ms.evaluateGate = () => ({
-    allowed: false,
-    vote: "NEUTRAL",
-    confidence: 0,
-    reason: "structure_unclear",
-  });
-  const sig = umb.detectSignal({ closes: new Array(60).fill(100) }, 59, {
-    tsCombinationMode: "gate",
-    tsUseStructureGate: true,
-    tsUseVwapPrecision: false,
-  });
-  assert.strictEqual(sig, null);
-  assert.strictEqual(umb.getLastLayerMeta().reason, "structure_unclear");
-});
-
-test("gate mode: layers pass when gate + precision allow", () => {
-  const umb = new TrendSurgeUmbrella();
-  umb._tf.detectSignal = () => "LONG";
-  umb._ms.evaluateGate = () => ({
-    allowed: true, vote: "LONG", confidence: 0.8, reason: "structure_uptrend",
-  });
-  umb._vp.evaluatePrecision = () => ({
-    allowed: true, vote: "LONG", confidence: 0.7, reason: "vwap_retest",
-  });
-  const sig = umb.detectSignal({ closes: new Array(60).fill(100) }, 59, {
-    tsCombinationMode: "gate",
-  });
-  assert.strictEqual(sig, "LONG");
-  assert.strictEqual(umb.getLastLayerMeta().reason, "ts_layers_passed");
-});
-
-test("tie-break prefers TREND_FOLLOWING over MARKET_STRUCTURE at equal confidence", () => {
-  const umb = new TrendSurgeUmbrella();
-  umb._tf.detectSignal = () => "LONG";
-  umb._tf.getLastSignalMeta = () => ({ confidence: 0.8 });
-  umb._ms.detectSignal = () => "SHORT";
-  umb._ms.getLastSignalMeta = () => ({ confidence: 0.8 });
-  umb._vp.detectSignal = () => null;
-  const sig = umb.detectSignal({ closes: new Array(60).fill(100) }, 59, {
-    tsCombinationMode: "race",
-  });
-  assert.strictEqual(sig, "LONG");
-  assert.strictEqual(umb.getLastSignalMeta().winningComponent, "TREND_FOLLOWING");
-});
-
-console.log("\nAll TS Dow Theory / Auction Market Theory / race tests passed.\n");

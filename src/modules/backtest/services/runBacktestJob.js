@@ -38,27 +38,14 @@ const AF_SMC_KEYS = new Set([
   "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
 ]);
 
-// Backward-compatible exports. The registry is the only source of truth;
-// existing callers can still import TYPE_TF and TREND_FOLLOWING_TYPE_TF.
 const TYPE_TF = TRADE_TYPE_TIMEFRAMES;
-const TREND_FOLLOWING_TYPE_TF = Object.freeze({
-  Scalping: resolveStrategyTimeframe("TREND_FOLLOWING", "Scalping"),
-  Intraday: resolveStrategyTimeframe("TREND_FOLLOWING", "Intraday"),
-  Swing: resolveStrategyTimeframe("TREND_FOLLOWING", "Swing"),
-});
 
 function timeframeForStrategy(strategyKey, tradeType) {
   return resolveStrategyTimeframe(strategyKey, tradeType);
 }
 
-// Sprint 14: every umbrella runs all 3 trade types (Scalping/Intraday/Swing).
-// AF_* route via Object.keys(TYPE_TF); TS_*/MD_*/BS_* route via this map. All
-// intersected with STRATEGY_SUPPORTED_TYPES, so this stays the superset.
 const ALL_THREE_TYPES = ["Scalping", "Intraday", "Swing"];
 const MULTI_TYPE_STRATEGY_MAP = {
-  TREND_FOLLOWING: ALL_THREE_TYPES,
-  MARKET_STRUCTURE: ALL_THREE_TYPES,
-  AUCTION_MARKET_THEORY: ["Intraday", "Swing"],
   MEAN_REVERSION: ALL_THREE_TYPES,
   SUPPLY_AND_DEMAND: ALL_THREE_TYPES,
   STATISTICAL_ARBITRAGE: ALL_THREE_TYPES,
@@ -260,14 +247,6 @@ function applyStrategyJobDefaults(strategyKey, parametersIn = {}) {
     parameters.afCombinationMode = "smc_only";
   }
 
-  // Standalone Dow / AMT (incl. FE collapse MARKET_STRUCTURE/AUCTION_MARKET_THEORY → TREND_FOLLOWING) — pin single-racer isolation.
-  if (strategyKey === "MARKET_STRUCTURE" || strategyKey === "AUCTION_MARKET_THEORY") {
-    if (!parameters.tsActiveRacers
-        && (!Array.isArray(parameters.selectedComponents) || !parameters.selectedComponents.length)) {
-      parameters.selectedComponents = [strategyKey];
-      parameters.tsActiveRacers = [strategyKey];
-    }
-  }
   // Standalone MD / BS racers (FE collapse SUPPLY_AND_DEMAND/STATISTICAL_ARBITRAGE → MEAN_REVERSION, ICT_STYLE_TRADING/LIQUIDATION_SQUEEZE → BREAKOUT_RETEST).
   if (strategyKey === "SUPPLY_AND_DEMAND" || strategyKey === "STATISTICAL_ARBITRAGE") {
     if (!parameters.mdActiveRacers
@@ -342,6 +321,14 @@ async function runBacktestJob(job, userId, opts) {
   // Basic: omit override → HistoricalKlinesService uses connected exchange; fees follow fetched venue.
   const exchangeTypeOverride = normalizeExchangeType(exchangeTypeIn);
   const klinesExchangeOpts = exchangeTypeOverride ? { exchangeType: exchangeTypeOverride } : {};
+
+  const { runTrendSurgeJob, validateTrendRequest } = require("./trendSurgeBacktest");
+  const problem = validateTrendRequest(opts);
+  if (problem) throw new Error(problem);
+  if (normalizeStrategyKey(strategyKey) === "TREND_SURGE") {
+    assertHeapHeadroom(job);
+    return runTrendSurgeJob(job, userId, { ...opts, exchangeType: exchangeTypeOverride });
+  }
 
   let parameters = applyStrategyJobDefaults(strategyKey, parametersIn);
   parameters = await ensurePairTierOnParameters(parameters, {
@@ -719,7 +706,6 @@ module.exports = {
   assertHeapHeadroom,
   heapUsedMb,
   TYPE_TF,
-  TREND_FOLLOWING_TYPE_TF,
   timeframeForStrategy,
   TYPE_MAX_PERIOD,
   TYPE_MAX_BARS,

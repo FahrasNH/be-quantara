@@ -158,9 +158,9 @@ group("A — WalkForwardOptimizer", () => {
     }
   })();
 
-  // 24–25: SEARCH_SPACE is defined for all 4 strategies
-  assert(Object.keys(SEARCH_SPACE).length === 4, "T24: SEARCH_SPACE has 4 strategies");
-  assert(["SMART_MONEY_CONCEPTS","TREND_FOLLOWING","MEAN_REVERSION","BREAKOUT_RETEST"].every(k => k in SEARCH_SPACE), "T25: SEARCH_SPACE keys correct");
+  // The fixed P4-55 profile is not part of automatic parameter tuning.
+  assert(Object.keys(SEARCH_SPACE).length === 3, "T24: only tunable strategies have a search space");
+  assert(["SMART_MONEY_CONCEPTS","MEAN_REVERSION","BREAKOUT_RETEST"].every(k => k in SEARCH_SPACE), "T25: SEARCH_SPACE keys correct");
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

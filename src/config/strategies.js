@@ -23,18 +23,18 @@ const {
  * Version: 2.1.0
  *
  * Umbrella + Component nesting model.
- * Each tier unlocks a POOL of independent component strategies (race-to-confirm).
- * Umbrella names are tier-access bags — not fusion/voting mechanisms.
+ * Trend Surge runs one fixed BTC portfolio in backtests.
+ * The other tiers group independent components in a race to confirm.
  *
- * ─── Canonical live component keys ───────────────────────────────────────────
+ * ─── Canonical strategy and component keys ───────────────────────────────────────────
  *   SMART_MONEY_CONCEPTS · WYCKOFF · VOLUME_SPREAD_ANALYSIS   (FOUNDRY — Adaptive Fusion pool)
- *   TREND_FOLLOWING  · MARKET_STRUCTURE     · AUCTION_MARKET_THEORY    (FORGE  — Trend Surge pool)
+ *   TREND_SURGE                                                      (FORGE)
  *   MEAN_REVERSION  · SUPPLY_AND_DEMAND     · STATISTICAL_ARBITRAGE    (MINT  — Mean Drift pool)
  *   BREAKOUT_RETEST  · ICT_STYLE_TRADING    · LIQUIDATION_SQUEEZE    (VAULT — Breakout Storm pool)
  *
  * ─── Legacy aliases (migrate → canonical via strategyKeyNormalizer ACL) ─────
  *   Umbrella keys (ADAPTIVE_FUSION, TREND_SURGE, MEAN_DRIFT, BREAKOUT_STORM)
- *   and Gen1 ingress keys normalize to SMART_MONEY_CONCEPTS / TREND_FOLLOWING / MEAN_REVERSION / BREAKOUT_RETEST.
+ *   and Gen1 ingress keys normalize to SMART_MONEY_CONCEPTS / TREND_SURGE / MEAN_REVERSION / BREAKOUT_RETEST.
  *   A / B / C                                    → trade-type legs Scalping / Intraday / Swing
  *     (normalizeTradeTypeKey — NOT strategy keys)
  *
@@ -66,12 +66,7 @@ const COMPONENT_STRATEGIES = {
   AF_LS:      "AF_LS",      // Liquidity Sweep          ⏳ Sprint 9+
   AF_OBR:     "AF_OBR",     // Order Block Retest       ⏳ Sprint 9+
 
-  // TREND_SURGE — FORGE Tier (Sprint 12: race-to-confirm among independent racers)
-  TREND_FOLLOWING:  "TREND_FOLLOWING",    // Trend Following        ✅ LIVE (race participant)
-  MARKET_STRUCTURE:  "MARKET_STRUCTURE",    // Dow Theory (HH/HL)     ✅ LIVE (race participant — Sprint 12)
-  AUCTION_MARKET_THEORY:  "AUCTION_MARKET_THEORY",    // Auction Market Theory  ✅ LIVE (race participant — Sprint 12)
-  TS_EW:  "TS_EW",    // Elliott Wave           ⏳ Future
-  TS_PA:  "TS_PA",    // Price Action           ⏳ Future
+  TREND_SURGE: "TREND_SURGE",
 
   // MEAN_DRIFT — MINT Tier (Sprint 10: race-to-confirm)
   //   ADX Trend Strength Filter remains overlay inside MEAN_REVERSION (not a racer)
@@ -143,10 +138,10 @@ const TIER_COMPONENT_MAP = {
     combination: { mode: "race", participants: ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"] },
   },
   FORGE: {
-    active: ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"],
+    active: ["TREND_SURGE"],
     umbrella: "TREND_SURGE",
     abbrev: "TS",
-    combination: { mode: "race", participants: ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"] },
+    combination: { mode: "single", participants: ["TREND_SURGE"] },
   },
   MINT: {
     active: ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"],
@@ -192,6 +187,7 @@ function getComponentPoolUpToTier(tier) {
   const seen = new Set();
   for (let i = 0; i <= endIdx; i++) {
     for (const key of TIER_COMPONENT_MAP[TIER_ORDER[i]]?.active || []) {
+      if (key === "TREND_SURGE") continue; // Requires a spot/perpetual portfolio.
       if (!seen.has(key)) {
         seen.add(key);
         pool.push(key);
@@ -207,7 +203,7 @@ function getComponentPoolUpToTier(tier) {
  * @returns {string[]}
  */
 function getAllDryRunComponentPool() {
-  return LIVE_COMPONENT_KEYS.slice();
+  return LIVE_COMPONENT_KEYS.filter(key => key !== "TREND_SURGE");
 }
 
 /**
@@ -217,7 +213,7 @@ function getAllDryRunComponentPool() {
 function isActiveComponent(key) {
   const liveKeys = [
     "SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
-    "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
+    "TREND_SURGE",
     "MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
     "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
     "GROK_AI_TRADING", // experimental — see EXPERIMENTAL_STRATEGIES
@@ -230,9 +226,7 @@ const STRATEGY_CATALOG_BASE = {
   SMART_MONEY_CONCEPTS:     { label: "Smart Money Concepts",     umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "engine",    status: "production", tier: "FOUNDRY" },
   WYCKOFF: { label: "Wyckoff Method",           umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "component", status: "production", tier: "FOUNDRY" },
   VOLUME_SPREAD_ANALYSIS:     { label: "Volume Spread Analysis",   umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "component", status: "production", tier: "FOUNDRY" },
-  TREND_FOLLOWING:      { label: "Trend Following",          umbrella: "Trend Surge",     umbrellaAbbrev: "TS", role: "engine",    status: "production", tier: "FORGE" },
-  MARKET_STRUCTURE:      { label: "Dow Theory",               umbrella: "Trend Surge",     umbrellaAbbrev: "TS", role: "component", status: "production", tier: "FORGE" },
-  AUCTION_MARKET_THEORY:      { label: "Auction Market Theory",    umbrella: "Trend Surge",     umbrellaAbbrev: "TS", role: "component", status: "production", tier: "FORGE" },
+  TREND_SURGE: { label: "Trend Surge", umbrella: "Trend Surge", umbrellaAbbrev: "TS", role: "engine", status: "backtest-only", tier: "FORGE" },
   MEAN_REVERSION:      { label: "Mean Reversion",              umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "engine",    status: "production", tier: "MINT" },
   SUPPLY_AND_DEMAND:      { label: "Supply and Demand",           umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "component", status: "production", tier: "MINT" },
   STATISTICAL_ARBITRAGE:      { label: "Statistical Arbitrage",       umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "component", status: "production", tier: "MINT" },
@@ -279,10 +273,10 @@ const EXPERIMENTAL_STRATEGY_CATALOG = Object.freeze([
   },
 ]);
 
-const CANONICAL_ENGINE_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
+const CANONICAL_ENGINE_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_RETEST"];
 const LIVE_COMPONENT_KEYS = [
   "SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
-  "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
+  "TREND_SURGE",
   "MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
   "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
 ];

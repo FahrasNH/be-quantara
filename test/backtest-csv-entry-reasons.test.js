@@ -32,6 +32,26 @@ const ctx = {
 };
 
 describe("mapBacktestTrade entryReasons", () => {
+  test("P4-55 preserves the portfolio leg in core and full exports regardless of holding time", () => {
+    const { buildFullExportColumns } = require("#shared/csv/tradeExportCsv.js");
+    for (const leg of ["Spot", "Swing", "Intraday"]) {
+      const row = mapBacktestTrade({
+        openTime: "2021-01-01T00:00:00Z", closeTime: "2021-02-08T16:00:00Z",
+        profileId: "P4-55", winningComponent: "TREND_SURGE", strategyKey: "TREND_SURGE",
+        tradeType: leg, instrument: "spot", side: "LONG", entry: 100, exit: 105, pnl: 4.7,
+      }, { ...ctx, strategy: "TREND_SURGE" }, 0);
+      expect(row.strategy).toBe("Trend Surge");
+      expect(row.entryReasons).toBe("Trend Surge · P4-55");
+      expect(row.component).toBe(leg);
+      expect(row.tradeType).toBe(leg);
+      expect(row.portfolioLeg).toBe(leg);
+      const cols = buildFullExportColumns([row]);
+      for (const key of ["profileId", "portfolioLeg", "instrument", "regime", "decisionTime", "orderType"]) {
+        expect(cols.filter(([k]) => k === key).length).toBe(1);
+      }
+    }
+  });
+
   test("uses precomputed entryReasons from trade close", () => {
     const row = mapBacktestTrade({
       side: "LONG",

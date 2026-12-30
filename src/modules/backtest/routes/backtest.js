@@ -20,7 +20,9 @@ const BacktestJobService = require("../services/BacktestJobService");
 const { symbolNotAllowedError } = require("../../../shared/constants/allowedSymbols");
 
 // Gen2 canonical engines for picker/list APIs (legacy aliases accepted at ingress via normalize).
-const USER_STRATEGY_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
+const { isRetiredTrendKey } = require("../../../config/strategyKeyNormalizer");
+const { validateTrendRequest } = require("../services/trendSurgeBacktest");
+const USER_STRATEGY_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_RETEST"];
 const GROK_CONFIRM_MAX_SIGNALS = 500;
 
 function rejectDisallowedSymbol(res, symbol) {
@@ -44,11 +46,11 @@ function validateGrokConfirmPayload(body) {
     String(strategyKeyRaw || "").toUpperCase(),
     { source: "backtest.grokConfirm" }
   );
-  if (!USER_STRATEGY_KEYS.includes(strategyKey)) {
+  if (!USER_STRATEGY_KEYS.includes(strategyKey) || strategyKey === "TREND_SURGE") {
     return {
       error: {
         status: 400,
-        message: "Grok Confirm Gate hanya untuk strategi Adaptive Fusion, Trend Surge (TREND_FOLLOWING), Mean Drift (MEAN_REVERSION), dan Breakout (BREAKOUT_RETEST)",
+        message: "Grok Confirm Gate hanya untuk strategi Adaptive Fusion, Mean Drift (MEAN_REVERSION), dan Breakout (BREAKOUT_RETEST)",
       },
     };
   }
@@ -103,7 +105,7 @@ function buildStrategyList() {
       description: s.description,
       type: "builtin",
       interval: s.interval,
-      defaults: {
+      defaults: key === "TREND_SURGE" ? { profileId: s.profileId, capital: 1000 } : {
         emaFast: s.emaFast,
         emaSlow: s.emaSlow,
         rsiPeriod: s.rsiPeriod,
@@ -126,6 +128,9 @@ function buildStrategyList() {
 /** Phase 3 — simplified server-side backtest using shared simulator.js */
 function runSimpleServerBacktest(candles, strategyKey, parameters = {}, options = {}) {
   const canonical = normalizeStrategyKey(strategyKey) || "MEAN_REVERSION";
+  if (canonical === "TREND_SURGE" || isRetiredTrendKey(canonical)) {
+    throw Object.assign(new Error("Gunakan Trend Surge melalui /run-real."), { statusCode: 400 });
+  }
   const strat = STRATEGIES[canonical] || STRATEGIES.MEAN_REVERSION;
   const atrMult = (parameters.atrMult ?? strat.atrMultiplier ?? 1.4) * (parameters.slMultiplier ?? 1);
   const riskReward = parameters.riskReward ?? strat.riskReward ?? 2;
@@ -226,6 +231,7 @@ module.exports = function createBacktestRouter(context) {
     } else {
       return res.status(400).json({ ok: false, error: "json atau yaml diperlukan" });
     }
+    if (isRetiredTrendKey(strategyKey)) return res.status(400).json({ ok: false, error: "Strategi ini sudah dihapus." });
     const suggestedName = name || `Import ${strategyKey} ${new Date().toISOString().slice(0, 10)}`;
     res.json({
       ok: true,
@@ -251,6 +257,7 @@ module.exports = function createBacktestRouter(context) {
     if (!name || !strategyKey || !parameters) {
       return res.status(400).json({ ok: false, error: "name, strategyKey, parameters diperlukan" });
     }
+    if (isRetiredTrendKey(strategyKey)) return res.status(400).json({ ok: false, error: "Strategi ini sudah dihapus." });
     const preset = await BacktestHistoryService.savePreset(req.userId, name, strategyKey, parameters);
     res.json({ ok: true, preset });
   }));
@@ -837,7 +844,7 @@ module.exports = function createBacktestRouter(context) {
       custom_end: customEnd,
       capital = 1000,
       enable_fees: enableFees = true,
-      enable_slippage: enableSlippage = false,
+      enable_slippage: enableSlippage = normalizeStrategyKey(String(strategyKeyRaw).toUpperCase()) === "TREND_SURGE",
       parameters = {},
       entry_timeframe: entryTfOverride,
       htf_timeframe: htfTfOverride,
@@ -849,7 +856,9 @@ module.exports = function createBacktestRouter(context) {
     } = req.body;
 
     const sym = (pair || symbol || "").toUpperCase();
-    const strategyKey = String(strategyKeyRaw || "ADAPTIVE_FUSION").toUpperCase();
+    const strategyKey = String(strategyKeyRaw || "ADAPTIVE_FUSION").trim().toUpperCase();
+    const problem = validateTrendRequest({ strategyKey, sym, parameters, capital, entryTfOverride, htfTfOverride, grokGate, ragGate });
+    if (problem) return res.status(400).json({ ok: false, error: problem });
     if (!sym) return res.status(400).json({ ok: false, error: "symbol/pair is required" });
     if (rejectDisallowedSymbol(res, sym)) return;
 

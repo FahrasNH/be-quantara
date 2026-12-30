@@ -22,7 +22,7 @@ const ALIAS_PAIRS = [
   ["AGGRESSIVE_SCALPING", "SMART_MONEY_CONCEPTS"],
   ["SAC", "SMART_MONEY_CONCEPTS"],
   ["AF_SMC", "SMART_MONEY_CONCEPTS"],
-  ["TREND_SURGE", "TREND_FOLLOWING"],
+  ["TS", "TREND_SURGE"],
   ["TF", "TREND_FOLLOWING"],
   ["TM", "TREND_FOLLOWING"],
   ["TS_TF", "TREND_FOLLOWING"],
@@ -53,6 +53,12 @@ for (const [alias, canonical] of ALIAS_PAIRS) {
 
   const cfgAlias = getStrategy(alias);
   const cfgCanonical = getStrategy(canonical);
+  if (["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"].includes(canonical)) {
+    assert.equal(cfgAlias, null);
+    assert.equal(cfgCanonical, null);
+    assert.equal(instAlias, null);
+    continue;
+  }
   assert.equal(cfgAlias.signalType, cfgCanonical.signalType, `getStrategy signalType ${alias}`);
   assert.equal(cfgAlias.emaFast, cfgCanonical.emaFast, `getStrategy params ${alias}`);
 }

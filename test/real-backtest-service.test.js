@@ -128,29 +128,9 @@ test("AF race mode — per-trade strategyLabel is winning racer, not race header
   }
 });
 
-// ── runMultiTypeBacktest (TREND_FOLLOWING/MEAN_REVERSION sharing SMART_MONEY_CONCEPTS's own TF definitions) ──
-test("runMultiTypeBacktest (TREND_FOLLOWING: Intraday+Swing) never touches Scalping/5m", async () => {
-  const r = await runMultiTypeBacktest({
-    entryCandles: { Intraday: entry, Swing: entry4h },
-    htfCandles: { Intraday: htf, Swing: htf1w },
-    strategyKey: "TREND_FOLLOWING",
-    capital: 1000,
-  }, ["Intraday", "Swing"]);
-  assert.ok(Array.isArray(r.trades));
-  assert.ok(Array.isArray(r.equity));
-  assert.ok(r.perTypeStats.Intraday);
-  assert.ok(r.perTypeStats.Swing);
-  assert.ok(!("Scalping" in r.perTypeStats), "TREND_FOLLOWING must never fetch/run Scalping (5m)");
-  // Regression lock for the self-inclusive Donchian channel bug (2026-07-02): the
-  // fallback breakout check compared close[i] against a channel that included bar
-  // i's own high/low, making close>upper / close<lower mathematically impossible —
-  // TREND_FOLLOWING produced ZERO trades in live AND backtest regardless of data/timeframe.
-  // Fixed by comparing against the PRIOR bar's channel instead.
-  assert.ok(r.trades.length > 0, "TREND_FOLLOWING must be able to produce trades — 0 trades indicates the Donchian self-inclusion regression has returned");
-  for (const t of r.trades) {
-    assert.ok(["Intraday", "Swing"].includes(t.component), `unexpected component ${t.component}`);
-    assert.strictEqual(t.plannedRR, 2, "TREND_FOLLOWING's fixed RR is 1:2.0 (ATR×1.5 SL / ATR×3.0 TP)");
-  }
+test("generic multi-type simulator cannot substitute for the P4-55 portfolio", async () => {
+  await assert.rejects(runMultiTypeBacktest({ strategyKey: "TREND_SURGE" }, ["Intraday", "Swing"]), /portfolio/);
+  await assert.rejects(runMultiTypeBacktest({ strategyKey: "TREND_FOLLOWING" }, ["Intraday", "Swing"]), /not found/);
 });
 
 test("runMultiTypeBacktest degrades gracefully when one type has no candles", async () => {

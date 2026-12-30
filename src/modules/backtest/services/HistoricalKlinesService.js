@@ -315,7 +315,8 @@ async function fetchPaginated(exchange, client, marketSymbol, timeframe, startMs
 
   const byTs = new Map();
   let cursor = startMs;
-  const maxIters = Math.ceil((endMs - startMs) / (tfMs * PAGE_SIZE)) + 10;
+  const pageSize = opts.pageSize || PAGE_SIZE;
+  const maxIters = Math.ceil((endMs - startMs) / (tfMs * pageSize)) + 10;
   let guard = 0;
 
   const totalEstimated = Math.ceil((endMs - startMs) / tfMs);
@@ -337,13 +338,13 @@ async function fetchPaginated(exchange, client, marketSymbol, timeframe, startMs
     let batch;
     try {
       batch = await withExchangeGate(exchange, () =>
-        client.fetchOHLCV(marketSymbol, timeframe, cursor, PAGE_SIZE)
+        client.fetchOHLCV(marketSymbol, timeframe, cursor, pageSize)
       );
     } catch (e) {
       await sleep(500);
       try {
         batch = await withExchangeGate(exchange, () =>
-          client.fetchOHLCV(marketSymbol, timeframe, cursor, PAGE_SIZE)
+          client.fetchOHLCV(marketSymbol, timeframe, cursor, pageSize)
         );
       } catch {
         break;
@@ -837,6 +838,25 @@ async function getDataSourceStatus(userId) {
   };
 }
 
+// Spot must not read/write the perpetual cache for the same exchange and pair.
+// Return exchange observations only. Portfolio simulations validate coverage.
+async function createSpotSource(userId, exchangeType) {
+  const exchange = exchangeType || await getConnectedExchange(userId);
+  if (!SUPPORTED.has(exchange)) throw new Error("Pilih exchange yang mendukung data spot BTCUSDT.");
+  const key = exchange + ":spot";
+  if (!clientCache.has(key)) {
+    clientCache.set(key, new ccxt[exchange]({ enableRateLimit: true, options: { defaultType: "spot" } }));
+  }
+  const client = clientCache.get(key);
+  return {
+    exchange,
+    read(symbol, timeframe, start, end, opts) {
+      const pageSize = { binance: 1000, bitget: 200, okx: 100 }[exchange];
+      return fetchPaginated(exchange, client, symbol, timeframe, start, end, { ...opts, pageSize });
+    },
+  };
+}
+
 function _clearCaches() {
   clientCache.clear();
   memCache.clear();
@@ -846,7 +866,7 @@ function _clearCaches() {
 }
 
 module.exports = {
-  fetchHistoricalKlines,
+  fetchHistoricalKlines, createSpotSource,
   getDataSourceStatus,
   getPublicClient,
   dedupeAndValidate,

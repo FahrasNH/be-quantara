@@ -303,7 +303,7 @@ async function _applyRagGate(trades, ctx = {}, opts = {}) {
     embeddingCount = await vs.count().catch(() => 0);
     if (embeddingCount > 0) {
       const { _pool } = require("../../../infrastructure/db/database");
-      for (const k of ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"]) {
+      for (const k of ["TREND_SURGE"]) {
         const r = await _pool.query(
           `SELECT COUNT(*)::int AS n FROM "TradeEmbedding" WHERE metadata->>'strategyKey' = $1`,
           [k]

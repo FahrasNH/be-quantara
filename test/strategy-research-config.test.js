@@ -17,7 +17,6 @@ const {
 } = require("../src/config/strategyDefaults");
 const {
   TYPE_TF,
-  TREND_FOLLOWING_TYPE_TF,
   normalizeActiveTypes,
   filterActiveTypes,
   timeframeForStrategy,
@@ -27,9 +26,6 @@ const STRATEGY_KEYS = [
   "SMART_MONEY_CONCEPTS",
   "WYCKOFF",
   "VOLUME_SPREAD_ANALYSIS",
-  "TREND_FOLLOWING",
-  "MARKET_STRUCTURE",
-  "AUCTION_MARKET_THEORY",
   "MEAN_REVERSION",
   "SUPPLY_AND_DEMAND",
   "STATISTICAL_ARBITRAGE",
@@ -40,10 +36,8 @@ const STRATEGY_KEYS = [
 
 assert.deepEqual(TRADE_TYPES, ["Scalping", "Intraday", "Swing"]);
 assert.deepEqual(TYPE_TF, TRADE_TYPE_TIMEFRAMES);
-assert.equal(TREND_FOLLOWING_TYPE_TF.Scalping.trend, "4h");
-assert.equal(TREND_FOLLOWING_TYPE_TF.Intraday.trend, "4h");
-assert.equal(TREND_FOLLOWING_TYPE_TF.Swing.trend, "1w");
-assert.deepEqual(timeframeForStrategy("TREND_FOLLOWING", "Intraday"), {
+assert.equal(timeframeForStrategy("TREND_SURGE", "Swing").trend, "1w");
+assert.deepEqual(timeframeForStrategy("TREND_SURGE", "Intraday"), {
   entry: "15m",
   middle: "1h",
   trend: "4h",

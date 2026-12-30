@@ -23,7 +23,7 @@ module.exports = function createBotsRouter(helpers) {
   const { assertStrategyAllowed, getStrategyEntitlements, getTierStrategies, getUserTier, shouldAutoEnableGrokConfirm, getGrokConfirmEntitlement } = require("../../users/services/entitlement");
   // Cap account-wide posisi terbuka per-tier (fix meter "8/4").
   const { getMaxConcurrentPositions, getMaxActiveBots } = require("../../../core/risk-engine/tierConfig");
-  const { ingressNormalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+  const { ingressNormalizeStrategyKey, assertBotStrategySupported } = require("../../../config/strategyKeyNormalizer");
   const {
     DRY_RUN_NEWS_STRATEGY_KEY,
     DRY_RUN_COMPONENT_STRATEGIES,
@@ -371,6 +371,7 @@ module.exports = function createBotsRouter(helpers) {
           { source: "bots-afs.create", mode: isLive ? "live" : "dry" },
         );
         try {
+          assertBotStrategySupported(strategyKey);
           if (isLive) await assertStrategyAllowed(userId, strategyKey);
         } catch (e) {
           return res.status(e.status || 403).json(e.body || { ok: false, message: e.message });
@@ -901,13 +902,13 @@ module.exports = function createBotsRouter(helpers) {
         : { key, label: key, description: "" };
       return {
         ...base,
-        status: isStrategyLiveReady(key) ? "active" : "dry_run_only",
+        status: s?.config.backtestOnly ? "backtest_only" : isStrategyLiveReady(key) ? "active" : "dry_run_only",
       };
     };
 
     const cfg = getTierConfig(tier);
     const equalWeight = cfg?.capitalAllocation?.equal;
-    const count = allowed.length || 1;
+    const count = allowed.filter(k => !strategyRegistry.get(k)?.config.backtestOnly).length || 1;
 
     res.json({
       ok: true,
@@ -918,7 +919,7 @@ module.exports = function createBotsRouter(helpers) {
       autoRun: true,
       capitalAllocation: equalWeight ? `${(100 / count).toFixed(0)}% each` : "custom",
       maxPositionsPerSymbol: cfg?.maxPositionsPerSymbol ?? count,
-      note: "All strategies run automatically. No manual selection required.",
+      note: "Eligible bot strategies run automatically. Trend Surge is available in Backtest.",
       strategies: allowed.map(toStrategyInfo),
       locked: locked.map(({ key, requiredTier }) => ({
         ...toStrategyInfo(key),

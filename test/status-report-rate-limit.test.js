@@ -36,17 +36,17 @@ function fakeEngine(strategyKey, state) {
 test("coordinator emits ONE aggregated status report via the leader (not N)", () => {
   const c = new MultiStrategyCoordinator({
     userId: "u1", symbol: "ZECUSDT",
-    strategies: ["ADAPTIVE_FUSION", "TREND_FOLLOWING"],
+    strategies: ["ADAPTIVE_FUSION", "WYCKOFF"],
     totalCapital: 210, engineFactory: () => ({}), dryRun: false,
   });
   const leader = fakeEngine("ADAPTIVE_FUSION", {
     capital: 105, trades: [{ pnl: 5 }, { pnl: -2 }], openPositions: [{ side: "LONG" }],
   });
-  const second = fakeEngine("TREND_FOLLOWING", {
+  const second = fakeEngine("WYCKOFF", {
     capital: 105, trades: [{ pnl: 3 }], openPositions: [],
   });
   c.engines.set("ADAPTIVE_FUSION", leader);
-  c.engines.set("TREND_FOLLOWING", second);
+  c.engines.set("WYCKOFF", second);
 
   c._emitUnifiedStatus();
 

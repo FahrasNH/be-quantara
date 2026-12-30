@@ -318,8 +318,8 @@ function applyRelaxOverrides(legOverride, tradeType) {
  *
  * AdaptiveFusionUmbrella / TrendSurge / … treat empty afActiveRacers as
  * "all racers" (FOUNDRY/FORGE default). applyStrategyJobDefaults already
- * isolates secondary keys (WYCKOFF, VSA, MARKET_STRUCTURE, …) but primary
- * engine keys (SMART_MONEY_CONCEPTS, TREND_FOLLOWING, …) were left open —
+ * isolates secondary keys (WYCKOFF, VSA, …) but primary
+ * engine keys (SMART_MONEY_CONCEPTS, MEAN_REVERSION, …) were left open —
  * so `smart-money-concepts/scalping.js` silently raced VSA+Wyckoff and
  * produced ~116 trades (mostly VSA) while UI SMC-only showed ~25.
  *
@@ -332,7 +332,6 @@ function ensureDatasetComponentIsolation(strategyKey, paramsIn = {}) {
   const params = { ...paramsIn };
   const hasAf = params.afActiveRacers || params.afActiveVoters
     || (Array.isArray(params.selectedComponents) && params.selectedComponents.length);
-  const hasTs = params.tsActiveRacers;
   const hasMd = params.mdActiveRacers;
   const hasBs = params.bsActiveRacers;
 
@@ -348,15 +347,6 @@ function ensureDatasetComponentIsolation(strategyKey, paramsIn = {}) {
     params.afActiveRacers = ["VOLUME_SPREAD_ANALYSIS"];
     params.afActiveVoters = ["VOLUME_SPREAD_ANALYSIS"];
     params.selectedComponents = ["VOLUME_SPREAD_ANALYSIS"];
-  } else if (strategyKey === "TREND_FOLLOWING" && !hasTs && !hasAf) {
-    params.tsActiveRacers = ["TREND_FOLLOWING"];
-    params.selectedComponents = ["TREND_FOLLOWING"];
-  } else if (strategyKey === "MARKET_STRUCTURE" && !hasTs && !hasAf) {
-    params.tsActiveRacers = ["MARKET_STRUCTURE"];
-    params.selectedComponents = ["MARKET_STRUCTURE"];
-  } else if (strategyKey === "AUCTION_MARKET_THEORY" && !hasTs && !hasAf) {
-    params.tsActiveRacers = ["AUCTION_MARKET_THEORY"];
-    params.selectedComponents = ["AUCTION_MARKET_THEORY"];
   } else if (strategyKey === "MEAN_REVERSION" && !hasMd && !hasAf) {
     params.mdActiveRacers = ["MEAN_REVERSION"];
     params.selectedComponents = ["MEAN_REVERSION"];

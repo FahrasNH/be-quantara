@@ -119,12 +119,12 @@ describe('[FIX-1] strategyGuard — BREAKOUT_RETEST blocker', () => {
     assert.strictEqual(res._status, null);
   });
 
-  it('harus allow TREND_FOLLOWING', () => {
-    const req  = mockReq({ strategyKey: 'TREND_FOLLOWING' });
-    const res  = mockRes();
-    let nextCalled = false;
-    strategyGuard(req, res, () => { nextCalled = true; });
-    assert.strictEqual(nextCalled, true);
+  it("blokir strategi lama dan Trend Surge pada bot", () => {
+    for (const strategyKey of ["TREND_FOLLOWING", "TS_TF", "TREND_SURGE"]) {
+      const req = mockReq({ strategyKey });
+      const res = mockRes();
+      strategyGuard(req, res, () => assert.fail("must not start a bot"));
+    }
   });
 
   it('harus allow MEAN_REVERSION', () => {
@@ -289,10 +289,10 @@ describe('[FIX-2] analyzeStrategyFit — strategy analysis logic', () => {
     lastClose: 2985, bbUpper: 3100, bbLower: 2990,
   };
 
-  it('trending market harus rekomendasikan TREND_FOLLOWING atau SMART_MONEY_CONCEPTS', () => {
+  it('trending market harus rekomendasikan TREND_SURGE atau SMART_MONEY_CONCEPTS', () => {
     const result = analyzeStrategyFit(TRENDING_MARKET, 'ADAPTIVE_FUSION');
     assert.strictEqual(result.ok, true);
-    assert.ok(['TREND_FOLLOWING', 'SMART_MONEY_CONCEPTS'].includes(result.recommended));
+    assert.ok(['TREND_SURGE', 'SMART_MONEY_CONCEPTS'].includes(result.recommended));
   });
 
   it('ranging + BB oversold harus rekomendasikan MEAN_REVERSION', () => {

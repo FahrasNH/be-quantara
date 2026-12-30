@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 12 canonical strategy keys ↔ folder slugs for dataset-expand scripts.
+ * Independent race component keys ↔ folder slugs for dataset-expand scripts.
  * SSOT: strategySupportedTypes.js + runBacktestJob TYPE_TF ladder.
  */
 
@@ -11,9 +11,6 @@ const DATASET_EXPAND_STRATEGIES = [
   { key: "SMART_MONEY_CONCEPTS", slug: "smart-money-concepts", umbrella: "AF" },
   { key: "WYCKOFF", slug: "wyckoff", umbrella: "AF" },
   { key: "VOLUME_SPREAD_ANALYSIS", slug: "volume-spread-analysis", umbrella: "AF" },
-  { key: "TREND_FOLLOWING", slug: "trend-following", umbrella: "TS" },
-  { key: "MARKET_STRUCTURE", slug: "market-structure", umbrella: "TS" },
-  { key: "AUCTION_MARKET_THEORY", slug: "auction-market-theory", umbrella: "TS" },
   { key: "MEAN_REVERSION", slug: "mean-reversion", umbrella: "MD" },
   { key: "SUPPLY_AND_DEMAND", slug: "supply-and-demand", umbrella: "MD" },
   { key: "STATISTICAL_ARBITRAGE", slug: "statistical-arbitrage", umbrella: "MD" },

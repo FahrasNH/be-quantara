@@ -56,10 +56,10 @@ describe("botConfigMerge", () => {
 
   test("mergeBotStartOverrides preserves live strategy when dryRun is explicit false", () => {
     const merged = mergeBotStartOverrides({
-      strategyKey: "TREND_FOLLOWING",
+      strategyKey: "MEAN_REVERSION",
       explicit: { dryRun: false },
     });
     assert.equal(merged.dryRun, false);
-    assert.equal(merged.strategyKey, "TREND_FOLLOWING");
+    assert.equal(merged.strategyKey, "MEAN_REVERSION");
   });
 });

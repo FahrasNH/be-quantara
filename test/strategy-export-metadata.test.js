@@ -40,8 +40,6 @@ const {
   SMC_ML_CSV_COLUMNS,
 } = require("../src/core/strategy-engine/af/smcEntry");
 const SmartMoneyConceptsStrategy = require("../src/core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
-const VolumeProfileStrategy = require("../src/core/strategy-engine/implementations/VolumeProfileStrategy");
-const TrendFollowingStrategy = require("../src/core/strategy-engine/implementations/TrendFollowingStrategy");
 
 const ctx = {
   backtestId: "bt-meta",
@@ -258,43 +256,6 @@ describe("AUCTION_MARKET_THEORY extract & wire metadata", () => {
     expect(enrich.vpTriggerType).toBe("VAL_BOUNCE");
   });
 
-  test("detectSignal populates flat vp* on getLastSignalMeta when signal fires", () => {
-    const strat = new VolumeProfileStrategy();
-    const n = 80;
-    const base = 100;
-    const timestamps = [];
-    const opens = [];
-    const highs = [];
-    const lows = [];
-    const closes = [];
-    const volumes = [];
-    const dayStart = Date.UTC(2026, 0, 15, 0, 0, 0);
-    for (let i = 0; i < n; i++) {
-      timestamps.push(dayStart + i * 5 * 60 * 1000);
-      const px = base + (i < n - 2 ? -0.5 : i === n - 2 ? -0.3 : 0.4);
-      opens.push(px - 0.05);
-      highs.push(px + 0.2);
-      lows.push(px - 0.2);
-      closes.push(px);
-      volumes.push(1000 + i);
-    }
-    const indicators = {
-      opens, highs, lows, closes, volumes, timestamps,
-      atr: closes.map(() => 0.5),
-    };
-    const sig = strat.detectSignal(indicators, n - 1, {});
-    const meta = strat.getLastSignalMeta();
-    expect(meta).toBeDefined();
-    expect(meta.component).toBe("AUCTION_MARKET_THEORY");
-    for (const k of ML_FIELD_SETS.AUCTION_MARKET_THEORY) {
-      assert.ok(k in meta, `getLastSignalMeta missing ${k}`);
-    }
-    if (sig) {
-      expect(meta.winningComponent).toBe("AUCTION_MARKET_THEORY");
-      expect(meta.vpTriggerType).toBeTruthy();
-    }
-  });
-
   test("mapBacktestTrade + projectMlFields expose all 5 AUCTION_MARKET_THEORY columns", () => {
     const row = mapBacktestTrade({
       side: "LONG",
@@ -318,15 +279,6 @@ describe("AUCTION_MARKET_THEORY extract & wire metadata", () => {
 });
 
 describe("TREND_FOLLOWING extract & wire metadata", () => {
-  test("getLastSignalMeta returns 5 tf* fields", () => {
-    const strat = new TrendFollowingStrategy();
-    const meta = strat.getLastSignalMeta();
-    for (const k of ML_FIELD_SETS.TREND_FOLLOWING) {
-      assert.ok(k in meta, `missing ${k}`);
-    }
-    expect(meta.winningComponent).toBe("TREND_FOLLOWING");
-  });
-
   test("extractTsTfEnrichment + projectMlFields", () => {
     const enrich = extractTsTfEnrichment({
       adxStrength: 32,

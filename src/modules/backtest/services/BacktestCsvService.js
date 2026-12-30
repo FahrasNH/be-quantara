@@ -79,9 +79,7 @@ const COMPONENT_TO_ENGINE = {
   SMART_MONEY_CONCEPTS: "SMART_MONEY_CONCEPTS",
   WYCKOFF: "SMART_MONEY_CONCEPTS",
   VOLUME_SPREAD_ANALYSIS: "SMART_MONEY_CONCEPTS",
-  TREND_FOLLOWING: "TREND_FOLLOWING",
-  MARKET_STRUCTURE: "TREND_FOLLOWING",
-  AUCTION_MARKET_THEORY: "TREND_FOLLOWING",
+  TREND_SURGE: "TREND_SURGE",
   MEAN_REVERSION: "MEAN_REVERSION",
   SUPPLY_AND_DEMAND: "MEAN_REVERSION",
   STATISTICAL_ARBITRAGE: "MEAN_REVERSION",
@@ -96,14 +94,17 @@ const COMPONENT_TO_ENGINE = {
  */
 const UMBRELLA_DISPLAY_NAMES = {
   SMART_MONEY_CONCEPTS: "Adaptive Fusion",
-  TREND_FOLLOWING: "Trend Surge",
+  TREND_SURGE: "Trend Surge",
+  TREND_FOLLOWING: "Trend Following",
+  MARKET_STRUCTURE: "Dow Theory",
+  AUCTION_MARKET_THEORY: "Auction Market Theory",
   MEAN_REVERSION: "Mean Drift",
   BREAKOUT_RETEST: "Breakout Storm",
 };
 
 /**
  * Get the umbrella display name for any strategy/component key.
- * Wyckoff / VSA / SMC → "Adaptive Fusion"; Dow / AMT / TF → "Trend Surge"; etc.
+ * Retired trend strategies retain their historical labels.
  */
 function getStrategyLabel(key) {
   if (!key) return NA;
@@ -257,7 +258,8 @@ function mapBacktestTrade(trade, ctx, index) {
     holdHoursNum = Number(trade.holdHours);
   }
 
-  const tradeType = TYPE_TRADE_CLASSES.includes(trade.tradeType)
+  const isPortfolio = trade.profileId === "P4-55";
+  const tradeType = TYPE_TRADE_CLASSES.includes(trade.tradeType) || (isPortfolio && trade.tradeType === "Spot")
     ? trade.tradeType
     : classifyTypeTrade(holdHoursNum) ?? NA;
 
@@ -339,7 +341,7 @@ function mapBacktestTrade(trade, ctx, index) {
     marketCond: trade.marketCond ?? NA,
     htfTrend: trade.htfTrend ?? NA,
     dailyRegime: trade.dailyRegime ?? NA,
-    component: trade.winningComponent || trade.component || trade.tradeType || NA,
+    component: isPortfolio ? tradeType : trade.winningComponent || trade.component || trade.tradeType || NA,
     tradeType,
     atr: atrOut,
     entryRsi: rsiOut,
@@ -452,6 +454,10 @@ function mapBacktestTrade(trade, ctx, index) {
     isPartial,
     result: pnlNet > 0 ? "win" : "loss",
     // Additive Swing BTC profile metadata (NA when trade has no profile).
+    ...(isPortfolio ? {
+      portfolioLeg: trade.tradeType, instrument: trade.instrument, regime: trade.regime,
+      decisionTime: trade.decisionTime, orderType: trade.orderType,
+    } : {}),
     profileId: trade.profileId ?? NA,
     profileVersion: trade.profileVersion ?? NA,
     profileConfigHash: trade.profileConfigHash ?? NA,

@@ -244,6 +244,7 @@ const ML_FIELD_SETS = Object.freeze({
     "gradedScore", "gradedScoreBreakdown", "scoringStrategyKey",
     "vpVwapLevel", "vpVahLevel", "vpValLevel", "vpPocLevel", "vpTriggerType",
   ]),
+  TREND_SURGE: Object.freeze(["profileId", "portfolioLeg", "instrument", "regime", "decisionTime", "orderType"]),
   TREND_FOLLOWING: Object.freeze([
     "gradedScore", "gradedScoreBreakdown", "scoringStrategyKey",
     "tfAdxStrength", "tfDonchianPeriod", "tfBarsInTrend",
@@ -296,6 +297,7 @@ const ML_STRATEGY_SHORT_LABELS = Object.freeze({
   SMART_MONEY_CONCEPTS: "SMC",
   ICT_STYLE_TRADING: "ICT",
   SUPPLY_AND_DEMAND: "S&D",
+  TREND_SURGE: "TS",
   TREND_FOLLOWING: "TF",
   MEAN_REVERSION: "MR",
   BREAKOUT_RETEST: "BR",
@@ -401,13 +403,13 @@ function buildFullExportColumns(rows, { adminFormat = true, strategies = null } 
   const stratList = resolveMlStrategyList(rows, strategies);
   const mlCols = buildMlExportColumns(stratList);
   const hasProfile = (rows || []).some(
-    (r) => r && r.profileId != null && r.profileId !== "" && r.profileId !== "N/A",
+    (r) => r && r.profileId != null && r.profileId !== "" && r.profileId !== "N/A" && r.profileId !== "P4-55",
   );
   return [
     ...coreCols,
     ...FULL_EXPORT_GEOMETRY_COLUMNS,
     ...mlCols,
-    ...(hasProfile ? PROFILE_EXPORT_COLUMNS : []),
+    ...(hasProfile ? PROFILE_EXPORT_COLUMNS.filter(([k]) => !mlCols.some(([m]) => m === k)) : []),
   ];
 }
 

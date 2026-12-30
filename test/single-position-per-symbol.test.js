@@ -45,7 +45,7 @@ function makeReservingEngineFactory(ac) {
 console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
 
 (async () => {
-  const strategies = ["ADAPTIVE_FUSION", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
+  const strategies = ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION", "BREAKOUT_RETEST"];
   const ac = new AccountCoordinator({ userId: "grass", maxAccountUtilization: 0.8 });
   ac.setAccountEquity(1000);
   const { factory, engines } = makeReservingEngineFactory(ac);
@@ -66,7 +66,7 @@ console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
 
   // Other 3 strategies confirm SHORT on same tick → all blocked
   const results = [];
-  for (const key of ["TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"]) {
+  for (const key of ["WYCKOFF", "MEAN_REVERSION", "BREAKOUT_RETEST"]) {
     results.push(await engines[key].tryEnter("SHORT"));
   }
   t("2nd strategy SHORT blocked", results[0].ok === false);
@@ -78,7 +78,7 @@ console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
   t("open side is SHORT", st.openPositions[0].side === "SHORT");
 
   // Opposite direction also blocked
-  const longAttempt = await engines.TREND_FOLLOWING.tryEnter("LONG");
+  const longAttempt = await engines.WYCKOFF.tryEnter("LONG");
   t("LONG blocked while SHORT open", longAttempt.ok === false);
 
   // After flat, another strategy may enter
@@ -88,8 +88,8 @@ console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
   ac.reserve(`grass:GRASSUSDT#ADAPTIVE_FUSION`, {
     symbol: "GRASSUSDT", margin: 25, groupKey: "grass:GRASSUSDT", strategyKey: "ADAPTIVE_FUSION",
   });
-  const afterFlat = await engines.TREND_FOLLOWING.tryEnter("SHORT");
-  t("after flat → TM SHORT allowed again", afterFlat.ok === true);
+  const afterFlat = await engines.WYCKOFF.tryEnter("SHORT");
+  t("after flat → Wyckoff SHORT allowed again", afterFlat.ok === true);
 
   await coord.stop();
 

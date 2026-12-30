@@ -23,7 +23,7 @@ const round4 = (v) => (Number.isFinite(v) ? parseFloat(v.toFixed(4)) : null);
  */
 const STRATEGY_ABBREV_TO_KEY = {
   AF: "SMART_MONEY_CONCEPTS",
-  TS: "TREND_FOLLOWING",
+  TS: "TREND_SURGE",
   MD: "MEAN_REVERSION",
   BS: "BREAKOUT_RETEST",
 };

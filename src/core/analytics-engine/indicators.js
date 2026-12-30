@@ -754,7 +754,6 @@ function detectSidewaysBreakout(htfCandles, config = {}) {
  */
 // Singleton agar BotEngine bisa mengambil metadata setelah signal
 let _adaptiveFusionInstance = null;
-let _trendFollowingInstance = null;
 let _meanReversionInstance = null;
 let _breakoutRetestInstance = null;
 function getAdaptiveFusionInstance() {
@@ -776,23 +775,6 @@ function getAdaptiveFusionInstance() {
  */
 function getAdaptiveFusionMeta() {
   return _adaptiveFusionInstance ? _adaptiveFusionInstance.getLastSignalMeta() : null;
-}
-
-/**
- * Singleton getter untuk TREND_FOLLOWING / Trend Surge umbrella
- * (TREND_FOLLOWING race bag: Trend Following + Dow Theory + Auction Market Theory —
- * same instance as backtest registry; Sprint 12 race-to-confirm).
- */
-function getTrendFollowingInstance() {
-  if (!_trendFollowingInstance) {
-    const { strategyRegistry } = require("../strategy-engine");
-    _trendFollowingInstance = strategyRegistry.get("TREND_FOLLOWING");
-    if (!_trendFollowingInstance) {
-      const TrendSurgeUmbrella = require("../strategy-engine/umbrellas/TrendSurgeUmbrella");
-      _trendFollowingInstance = new TrendSurgeUmbrella();
-    }
-  }
-  return _trendFollowingInstance;
 }
 
 /**
@@ -820,7 +802,11 @@ function getBreakoutRetestMeta() {
 }
 
 function detectSignal(indicators, i, config = {}, _higherTfIndicators = null) {
-  const signalType = config.signalType || "TREND_FOLLOWING";
+  const signalType = config.signalType;
+  // Signal-only engines cannot represent the Trend Surge portfolio.
+  if (!signalType) return null;
+  const { isTrendPortfolio, isRetiredTrendKey } = require("../../config/strategyKeyNormalizer");
+  if (isTrendPortfolio(signalType) || isRetiredTrendKey(signalType)) return null;
 
   switch (signalType) {
     case "PDF_SCALPING":    return detectSignalPdfScalping(indicators, i, config);
@@ -831,12 +817,6 @@ function detectSignal(indicators, i, config = {}, _higherTfIndicators = null) {
     case "ADAPTIVE_FUSION": {
       const afs = getAdaptiveFusionInstance();
       return afs.detectSignal(indicators, i, config);
-    }
-
-    // TREND_FOLLOWING — Multi-TF trend following with Donchian + ADX (FORGE tier)
-    case "TREND_FOLLOWING": {
-      const tf = getTrendFollowingInstance();
-      return tf.detectSignal(indicators, i, config);
     }
 
     // MEAN_REVERSION — layered BB+RSI → ADX gate → OB/FVG (MINT tier)
@@ -1057,7 +1037,6 @@ module.exports = {
   getAdaptiveFusionMeta,
   getBreakoutRetestMeta,
   getBreakoutRetestInstance,
-  getTrendFollowingInstance,
   getMeanReversionInstance,
   calcPositionSize,
   calcSidewaysRange,

@@ -1,5 +1,5 @@
 /**
- * Regression: dataset-expand buildConfig pins single-racer isolation for all 12
+ * Regression: dataset-expand buildConfig pins single-racer isolation for all 9
  * keys and does NOT override BE strategyDefaults geometry (SSOT for UI/live/dry-run).
  */
 "use strict";
@@ -15,7 +15,6 @@ const { STRATEGIES } = require("../src/config/strategyDefaults");
 
 const PRIMARY_ISOLATION = {
   SMART_MONEY_CONCEPTS: { af: ["SMART_MONEY_CONCEPTS"] },
-  TREND_FOLLOWING: { ts: ["TREND_FOLLOWING"] },
   MEAN_REVERSION: { md: ["MEAN_REVERSION"] },
   BREAKOUT_RETEST: { bs: ["BREAKOUT_RETEST"] },
 };
@@ -23,8 +22,6 @@ const PRIMARY_ISOLATION = {
 const SECONDARY_ISOLATION = {
   WYCKOFF: { af: ["WYCKOFF"] },
   VOLUME_SPREAD_ANALYSIS: { af: ["VOLUME_SPREAD_ANALYSIS"] },
-  MARKET_STRUCTURE: { ts: ["MARKET_STRUCTURE"] },
-  AUCTION_MARKET_THEORY: { ts: ["AUCTION_MARKET_THEORY"] },
   SUPPLY_AND_DEMAND: { md: ["SUPPLY_AND_DEMAND"] },
   STATISTICAL_ARBITRAGE: { md: ["STATISTICAL_ARBITRAGE"] },
   ICT_STYLE_TRADING: { bs: ["ICT_STYLE_TRADING"] },
@@ -48,7 +45,7 @@ describe("ensureDatasetComponentIsolation", () => {
     assert.deepEqual(cfg.selectedComponents, racers);
   });
 
-  test("all 12 dataset-expand keys pin their own racer when unset", () => {
+  test("all 9 dataset-expand keys pin their own racer when unset", () => {
     for (const { key } of DATASET_EXPAND_STRATEGIES) {
       const cfg = ensureDatasetComponentIsolation(key, {});
       assert.deepEqual(cfg.selectedComponents, [key], `${key} selectedComponents`);
@@ -56,9 +53,6 @@ describe("ensureDatasetComponentIsolation", () => {
       assert.ok(expect, `missing isolation expectation for ${key}`);
       if (expect.af) {
         assert.deepEqual(cfg.afActiveRacers, expect.af, `${key} afActiveRacers`);
-      }
-      if (expect.ts) {
-        assert.deepEqual(cfg.tsActiveRacers, expect.ts, `${key} tsActiveRacers`);
       }
       if (expect.md) {
         assert.deepEqual(cfg.mdActiveRacers, expect.md, `${key} mdActiveRacers`);
@@ -85,7 +79,7 @@ describe("buildConfig BE SSOT parity (no FE geometry override)", () => {
     assert.equal(cfg.typeOverrides, undefined);
   });
 
-  test("buildConfig for each of 12 keys isolates + leaves geometry to BE SSOT", () => {
+  test("buildConfig for each of 9 keys isolates + leaves geometry to BE SSOT", () => {
     for (const { key } of DATASET_EXPAND_STRATEGIES) {
       const cfg = buildConfig(key, "Scalping", false);
       assert.deepEqual(cfg.selectedComponents, [key], `${key} isolation`);
@@ -107,10 +101,8 @@ describe("buildConfig BE SSOT parity (no FE geometry override)", () => {
     assert.equal(smc.smcFvgMinGap, 0.0015);
     assert.equal(smc.smcDispVolMult, 1.8);
 
-    const tf = STRATEGIES.TREND_FOLLOWING;
-    assert.equal(tf.adxMinStrength, 25);
-    assert.equal(tf.atrMultiplier, 1.5);
-    assert.equal(tf.htfTrendStrengthMin, undefined);
+    assert.equal(STRATEGIES.TREND_SURGE.profileId, "P4-55");
+    assert.equal(STRATEGIES.TREND_FOLLOWING, undefined);
 
     const mr = STRATEGIES.MEAN_REVERSION;
     assert.equal(mr.bbStdDevA, 1.5);

@@ -14,10 +14,11 @@ const {
   getComponentPoolUpToTier,
   getAllDryRunComponentPool,
 } = require("../../../config/strategies");
+const { isTrendPortfolio, isRetiredTrendKey } = require("../../../config/strategyKeyNormalizer");
 const { DRY_RUN_COMPONENT_STRATEGIES } = require("../../../config/dryRunNewsStrategy");
 
 /**
- * Dry-run defaults to the complete 12-component observation pool. Set this
+ * Dry-run defaults to the complete eligible observation pool. Set this
  * explicitly to false only when a tier-limited dry-run is needed for testing.
  */
 const DRY_RUN_ALL_STRATEGIES = process.env.DRY_RUN_ALL_STRATEGIES !== "false";
@@ -29,7 +30,7 @@ const DRY_RUN_ALL_STRATEGIES = process.env.DRY_RUN_ALL_STRATEGIES !== "false";
  * @returns {boolean}
  */
 function isStrategyLiveReady(strategyKey) {
-  if (isBsBrHaltedKey(strategyKey)) return false;
+  if (isBsBrHaltedKey(strategyKey) || isTrendPortfolio(strategyKey) || isRetiredTrendKey(strategyKey)) return false;
   return !DRY_RUN_ONLY_STRATEGIES.has(strategyKey)
     && !DRY_RUN_ONLY_STRATEGIES.has(String(strategyKey || "").toUpperCase());
 }
@@ -52,12 +53,12 @@ function filterStrategiesByMode(strategies, mode) {
   // DRY_RUN_ALL_STRATEGIES=false.
   return DRY_RUN_ALL_STRATEGIES
     ? DRY_RUN_COMPONENT_STRATEGIES.slice()
-    : list.slice();
+    : list.filter(key => !isTrendPortfolio(key) && !isRetiredTrendKey(key));
 }
 
 /**
  * Resolve which strategy keys to spawn for auto multi-strategy execution.
- * Live: umbrella keys from tierConfig (1–4). Dry-run: the 12 component
+ * Live: umbrella keys from tierConfig (1–4). Dry-run: the eligible component
  * strategies used for staging observation (or a tier-limited pool when
  * DRY_RUN_ALL_STRATEGIES=false).
  *
@@ -67,7 +68,7 @@ function filterStrategiesByMode(strategies, mode) {
  */
 function resolveExecutionStrategies(tier, mode) {
   if (mode === "live") {
-    return getTierConfig(tier)?.strategies ?? [];
+    return (getTierConfig(tier)?.strategies ?? []).filter(key => !isTrendPortfolio(key));
   }
   return DRY_RUN_ALL_STRATEGIES
     ? getAllDryRunComponentPool()

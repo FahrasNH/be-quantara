@@ -20,7 +20,7 @@
 'use strict';
 
 const { isBsBrHaltedKey } = require('../../config/strategies');
-const { normalizeStrategyKey } = require('../../config/strategyKeyNormalizer');
+const { normalizeStrategyKey, assertBotStrategySupported } = require('../../config/strategyKeyNormalizer');
 
 // Strategi yang diblokir total (live maupun dry-run)
 const BLOCKED_STRATEGIES = new Set([
@@ -46,6 +46,13 @@ function strategyGuard(req, res, next) {
   const dryRun   = req.body?.dryRun === true || req.body?.dryRun === 'true';
 
   if (!strategy) return next(); // guard hanya aktif jika strategy eksplisit dikirim
+
+  try {
+    assertBotStrategySupported(req.body?.strategy);
+    assertBotStrategySupported(req.body?.strategyKey);
+  } catch (error) {
+    return res.status(400).json({ ok: false, code: error.code, message: error.message });
+  }
 
   const overrideEnv = process.env.STRATEGY_OVERRIDE ?? '';
   const overrides   = overrideEnv.split(',').map(s => s.trim()).filter(Boolean);

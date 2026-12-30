@@ -43,14 +43,14 @@ console.log("\n📋 Multi-Strategy Acceptance Tests (TC-001..TC-008)\n");
 {
   const r = resolveConflicts([
     { strategyKey: "AF", direction: "LONG" },
-    { strategyKey: "TM", direction: "SHORT" },
+    { strategyKey: "Wyckoff", direction: "SHORT" },
   ]);
   t("TC-001: LONG+SHORT → execute 0 (no entry)", r.execute.length === 0 && r.conflict === true);
 }
 
 // ── TC-002: All LONG → 4 entries ────────────────────────────────────────────
 {
-  const sigs = ["AF", "TM", "MR", "BR"].map((k) => ({ strategyKey: k, direction: "LONG" }));
+  const sigs = ["AF", "Wyckoff", "MR", "BR"].map((k) => ({ strategyKey: k, direction: "LONG" }));
   const r = resolveConflicts(sigs);
   t("TC-002: semua LONG → 4 entry, no conflict", r.execute.length === 4 && !r.conflict);
 }
@@ -59,7 +59,7 @@ console.log("\n📋 Multi-Strategy Acceptance Tests (TC-001..TC-008)\n");
 {
   const ac = new AccountCoordinator({ userId: "tc3", maxAccountUtilization: 0.8 });
   ac.setAccountEquity(100);
-  const g = ac.reserveGroup("tc3", "ETHUSDT", ["AF", "TM", "MR", "BR"], 80);
+  const g = ac.reserveGroup("tc3", "ETHUSDT", ["AF", "Wyckoff", "MR", "BR"], 80);
   t("TC-003: 4 strategi → margin/strategi = 25% (20 dari 80)", g.perStrategyMargin === 20);
   t("TC-003: total grup = 100% budget (80)", ac.getGroupUtilization("tc3", "ETHUSDT").reserved === 80);
 }
@@ -100,14 +100,14 @@ console.log("\n📋 Multi-Strategy Acceptance Tests (TC-001..TC-008)\n");
     const factory = (k, cfg) => { const e = makeFakeEngine(k, cfg, ac); engines[k] = e; return e; };
     const coord = new MultiStrategyCoordinator({
       userId: "tc7", symbol: "BTCUSDT",
-      strategies: ["ADAPTIVE_FUSION", "TREND_FOLLOWING", "MEAN_REVERSION"],
+      strategies: ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION"],
       totalCapital: 90, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
     await coord.start();
     t("TC-007: awal 3 engine (MINT)", coord.engines.size === 3);
 
-    // Simulasi downgrade ke FORGE (AF+TM) → MR harus dihentikan.
-    const stopped = await coord.reconcileStrategies(["ADAPTIVE_FUSION", "TREND_FOLLOWING"]);
+    // Simulasi downgrade ke FORGE (AF+Wyckoff) → MR harus dihentikan.
+    const stopped = await coord.reconcileStrategies(["ADAPTIVE_FUSION", "WYCKOFF"]);
     t("TC-007: reconcile menghentikan MEAN_REVERSION", stopped.includes("MEAN_REVERSION"));
     t("TC-007: tersisa 2 engine setelah downgrade", coord.engines.size === 2);
     t("TC-007: engine MR benar-benar stop", engines.MEAN_REVERSION.state.running === false);
@@ -120,7 +120,7 @@ console.log("\n📋 Multi-Strategy Acceptance Tests (TC-001..TC-008)\n");
   {
     const ac = new AccountCoordinator({ userId: "tc8", maxAccountUtilization: 0.8 });
     ac.setAccountEquity(100); // budget 80
-    ac.reserveGroup("tc8", "BTCUSDT", ["AF", "TM", "MR", "BR"], 80); // pas budget
+    ac.reserveGroup("tc8", "BTCUSDT", ["AF", "Wyckoff", "MR", "BR"], 80); // pas budget
     const extra = ac.canOpen({ botKey: "tc8:SOLUSDT#AF", symbol: "SOLUSDT", requiredMargin: 5, groupKey: "tc8:SOLUSDT" });
     t("TC-008: grup penuh budget → koin lain DITOLAK (anti over-allocate)", !extra.ok);
   }

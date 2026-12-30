@@ -15,7 +15,7 @@ const {
   getAllDryRunComponentPool,
 } = require("../src/config/strategies");
 
-test("FOUNDRY dry-run → complete 12-strategy observation pool", () => {
+test("FOUNDRY dry-run → complete 9-strategy observation pool", () => {
   const keys = resolveExecutionStrategies("FOUNDRY", "dry");
   assert.deepEqual(keys, getAllDryRunComponentPool());
 });
@@ -31,7 +31,7 @@ test("VAULT dry-run keeps the complete technical component pool", () => {
 });
 
 test("getComponentPoolUpToTier accumulates tiers", () => {
-  assert.equal(getComponentPoolUpToTier("FORGE").length, 6);
+  assert.equal(getComponentPoolUpToTier("FORGE").length, 3);
 });
 
 test("dry filter restores the complete component pool", () => {

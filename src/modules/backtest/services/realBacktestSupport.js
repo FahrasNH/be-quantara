@@ -589,52 +589,6 @@ function withBacktestEntryContext(tradeObj, position, strategyKey, displayName) 
   return tradeObj;
 }
 
-/**
- * Resolve TS combination mode + racer set from Advance selectedComponents.
- *
- * Sprint 12 default: race-to-confirm (independent TREND_FOLLOWING / MARKET_STRUCTURE / AUCTION_MARKET_THEORY).
- * Gate flags only apply when tsCombinationMode is "gate" or "hybrid".
- */
-function resolveTsCombination(cfg = {}) {
-  const mode = String(cfg.tsCombinationMode || "race").toLowerCase();
-  const comps = cfg.selectedComponents || cfg.activeStrategyComponents || null;
-  const tsComps = Array.isArray(comps)
-    ? comps.filter((c) => isTFKey(c))
-    : [];
-  const upper = tsComps.map((c) => normalizeStrategyKey(String(c).toUpperCase()));
-  const selectedComponents = upper.length ? upper.filter((c) => TF_COMPONENTS.has(c)) : null;
-
-  // Legacy gate-flag resolution (only meaningful for gate/hybrid modes).
-  let tsUseStructureGate = cfg.tsUseStructureGate;
-  let tsUseVwapPrecision = cfg.tsUseVwapPrecision;
-  if (upper.length) {
-    const onlyTrigger = upper.every((c) => c === "TREND_FOLLOWING");
-    if (onlyTrigger) {
-      tsUseStructureGate = false;
-      tsUseVwapPrecision = false;
-    } else if (mode === "gate" || mode === "layering" || mode === "hybrid") {
-      tsUseStructureGate = upper.includes("MARKET_STRUCTURE");
-      tsUseVwapPrecision = upper.includes("AUCTION_MARKET_THEORY");
-    }
-  }
-
-  return {
-    tsCombinationMode: mode === "layering" ? "gate" : mode,
-    selectedComponents,
-    tsUseStructureGate,
-    tsUseVwapPrecision,
-  };
-}
-
-/** @deprecated Use resolveTsCombination — kept for older callers/tests. */
-function resolveTsLayerFlags(cfg = {}) {
-  const r = resolveTsCombination(cfg);
-  return {
-    tsUseStructureGate: r.tsUseStructureGate,
-    tsUseVwapPrecision: r.tsUseVwapPrecision,
-  };
-}
-
 function resolveStrategyDisplayName(strategyKey, cfg = {}) {
   if (cfg.strategyDisplayName) return cfg.strategyDisplayName;
   if (cfg.displayLabel) return cfg.displayLabel;
@@ -648,11 +602,8 @@ function resolveStrategyDisplayName(strategyKey, cfg = {}) {
     });
     if (labels.length === 1) return labels[0];
     if (labels.length > 1) {
-      const tsMode = String(cfg.tsCombinationMode || "race").toLowerCase();
       const afMode = String(cfg.afCombinationMode || "race").toLowerCase();
-      const isTs = comps.some((c) => isTFKey(c));
       const isAf = comps.some((c) => isSmcKey(c));
-      if (isTs && tsMode === "race") return `Trend Surge race (${labels.join(", ")})`;
       if (isAf && afMode === "race") return `Adaptive Fusion race (${labels.join(", ")})`;
       const mdMode = String(cfg.mdCombinationMode || "race").toLowerCase();
       const bsMode = String(cfg.bsCombinationMode || "race").toLowerCase();
@@ -703,8 +654,6 @@ module.exports = {
   resolveBacktestStrategyDefaults,
   resolveMdCombination,
   resolveBsCombination,
-  resolveTsCombination,
-  resolveTsLayerFlags,
   resolveStrategyDisplayName,
   resolveTradeDisplayName,
   extractBsBrEnrichment,

@@ -30,12 +30,8 @@ const TRADE_TYPE_TIMEFRAMES = Object.freeze({
   Swing: Object.freeze({ entry: "4h", trend: "1w" }),
 });
 
-// Trend Following intentionally uses a quieter 4h middle/HTF context for
-// the low and intraday legs. Swing remains 4h/1w. Other engines use the
-// generic ladder above unless they receive an explicit strategy profile.
 const STRATEGY_TIMEFRAME_OVERRIDES = Object.freeze({
-  TREND_FOLLOWING: Object.freeze({
-    Scalping: Object.freeze({ entry: "5m", middle: "1h", trend: "4h" }),
+  TREND_SURGE: Object.freeze({
     Intraday: Object.freeze({ entry: "15m", middle: "1h", trend: "4h" }),
     Swing: Object.freeze({ entry: "4h", middle: "4h", trend: "1w" }),
   }),
@@ -62,21 +58,6 @@ const STRATEGY_RISK_GEOMETRY = Object.freeze({
     Scalping: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
     Intraday: Object.freeze({ slAtrMult: 1.2, tpAtrMult: 2.4 }),
     Swing: Object.freeze({ slAtrMult: 1.2, tpAtrMult: 2.4 }),
-  }),
-  TREND_FOLLOWING: Object.freeze({
-    Scalping: Object.freeze({ slAtrMult: 2.0, tpAtrMult: 4.0 }),
-    Intraday: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
-    Swing: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
-  }),
-  MARKET_STRUCTURE: Object.freeze({
-    Scalping: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
-    Intraday: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
-    Swing: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
-  }),
-  AUCTION_MARKET_THEORY: Object.freeze({
-    Scalping: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
-    Intraday: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
-    Swing: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),
   }),
   MEAN_REVERSION: Object.freeze({
     Scalping: Object.freeze({ slAtrMult: 1.5, tpAtrMult: 3.0 }),

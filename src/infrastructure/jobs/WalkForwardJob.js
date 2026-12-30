@@ -26,6 +26,7 @@ const path    = require("path");
 const prisma  = require("../db/prismaClient");
 const { notifyError, notifyInfo } = require("../notifications/TelegramNotifier");
 const optimizer = require("#core/research-engine/WalkForwardOptimizer.js");
+const { isRetiredTrendKey, isTrendPortfolio } = require("../../config/strategyKeyNormalizer");
 
 const CHECKPOINT_FILE = path.resolve(
   __dirname, "../../../data/walk-forward-checkpoint.json"
@@ -152,7 +153,7 @@ class WalkForwardJob {
           ? bot.strategyGroup
           : [bot.strategyKey];
         for (const sk of strategies) {
-          if (!sk || sk === "ADAPTIVE_FUSION") continue; // skip legacy key
+          if (!sk || sk === "ADAPTIVE_FUSION" || isRetiredTrendKey(sk) || isTrendPortfolio(sk)) continue;
           const key = `${sk}:${bot.symbol}`;
           if (seen.has(key)) continue;
           seen.add(key);

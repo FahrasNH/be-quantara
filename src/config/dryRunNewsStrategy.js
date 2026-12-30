@@ -8,6 +8,7 @@
  * and engine) agrees on the same strategy list.
  */
 
+const { assertBotStrategySupported } = require("./strategyKeyNormalizer");
 const { getAllDryRunComponentPool } = require("./strategies");
 
 const DRY_RUN_NEWS_STRATEGY_KEY = "GROK_NEWS_TRADING";
@@ -20,6 +21,7 @@ function isDryRunMode(value) {
 
 function resolveRuntimeStrategyKey(strategyKey, dryRun) {
   const requested = String(strategyKey || DRY_RUN_DEFAULT_STRATEGY_KEY).toUpperCase();
+  assertBotStrategySupported(requested);
   if (!isDryRunMode(dryRun)) return requested;
   if (requested === DRY_RUN_NEWS_STRATEGY_KEY || DRY_RUN_COMPONENT_STRATEGIES.includes(requested)) {
     return requested;
@@ -28,6 +30,8 @@ function resolveRuntimeStrategyKey(strategyKey, dryRun) {
 }
 
 function resolveDryRunStrategies(strategies, dryRun) {
+  // An obsolete saved bot must never fall through to the default pool.
+  if (Array.isArray(strategies)) strategies.forEach(assertBotStrategySupported);
   if (isDryRunMode(dryRun)) {
     const technical = (Array.isArray(strategies) ? strategies : [])
       .map((key) => String(key || "").toUpperCase())

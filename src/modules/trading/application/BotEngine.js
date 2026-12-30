@@ -9,7 +9,7 @@ const { createExchangeClient, getExchangeInfo } = require("../../../infrastructu
 const { fetchCandlesWithCache, LTF_CACHE_TTL, HTF_CACHE_TTL } = require("../../../infrastructure/exchange/candleFetch");
 const { isRateLimitError } = require("../../../infrastructure/exchange/exchangeRateGate");
 const cfg = require("../../../config/env");
-const { detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, getAdaptiveFusionMeta, getBreakoutRetestMeta, getBreakoutRetestInstance, getTrendFollowingInstance, calcEMA, calcRSI, calcATR, calcSMA, calcDonchian } = require("../../../core/analytics-engine/indicators");
+const { detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, getAdaptiveFusionMeta, getBreakoutRetestMeta, getBreakoutRetestInstance, calcEMA, calcRSI, calcATR, calcSMA, calcDonchian } = require("../../../core/analytics-engine/indicators");
 const { buildTrendFollowingMtfContext } = require("../../../core/strategy-engine/ts/trendFollowingMtf");
 // ── Quantara Patch v1.0 ─────────────────────────────────────────────────────
 const { isDuplicate } = require("../../../core/signal-engine/signalIdempotency");
@@ -322,7 +322,6 @@ class BotEngine extends EventEmitter {
       afEnabledComponents: strat.afEnabledComponents || null,
       afCombinationMode: strat.afCombinationMode,
       afUseThreeComponentVoting: strat.afUseThreeComponentVoting,
-      tsCombinationMode: strat.tsCombinationMode,
       mdCombinationMode: strat.mdCombinationMode,
       bsCombinationMode: strat.bsCombinationMode,
 
@@ -1557,9 +1556,6 @@ class BotEngine extends EventEmitter {
                 ? Math.max(this.config.adxMinStrength ?? 0, swingBtcProfile.profile.weeklyAdxMin)
                 : this.config.adxMinStrength,
               mtfIdx: tfMtfContext?.indexByEntry?.[lastIdx],
-              tsCombinationMode:    this.config.tsCombinationMode || "race",
-              tsUseStructureGate:   this.config.tsUseStructureGate,
-              tsUseVwapPrecision:   this.config.tsUseVwapPrecision,
               vwapAtrMult:          this.config.vwapAtrMult,
               selectedComponents:   this.config.selectedComponents || this.config.activeStrategyComponents,
               dailyRegime:          this.state.dailyRegime,
@@ -1833,43 +1829,7 @@ class BotEngine extends EventEmitter {
                   );
                 }
               }
-              const strategyMeta = typeof this.strategy?.getLastSignalMeta === "function"
-                ? this.strategy.getLastSignalMeta()
-                : null;
-              const marketStructureWinner = strategyMeta?.winningComponent === "MARKET_STRUCTURE";
-              if (marketStructureWinner && typeof this.strategy?.calculateRiskConfig === "function") {
-                // DOW's thesis is the HTF swing invalidation, not an arbitrary
-                // entry-TF ATR distance. Keep live risk geometry aligned with
-                // the structural stop used by the real backtest.
-                const msLeg = this._resolveTrendFollowingLeg?.()
-                  || { ...(this.config.typeOverrides?.[this.config.tradeType] || {}) };
-                const riskCfg = this.strategy.calculateRiskConfig(price, atr, filteredSignal, "MARKET_STRUCTURE", {
-                  marketCond: strategyMeta.marketCond || "NORMAL",
-                  slMultiplier: msLeg.slAtrMult ?? this.config.slAtrMult,
-                  tpMultiplier: msLeg.tpAtrMult ?? this.config.tpAtrMult,
-                  msUseStructureStop: msLeg.msUseStructureStop ?? this.config.msUseStructureStop,
-                  msStructureBufferAtr: msLeg.msStructureBufferAtr ?? this.config.msStructureBufferAtr,
-                  msMinStopAtr: msLeg.msMinStopAtr ?? this.config.msMinStopAtr,
-                  msMaxStopAtr: msLeg.msMaxStopAtr ?? this.config.msMaxStopAtr,
-                  structureMeta: strategyMeta,
-                  structureAtr: strategyMeta.atr ?? atr,
-                });
-                if (!riskCfg || !(riskCfg.slDistance > 0) || !(riskCfg.tpDistance > 0)) {
-                  this._log("info", `[DOW] ${filteredSignal} diblok — structural risk tidak valid`);
-                  filteredSignal = null;
-                } else {
-                  signalOptions.slDist = riskCfg.slDistance;
-                  signalOptions.tpDist = riskCfg.tpDistance;
-                  indicatorSnapshot.msStopSource = riskCfg.stopSource;
-                  indicatorSnapshot.msStructuralLevel = riskCfg.structuralLevel;
-                  indicatorSnapshot.msBarsSinceConfirmation = strategyMeta.barsSinceConfirmation ?? null;
-                  indicatorSnapshot.msLocalTrendAligned = strategyMeta.localTrendAligned ?? null;
-                  this._log("info",
-                    `[DOW] ${filteredSignal} | stop=${riskCfg.stopSource} | `
-                    + `RR 1:${riskCfg.riskReward.toFixed(2)}`
-                  );
-                }
-              } else if (this.config.signalType === "ADAPTIVE_FUSION") {
+              if (this.config.signalType === "ADAPTIVE_FUSION") {
                 const meta = getAdaptiveFusionMeta();
                 if (meta) {
                   const SmartMoneyConceptsStrategy = require("../../../core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
@@ -2853,45 +2813,12 @@ class BotEngine extends EventEmitter {
     // strategyKey. Simpan atribusi eksplisit + SL/TP + multiplier ke snapshot
     // indikator yang dipersist di kolom trades.indicators agar setiap trade bisa
     // ditelusuri ke strategi yang memfire-nya (AC-04).
-    // Sprint 12 AF/TS race: prefer winning racer label over umbrella key.
+    // Sprint 12 AF race: prefer winning racer label over umbrella key.
     let attributionKey = this.config.strategyKey;
     let attributionLabel = this.config.strategyLabel;
     try {
       const sk = normalizeStrategyKey(String(this.config.strategyKey || this.config.signalType || "").toUpperCase());
-      if (sk === "TREND_FOLLOWING") {
-        const tfMeta = getTrendFollowingInstance()?.getLastSignalMeta?.();
-        if (tfMeta?.winningComponent) {
-          attributionKey = tfMeta.winningComponent;
-          attributionLabel = tfMeta.strategyLabel || attributionLabel;
-          if (indicatorSnapshot) {
-            indicatorSnapshot.winningComponent = tfMeta.winningComponent;
-            indicatorSnapshot.strategyLabel = attributionLabel;
-            indicatorSnapshot.signalComponents = tfMeta.signalComponents || null;
-            indicatorSnapshot.tsRace = tfMeta.tsRace || null;
-            // Sprint 15: per-racer ML metadata → persisted trade.indicators
-            if (tfMeta.winningComponent === "AUCTION_MARKET_THEORY") {
-              indicatorSnapshot.vpVwapLevel = tfMeta.vpVwapLevel ?? null;
-              indicatorSnapshot.vpVahLevel = tfMeta.vpVahLevel ?? null;
-              indicatorSnapshot.vpValLevel = tfMeta.vpValLevel ?? null;
-              indicatorSnapshot.vpPocLevel = tfMeta.vpPocLevel ?? null;
-              indicatorSnapshot.vpTriggerType = tfMeta.vpTriggerType ?? null;
-            } else if (tfMeta.winningComponent === "TREND_FOLLOWING") {
-              indicatorSnapshot.tfAdxStrength = tfMeta.tfAdxStrength ?? null;
-              indicatorSnapshot.tfDonchianPeriod = tfMeta.tfDonchianPeriod ?? null;
-              indicatorSnapshot.tfBarsInTrend = tfMeta.tfBarsInTrend ?? null;
-              indicatorSnapshot.tfVolRatio = tfMeta.tfVolRatio ?? null;
-              indicatorSnapshot.tfHtfTrendConfirmed = tfMeta.tfHtfTrendConfirmed ?? null;
-            } else if (tfMeta.winningComponent === "MARKET_STRUCTURE") {
-              indicatorSnapshot.msSwingHighPrice = tfMeta.msSwingHighPrice ?? null;
-              indicatorSnapshot.msSwingLowPrice = tfMeta.msSwingLowPrice ?? null;
-              indicatorSnapshot.msPullbackDepthAtr = tfMeta.msPullbackDepthAtr ?? null;
-              indicatorSnapshot.msHhPattern = tfMeta.msHhPattern ?? null;
-              indicatorSnapshot.msLlPattern = tfMeta.msLlPattern ?? null;
-              indicatorSnapshot.msPullbackConfirmed = tfMeta.msPullbackConfirmed ?? null;
-            }
-          }
-        }
-      } else if (
+      if (
         sk === "SMART_MONEY_CONCEPTS" || sk === "WYCKOFF" || sk === "VOLUME_SPREAD_ANALYSIS"
       ) {
         const afMeta = (() => {

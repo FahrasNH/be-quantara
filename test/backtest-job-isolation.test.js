@@ -275,28 +275,13 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
     assert.strictEqual(smcOnly.afCombinationMode, "smc_only");
   });
 
-  await test("AMT / AUCTION_MARKET_THEORY hides Scalping and pins single-racer isolation", () => {
-    const {
-      applyStrategyJobDefaults,
-      MULTI_TYPE_STRATEGY_MAP,
-    } = require("../src/modules/backtest/services/runBacktestJob");
+  await test("Trend Surge bypasses multi-type race defaults", () => {
+    const { MULTI_TYPE_STRATEGY_MAP } = require("../src/modules/backtest/services/runBacktestJob");
     const { STRATEGY_SUPPORTED_TYPES } = require("../src/shared/constants/strategySupportedTypes");
-
-    // AMT Scalping is fee-negative and shelved across backtest, dry-run, and live.
-    assert.deepStrictEqual(STRATEGY_SUPPORTED_TYPES.AUCTION_MARKET_THEORY, ["Intraday", "Swing"]);
-    assert.deepStrictEqual(MULTI_TYPE_STRATEGY_MAP.AUCTION_MARKET_THEORY, ["Intraday", "Swing"]);
-    assert.deepStrictEqual(MULTI_TYPE_STRATEGY_MAP.MARKET_STRUCTURE, ["Scalping", "Intraday", "Swing"]);
-
-    const standalone = applyStrategyJobDefaults("AUCTION_MARKET_THEORY", {});
-    assert.deepStrictEqual(standalone.selectedComponents, ["AUCTION_MARKET_THEORY"]);
-    assert.deepStrictEqual(standalone.tsActiveRacers, ["AUCTION_MARKET_THEORY"]);
-    assert.strictEqual(standalone.activeTypes, undefined);
-
-    // FE Advanced collapse AUCTION_MARKET_THEORY → TREND_FOLLOWING must NOT strip Swing
-    const feCollapse = applyStrategyJobDefaults("TREND_FOLLOWING", {
-      selectedComponents: ["AUCTION_MARKET_THEORY"],
-    });
-    assert.strictEqual(feCollapse.activeTypes, undefined);
+    assert.deepStrictEqual(STRATEGY_SUPPORTED_TYPES.TREND_SURGE, ["Intraday", "Swing"]);
+    for (const key of ["TREND_SURGE", "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"]) {
+      assert.strictEqual(MULTI_TYPE_STRATEGY_MAP[key], undefined);
+    }
   });
 
   await test("BREAKOUT_RETEST dedicated backtest uses single mode and ignores live halt", () => {

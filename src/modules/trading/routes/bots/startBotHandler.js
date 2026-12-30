@@ -5,6 +5,8 @@
 
 "use strict";
 
+const { savedTrendOnly, assertBotStrategySupported } = require("../../../../config/strategyKeyNormalizer");
+
 module.exports = function createStartBotHandler(deps) {
   const { asyncHandler, createBotInstance, createMultiStrategyInstance, sharedClient, getCoordinator, _acquireStartLock, isAllowedSymbol, ALLOWED_SYMBOLS, prisma, AuthService, assertStrategyAllowed, getTierStrategies, getUserTier, shouldAutoEnableGrokConfirm, getMaxConcurrentPositions, ingressNormalizeStrategyKey, isDryRunMode, mergeBotStartOverrides, MULTI_STRATEGY_ENABLED, getPairTierMetrics, pairClassifier, assertBotCap } = deps;
   return asyncHandler(async (req, res) => {
@@ -21,6 +23,13 @@ module.exports = function createStartBotHandler(deps) {
       let bot = await prisma.bot.findUnique({
         where: { userId_symbol: { userId, symbol } },
       });
+      // Never reinterpret a saved single-strategy bot as the whole tier.
+      try {
+        if (explicitStrategyKey) assertBotStrategySupported(explicitStrategyKey);
+        else if (savedTrendOnly(bot)) assertBotStrategySupported(bot.strategyGroup?.[0] || bot.strategyKey);
+      } catch (err) {
+        return res.status(400).json({ ok: false, code: err.code, message: err.message });
+      }
       const effectiveDryRun = dryRun !== undefined
         ? isDryRunMode(dryRun)
         : (bot?.dryRun ?? true);
@@ -29,7 +38,7 @@ module.exports = function createStartBotHandler(deps) {
 
       // ── Tentukan jalur eksekusi: multi-strategy (otomatis dari tier) vs legacy ──
       // Multi aktif bila flag ON DAN FE tidak memilih strategi manual. Ini
-      // berlaku untuk dry-run dan live; dry-run default-nya menjalankan 12
+      // berlaku untuk dry-run dan live; dry-run default-nya menjalankan semua
       // component strategy untuk observasi.
       const useMulti = MULTI_STRATEGY_ENABLED && !explicitStrategyKey;
 

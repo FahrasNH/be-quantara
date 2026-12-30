@@ -57,10 +57,9 @@ async function main() {
     assert.strictEqual(keys, "MARKET_STRUCTURE");
   });
 
-  await test("umbrella TREND_SURGE fans out to TS components", () => {
+  await test("TREND_SURGE resolves to a single key", () => {
     const keys = _resolveRagStrategyFilterKeys({}, { strategyKey: "TREND_SURGE" });
-    assert.ok(Array.isArray(keys));
-    assert.deepStrictEqual(keys, ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"]);
+    assert.strictEqual(keys, "TREND_SURGE");
   });
 
   await test("umbrella ADAPTIVE_FUSION fans out to AF components", () => {
@@ -107,14 +106,14 @@ async function main() {
     assert.ok(Math.abs(score - (RAG_MIN_SUPPORT - 1) / RAG_MIN_SUPPORT) < 1e-9);
   });
 
-  await test("resolveRagStrategyFilterKeys SSOT — TREND_SURGE fan-out", () => {
+  await test("resolveRagStrategyFilterKeys SSOT — TREND_SURGE singleton", () => {
     assert.deepStrictEqual(
       resolveRagStrategyFilterKeys("TREND_SURGE"),
-      ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"],
+      ["TREND_SURGE"],
     );
   });
 
-  await test("_applyRagGate — umbrella ctx passes array to VectorStore", async () => {
+  await test("_applyRagGate — standalone ctx passes one key to VectorStore", async () => {
     let capturedFilter = null;
     const deps = makeMockDeps([]);
     deps.vs.findSimilar = async (_vec, _k, filters) => {
@@ -128,10 +127,7 @@ async function main() {
       { deps },
     );
 
-    assert.ok(Array.isArray(capturedFilter.strategyKey));
-    assert.deepStrictEqual(capturedFilter.strategyKey, [
-      "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
-    ]);
+    assert.strictEqual(capturedFilter.strategyKey, "TREND_SURGE");
   });
 
   await test("_applyRagGate — uses per-trade key in VectorStore filter", async () => {

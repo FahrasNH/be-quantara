@@ -10,7 +10,7 @@ const { pairClassifier } = require("#infra/classification/PairClassifier.js");
 const { getTierStrategies, getUserTier } = require("#modules/users/services/entitlement.js");
 const { getMaxConcurrentPositions } = require("#core/risk-engine/tierConfig.js");
 const { mergeBotStartOverrides } = require("#modules/trading/services/botConfigMerge.js");
-const { ingressNormalizeStrategyKey } = require("#config/strategyKeyNormalizer.js");
+const { ingressNormalizeStrategyKey, isRetiredTrendKey, isTrendPortfolio, savedTrendOnly } = require("#config/strategyKeyNormalizer.js");
 const {
   getBot,
   getCoordinator,
@@ -92,6 +92,12 @@ async function resumeOneBot(bot, { source = "startup" } = {}) {
 
 /** Satu percobaan resume — throw bila gagal (untuk retry loop di resumeOneBot). */
 async function _resumeOneBotAttempt(bot, prisma) {
+  if (savedTrendOnly(bot)) {
+    // Keep the original configuration and records. The user must choose a supported bot strategy.
+    await prisma.bot.update({ where: { id: bot.id }, data: { running: false, stoppedAt: new Date() } });
+    console.warn(`[Startup] ${bot.symbol}: strategi Trend Surge lama tidak dapat dilanjutkan otomatis.`);
+    return { ok: true, action: "stopped-retired-strategy" };
+  }
   const { getExchangeCredentials } = require("../modules/trading/services/userExchange");
   const { getConnectedExchange } = require("../modules/trading/services/ExchangeService");
   const { isAllowedSymbol } = require("../shared/constants/allowedSymbols");
@@ -124,12 +130,13 @@ async function _resumeOneBotAttempt(bot, prisma) {
   let strategies = null;
 
   if (MULTI_STRATEGY_ENABLED) {
+    const savedGroup = Array.isArray(bot.strategyGroup)
+      ? bot.strategyGroup.filter(k => !isRetiredTrendKey(k) && !isTrendPortfolio(k))
+      : [];
     try {
       const mode = bot.dryRun ? "dry" : "live";
       const tierStrategies = await getTierStrategies(bot.userId, mode);
-      const dbStrategies = Array.isArray(bot.strategyGroup) && bot.strategyGroup.length > 0
-        ? bot.strategyGroup
-        : [];
+      const dbStrategies = savedGroup;
       strategies = tierStrategies.length >= dbStrategies.length
         ? tierStrategies
         : dbStrategies;
@@ -140,9 +147,7 @@ async function _resumeOneBotAttempt(bot, prisma) {
         }).catch(() => {});
       }
     } catch (_) {
-      strategies = Array.isArray(bot.strategyGroup) && bot.strategyGroup.length > 0
-        ? bot.strategyGroup
-        : null;
+      strategies = savedGroup.length ? savedGroup : null;
     }
   }
 

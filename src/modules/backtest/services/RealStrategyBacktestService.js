@@ -56,8 +56,6 @@ const {
   resolveBacktestStrategyDefaults,
   resolveMdCombination,
   resolveBsCombination,
-  resolveTsCombination,
-  resolveTsLayerFlags,
   resolveStrategyDisplayName,
   resolveTradeDisplayName,
   extractBsBrEnrichment,
@@ -1160,6 +1158,7 @@ async function _runMultiPositionBacktest(opts, strategy, cfg, feeRate, slip, ent
 }
 
 async function runTripleTypeBacktest(opts = {}) {
+  if (normalizeStrategyKey(opts.strategyKey) === "TREND_SURGE") throw new Error("Trend Surge requires the portfolio backtest job.");
   const { strategyKey = "SMART_MONEY_CONCEPTS", capital: startCapital = 1000, enableFees = true, enableSlippage = false } = opts;
 
   const validation = strategyRegistry.validate(strategyKey);
@@ -1435,6 +1434,7 @@ async function runTripleTypeBacktest(opts = {}) {
 }
 
 async function runRealBacktest(opts = {}) {
+  if (normalizeStrategyKey(opts.strategyKey) === "TREND_SURGE") throw new Error("Trend Surge requires the portfolio backtest job.");
   const {
     entryCandles = [],
     htfCandles = null,
@@ -1510,29 +1510,22 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       throw profileRejectionError("PROFILE_REGIME_UNKNOWN", "daily candles required for D-1 regime");
     }
   }
-  const tsCombo = resolveTsCombination(cfg);
-  const tsCombinationMode = tsCombo.tsCombinationMode;
-  const tsUseStructureGate = tsCombo.tsUseStructureGate;
-  const tsUseVwapPrecision = tsCombo.tsUseVwapPrecision;
-  const tsSelectedComponents = tsCombo.selectedComponents || cfg.selectedComponents;
   const mdCombo = resolveMdCombination(cfg);
   const bsCombo = resolveBsCombination(cfg);
   const mdSelectedComponents = mdCombo.selectedComponents || cfg.selectedComponents;
   const bsSelectedComponents = bsCombo.selectedComponents || cfg.selectedComponents;
   const raceSelected =
-    (isTFKey(strategyKey) && tsSelectedComponents)
-    || (isMRKey(strategyKey) && mdSelectedComponents)
+    (isMRKey(strategyKey) && mdSelectedComponents)
     || (isBRKey(strategyKey) && bsSelectedComponents)
     || cfg.selectedComponents;
   const strategyDisplayName = resolveStrategyDisplayName(strategyKey, {
     ...cfg,
     selectedComponents: raceSelected,
-    tsCombinationMode,
     mdCombinationMode: mdCombo.mdCombinationMode,
     bsCombinationMode: bsCombo.bsCombinationMode,
   });
 
-  // TrendSurge/TF is a process singleton — reset directional state between runs
+  // The registry keeps singletons. Reset directional state between runs
   // so a prior SHORT streak cannot contaminate the next backtest.
   if (typeof strategy.resetTrendState === "function") {
     strategy.resetTrendState();
@@ -2204,16 +2197,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       htfIdx: tfHtfLayer && htfPtr ? Math.max((htfPtr[i] ?? 0) - 1, -1) : undefined,
       mtfIdx: tfMtfContext?.indexByEntry?.[i],
 
-      // Sprint 12 TS race — selectedComponents = active racers; gate flags only
-      // apply when tsCombinationMode is "gate"/"hybrid".
-      tsCombinationMode,
-      tsUseStructureGate,
-      tsUseVwapPrecision,
-      marketStructure: cfg.marketStructure,
-      volumeProfile: cfg.volumeProfile,
-      vwapAtrMult: cfg.vwapAtrMult,
       selectedComponents: raceSelected || cfg.selectedComponents,
-      tsActiveRacers: tsCombo.selectedComponents || cfg.tsActiveRacers,
       mdCombinationMode: mdCombo.mdCombinationMode,
       mdActiveRacers: mdCombo.mdActiveRacers || cfg.mdActiveRacers,
       bsCombinationMode: bsCombo.bsCombinationMode,
@@ -2225,14 +2209,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       oiHistory: cfg.oiHistory || indicators.oiHistory || null,
       timestamps: indicators.timestamps,
 
-      // 2026-07-08: these three were dead knobs on TREND_FOLLOWING — the strategy class
-      // is a server-startup SINGLETON (new TrendSurgeUmbrella(), no per-request
-      // config), so its internal `this.config.adxMinStrength`/`minVolRatio`
-      // reads were frozen at the constructor defaults (25 / whatever ships)
-      // forever, regardless of what legacyStrategies.js or the FE configured.
-      // Symptom found in the AF-SCALP-24 sweep: testing ADX20 produced results
-      // IDENTICAL to ADX25 (the stale inner gate silently floored it) — invisible
-      // only because the shipped default (30) happens to exceed the stale one.
+      // Pass per-run thresholds to the shared indicator context.
       donchianPeriod: cfg.donchianPeriod,
       adxMinStrength: profileActive ? profileWeeklyAdxMin : cfg.adxMinStrength,
       minVolRatio: cfg.minVolRatio,
@@ -2719,6 +2696,7 @@ function normalizeTfGeometryKeys(strategyKey, cfg) {
 }
 
 async function runMultiTypeBacktest(opts = {}, typeOrder) {
+  if (normalizeStrategyKey(opts.strategyKey) === "TREND_SURGE") throw new Error("Trend Surge requires the portfolio backtest job.");
   const { strategyKey, capital: startCapital = 1000, enableFees = true, enableSlippage = false } = opts;
   const {
     filterDisabledTradeTypes,
@@ -2968,8 +2946,6 @@ module.exports = {
   _resolveRagStrategyFilterKeys,
   _ragScoreFromOutcomes,
   RAG_MIN_SUPPORT,
-  resolveTsCombination,
-  resolveTsLayerFlags,
   resolveMdCombination,
   resolveBsCombination,
   resolveTradeDisplayName,

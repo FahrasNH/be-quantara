@@ -117,7 +117,7 @@ module.exports = function createMetaSelectorRouter(wssOrRef = null) {
       // Parse available strategies from query param or fallback to common list
       const availableStrategies = strategies
         ? String(strategies).split(",").map(s => s.trim()).filter(Boolean)
-        : ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
+        : ["SMART_MONEY_CONCEPTS", "MEAN_REVERSION", "BREAKOUT_RETEST"];
 
       // Indicators can be passed as JSON body or query params; default to empty (engine will use defaults)
       const indicators = req.body?.indicators || {};

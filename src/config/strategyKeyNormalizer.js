@@ -25,7 +25,7 @@
 const STRATEGY_MIGRATION_MAP = Object.freeze({
   // Umbrella → primary engine
   ADAPTIVE_FUSION: "SMART_MONEY_CONCEPTS",
-  TREND_SURGE: "TREND_FOLLOWING",
+  TS: "TREND_SURGE",
   MEAN_DRIFT: "MEAN_REVERSION",
   BREAKOUT_STORM: "BREAKOUT_RETEST",
 
@@ -219,7 +219,7 @@ const STRATEGY_ABBREV = Object.freeze({
 /** Abbrev → engine (resolved via normalizeStrategyKey for legacy SAC/TM/MR/BR). */
 const ABBREV_TO_ENGINE = Object.freeze({
   AF: "SMART_MONEY_CONCEPTS",
-  TS: "TREND_FOLLOWING",
+  TS: "TREND_SURGE",
   MD: "MEAN_REVERSION",
   BS: "BREAKOUT_RETEST",
   GA: "GROK_AI_TRADING",
@@ -237,7 +237,40 @@ function abbrevToEngine(abbrev) {
   return mapped ? normalizeStrategyKey(mapped) : raw;
 }
 
+function isRetiredTrendKey(key) {
+  const canonical = normalizeStrategyKey(String(key || "").trim().toUpperCase().replace(/[ -]+/g, "_"));
+  return ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
+    "DOW_THEORY", "VOLUME_PROFILE", "AMT", "MS", "VP"].includes(canonical);
+}
+
+function isTrendPortfolio(key) {
+  return normalizeStrategyKey(String(key || "").trim().toUpperCase()) === "TREND_SURGE";
+}
+
+function savedTrendOnly(bot) {
+  if (!bot) return false;
+  const keys = Array.isArray(bot.strategyGroup) && bot.strategyGroup.length
+    ? bot.strategyGroup : [bot.strategyKey];
+  return keys.every(key => isRetiredTrendKey(key) || isTrendPortfolio(key));
+}
+
+function assertBotStrategySupported(key) {
+  if (isRetiredTrendKey(key) || isTrendPortfolio(key)) {
+    const retired = isRetiredTrendKey(key);
+    const message = retired
+      ? "Strategi lama Trend Surge sudah dihapus. Pilih strategi baru sebelum menjalankan bot."
+      : "Trend Surge P4-55 tersedia di Backtest. Bot belum mendukung satu portofolio spot dan perpetual.";
+    throw Object.assign(new Error(message), {
+      code: retired ? "STRATEGY_RETIRED" : "STRATEGY_BACKTEST_ONLY", statusCode: 400,
+    });
+  }
+}
+
 module.exports = {
+  isTrendPortfolio,
+  assertBotStrategySupported,
+  savedTrendOnly,
+  isRetiredTrendKey,
   STRATEGY_MIGRATION_MAP,
   GEN1_STRATEGY_LITERALS,
   DEPRECATED_STRATEGY_ABBREVS,
