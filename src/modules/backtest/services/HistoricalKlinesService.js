@@ -83,14 +83,8 @@ function normalizeBatch(batch) {
     }));
 }
 
-function findMissingSpotRanges(candles, startMs, endMs, timeframe) {
-  const tfMs = CANDLE_INTERVAL_MS[String(timeframe || "").toLowerCase()];
-  if (!tfMs) throw new Error(`Unsupported timeframe: ${timeframe}`);
-  const start = Math.ceil(startMs / tfMs) * tfMs;
-  const last = Math.floor(endMs / tfMs) * tfMs;
-  const present = new Set((candles || []).map(c => c?.timestamp).filter(
-    ts => Number.isSafeInteger(ts) && ts >= start && ts <= last && ts % tfMs === 0
-  ));
+// The cache query includes both endpoints. Each missing run is [startMs, endMs).
+function findMissingCandleRanges(present, start, last, tfMs) {
   const missing = [];
   let gapStart = null;
   for (let ts = start; ts <= last; ts += tfMs) {
@@ -101,12 +95,12 @@ function findMissingSpotRanges(candles, startMs, endMs, timeframe) {
       gapStart = null;
     }
   }
-  if (gapStart != null) missing.push({ startMs: gapStart, endMs: last + 1 });
+  if (gapStart != null) missing.push({ startMs: gapStart, endMs: last + tfMs });
   return missing;
 }
 
-function isValidSpotCacheCandle(candle, timeframeMs, startMs, endMs) {
-  return Number.isSafeInteger(candle?.timestamp) &&
+function isRealCandle(candle, timeframeMs, startMs, endMs) {
+  return Number.isSafeInteger(candle?.timestamp) && !candle.filled &&
     candle.timestamp >= startMs && candle.timestamp <= endMs &&
     candle.timestamp % timeframeMs === 0 &&
     [candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite) &&
@@ -372,13 +366,17 @@ async function fetchPaginated(exchange, client, marketSymbol, timeframe, startMs
       if (!opts.historyParams) return client.fetchOHLCV(marketSymbol, timeframe, cursor, pageSize);
       // CCXT derives the upper timestamp from since + limit * interval. Keep
       // the final window aligned to a closed bar even at the live edge.
-      const limit = Math.min(pageSize, Math.floor((endMs - cursor) / tfMs) + 1);
-      return client.fetchOHLCV(marketSymbol, timeframe, cursor, limit, opts.historyParams);
+      const limit = Math.min(pageSize, Math.ceil((endMs - cursor) / tfMs));
+      const params = exchange === "binance"
+        ? { until: Math.min(endMs, cursor + limit * tfMs) - 1 }
+        : opts.historyParams;
+      return client.fetchOHLCV(marketSymbol, timeframe, cursor, limit, params);
     });
     let batch;
     try {
       batch = await readPage();
-      if (opts.historyParams && (!batch?.length || (pageSize > guardPageSize && batch[0][0] > cursor))) {
+      if (opts.historyParams && exchange !== "binance" &&
+          (!batch?.length || (pageSize > guardPageSize && batch[0][0] > cursor))) {
         // Re-read the same window before treating an empty page as end of history.
         pageSize = guardPageSize;
         batch = await readPage();
@@ -880,8 +878,7 @@ async function getDataSourceStatus(userId) {
   };
 }
 
-// Trend Surge reads spot BTC candles. Keep this client separate from the
-// existing perpetual client/cache so the legacy backtest venue is unaffected.
+// Spot and perpetual clients use different CCXT market types.
 async function createSpotSource(userId, exchangeType) {
   const exchange = String(exchangeType || await getConnectedExchange(userId) || "").toLowerCase();
   if (!SUPPORTED.has(exchange)) throw new Error("Pilih exchange yang mendukung data spot BTCUSDT.");
@@ -891,16 +888,26 @@ async function createSpotSource(userId, exchangeType) {
     if (!ctor) throw new Error(`Exchange "${exchange}" tidak didukung.`);
     clientCache.set(key, new ctor({ enableRateLimit: true, options: { defaultType: "spot" } }));
   }
-  const client = clientCache.get(key);
-  // Trend Surge consumes closed spot candles only. CCXT otherwise switches to
-  // /candles mid-run. Bitget counts the end bar there and drops the first bar
-  // of a full page. Keep both venues on their historical UTC candle APIs.
+  return createClosedCandleSource(exchange, clientCache.get(key), "spot");
+}
+
+// R3-A always uses the Binance linear contract, including when the user
+// selects Bitget or OKX spot. This path must never accept an 85% cache hit.
+function createBinancePerpetualSource() {
+  return createClosedCandleSource("binance", getPublicClient("binance"), "perpetual");
+}
+
+function createClosedCandleSource(exchange, client, market) {
+  // Keep Bitget and OKX on their historical UTC candle APIs. Binance uses
+  // the explicit per-page "until" in fetchPaginated.
   const historyParams = {
+    binance: {},
     bitget: { useHistoryEndpoint: true },
     okx: { type: "HistoryCandles" },
   }[exchange];
   return {
     exchange,
+    market,
     async read(symbol, timeframe, start, end, opts = {}) {
       const tfMs = CANDLE_INTERVAL_MS[String(timeframe).toLowerCase()];
       if (!tfMs) throw new Error(`Unsupported timeframe: ${timeframe}`);
@@ -909,11 +916,24 @@ async function createSpotSource(userId, exchangeType) {
       if (first > last) return [];
       // The generic candle_cache key has no market-type column. Use a spot-only
       // symbol suffix so it can never collide with this app's futures candles.
-      const cacheSymbol = String(symbol || "").replace(/[^A-Z0-9]/gi, "").toUpperCase() + ":SPOT";
+      const pair = symbol.split(":")[0].replace(/[^A-Z0-9]/gi, "").toUpperCase();
+      if (market === "perpetual" && symbol !== toMarketSymbol(pair)) {
+        throw new Error("Gunakan simbol kontrak linear USDT untuk data perpetual Binance.");
+      }
+      const cacheSymbol = market === "spot" ? pair + ":SPOT" : pair;
+      const expected = Math.floor((last - first) / tfMs) + 1;
       const cachedByTs = new Map();
-      const dbCandles = await loadFromDbCache(exchange, cacheSymbol, timeframe, first, last);
-      for (const candle of dbCandles || []) {
-        if (isValidSpotCacheCandle(candle, tfMs, first, last)) cachedByTs.set(candle.timestamp, candle);
+      function collect(rows) {
+        for (const candle of rows || []) {
+          if (isRealCandle(candle, tfMs, first, last)) cachedByTs.set(candle.timestamp, candle);
+        }
+      }
+      if (market === "perpetual") {
+        const pooled = BacktestCandleCache.tryGet(exchange, cacheSymbol, timeframe, first, last);
+        collect(pooled?.candles);
+      }
+      if (cachedByTs.size < expected) {
+        collect(await loadFromDbCache(exchange, cacheSymbol, timeframe, first, last));
       }
       const defaultPageSize = { binance: 1000, bitget: 200, okx: 300 }[exchange];
       // Bitget's historical-candle endpoint caps a single time range at 90d.
@@ -921,36 +941,49 @@ async function createSpotSource(userId, exchangeType) {
       const pageSize = exchange === "bitget" && tfMs
         ? Math.min(defaultPageSize, Math.max(1, Math.floor(90 * 86_400_000 / tfMs) - 1))
         : defaultPageSize;
-      const expected = Math.floor((last - first) / tfMs) + 1;
-      const missing = findMissingSpotRanges([...cachedByTs.values()], first, last, timeframe);
-      let downloaded = 0;
-      for (const range of missing) {
+      async function fetchMissing(range) {
         if (opts.abortSignal?.aborted) {
           const error = new Error("Backtest cancelled");
           error.code = "CANCELLED";
           throw error;
         }
-        const fetchKey = rangeFetchKey(exchange, symbol, timeframe, range.startMs, range.endMs);
+        const fetchKey = "closed:" + rangeFetchKey(exchange, symbol, timeframe, range.startMs, range.endMs);
         const rows = await coalesceRangeFetch(fetchKey, () =>
           fetchPaginated(exchange, client, symbol, timeframe, range.startMs, range.endMs, {
             ...opts,
-            onProgress: loaded => opts.onProgress?.(cachedByTs.size + downloaded + loaded, expected),
+            onProgress: loaded => opts.onProgress?.(cachedByTs.size + loaded, expected),
             pageSize,
             historyParams,
             throwOnError: true,
           })
         );
         const fresh = rows.filter(c =>
-          isValidSpotCacheCandle(c, tfMs, range.startMs, range.endMs - 1)
+          isRealCandle(c, tfMs, range.startMs, range.endMs - 1)
         );
         for (const candle of fresh) cachedByTs.set(candle.timestamp, candle);
-        downloaded += fresh.length;
         if (fresh.length) {
           // Await the upsert so the next backtest process can reuse this range.
           await db.cacheCandles(exchange, cacheSymbol, timeframe, fresh);
         }
+        return fresh.length;
+      }
+      const missing = findMissingCandleRanges(cachedByTs, first, last, tfMs);
+      for (const range of missing) {
+        const received = await fetchMissing(range);
+        if (received * tfMs === range.endMs - range.startMs) continue;
+        // Retry only the hours/days a successful page skipped. Empty spot
+        // intervals can be genuine halts, so don't loop over them again.
+        if (market === "perpetual" || (opts.retryPartial && received > 0)) {
+          const holes = findMissingCandleRanges(cachedByTs, range.startMs, range.endMs - tfMs, tfMs);
+          for (const hole of holes) await fetchMissing(hole);
+        }
       }
       const result = [...cachedByTs.values()].sort((a, b) => a.timestamp - b.timestamp);
+      if (market === "perpetual") {
+        // Keep the cache real-only. Sparse-gap limits apply to the entire
+        // simulation window, not to individual pages or chunks.
+        BacktestCandleCache.merge(exchange, cacheSymbol, timeframe, result);
+      }
       opts.onProgress?.(result.length, expected);
       return result;
     },
@@ -968,6 +1001,7 @@ function _clearCaches() {
 module.exports = {
   fetchHistoricalKlines,
   createSpotSource,
+  createBinancePerpetualSource,
   getDataSourceStatus,
   getPublicClient,
   dedupeAndValidate,

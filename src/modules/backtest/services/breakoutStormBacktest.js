@@ -1,12 +1,11 @@
 "use strict";
 
-const { PROFILE, HOUR, DAY, simulateBreakoutStorm } = require("../../../core/strategy-engine/ts/breakoutStorm");
+const { PROFILE, HOUR, DAY, validateBars, simulateBreakoutStorm } = require("../../../core/strategy-engine/ts/breakoutStorm");
 const history = require("./HistoricalKlinesService");
 const { withExchangeGate } = require("../../../infrastructure/exchange/exchangeRateGate");
 
 const iso = timestamp => new Date(timestamp).toISOString();
 const KEY = PROFILE.name;
-const PERPETUAL_EXCHANGE = "binance";
 const ALLOWED_PARAMETERS = new Set(["capital", "profileId", "selectedComponents", "strategyDisplayName"]);
 
 function validateBreakoutStormRequest(opts = {}) {
@@ -31,7 +30,7 @@ function validateBreakoutStormRequest(opts = {}) {
 function dateRange(opts = {}) {
   const range = history.periodToRange(opts.periodId, opts.customStart, opts.customEnd);
   const from = Math.ceil((range?.startMs ?? NaN) / DAY) * DAY;
-  const until = Math.floor(((range?.endMs ?? NaN) + 1) / DAY) * DAY;
+  const until = Math.floor(Math.min((range?.endMs ?? NaN) + 1, Date.now()) / DAY) * DAY;
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(until) ||
       from < history.MIN_HISTORICAL_MS || from >= until) {
     throw new Error("Rentang backtest Breakout Storm harus memiliki minimal satu candle harian tertutup mulai 1 Januari 2020.");
@@ -45,46 +44,29 @@ function assertNotCancelled(job) {
   }
 }
 
-async function readSpotRange(source, timeframe, start, end, job, label) {
+async function readRange(source, timeframe, start, end, job, label) {
+  const perpetual = source.market === "perpetual";
+  const symbol = perpetual ? "BTC/USDT:USDT" : "BTC/USDT";
   const step = timeframe === "1d" ? DAY : HOUR;
   const rows = [];
-  const chunkBars = timeframe === "1d" ? 4_000 : 20_000;
+  const chunkBars = Math.min(timeframe === "1d" ? 4_000 : 20_000, Math.max(1, Math.floor(history.MAX_BARS)));
   const chunkMs = chunkBars * step;
+  const [base, weight] = perpetual ? [72, 17] : timeframe === "1d" ? [0, 10] : [10, 62];
   for (let cursor = start; cursor < end; cursor += chunkMs) {
     assertNotCancelled(job);
     const next = Math.min(cursor + chunkMs, end);
-    const candles = await source.read("BTC/USDT", timeframe, cursor, next - 1, {
+    const candles = await source.read(symbol, timeframe, cursor, next - 1, {
       abortSignal: job?.abortController?.signal,
+      retryPartial: true,
       onProgress: (loaded, total) => {
         if (!total) return;
-        const pct = Math.min(90, Math.floor(80 * (cursor - start + loaded * step) / (end - start)));
-        job?.progress?.({ phase: "fetch", pct, message: `Breakout Storm · ${source.exchange} spot ${timeframe} · ${label}` });
+        const pct = base + Math.floor(weight * (cursor - start + loaded * step) / (end - start));
+        job?.progress?.({ phase: "fetch", pct, message: `Breakout Storm · ${source.exchange} ${source.market || "spot"} ${timeframe} · ${label}` });
       },
     });
     rows.push(...candles.filter(item => item.timestamp >= cursor && item.timestamp < next));
   }
   return rows.sort((a, b) => a.timestamp - b.timestamp);
-}
-
-async function readPerpetualRange(userId, exchange, from, until, job) {
-  assertNotCancelled(job);
-  job?.progress?.({ phase: "fetch", pct: 72, message: `Breakout Storm · ${exchange} perpetual 1h` });
-  const payload = await history.fetchHistoricalKlines(userId, {
-    symbol: "BTCUSDT",
-    timeframe: "1h",
-    start: iso(from),
-    end: iso(until - 1),
-    allowClamp: true,
-    exchangeType: exchange,
-    abortSignal: job?.abortController?.signal,
-    onProgress: (loaded, total) => {
-      if (!total) return;
-      job?.progress?.({ phase: "fetch", pct: Math.min(89, 72 + Math.floor(17 * loaded / total)),
-        message: `Breakout Storm · ${exchange} perpetual 1h · ${loaded}/${total}` });
-    },
-  });
-  if (!payload?.candles?.length) throw new Error(`Data perpetual BTCUSDT 1h ${exchange} kosong.`);
-  return payload;
 }
 
 async function readFundingHistory(exchange, start, end, perpCandles, job) {
@@ -116,8 +98,12 @@ async function readFundingHistory(exchange, start, end, perpCandles, job) {
       const fundingRate = Number(row.fundingRate ?? row.rate);
       if (!Number.isSafeInteger(timestamp) || timestamp < start || timestamp >= end || !Number.isFinite(fundingRate)) continue;
       const candle = perpByHour.get(Math.floor(timestamp / HOUR) * HOUR);
-      const markPrice = Number(row.markPrice) > 0 ? Number(row.markPrice) : Number(candle?.open);
-      if (!(markPrice > 0)) continue;
+      // CCXT keeps Binance's reported mark price in the raw funding event.
+      const mark = Number(row.markPrice ?? row.info?.markPrice);
+      const markPrice = Number.isFinite(mark) && mark > 0 ? mark : Number(candle?.open);
+      if (!Number.isFinite(markPrice) || markPrice <= 0) {
+        throw new Error(`Harga funding ${exchange} BTCUSDT tidak tersedia pada ${iso(timestamp)}.`);
+      }
       eventsByTime.set(timestamp, { timestamp, fundingRate, markPrice });
       latest = Math.max(latest, timestamp);
     }
@@ -130,7 +116,7 @@ async function readFundingHistory(exchange, start, end, perpCandles, job) {
   return events;
 }
 
-function buildReport(result, { capital, from, until, exchange, dataInfo, enableFees, enableSlippage }) {
+function buildReport(result, { from, until, exchange, dataInfo, enableFees, enableSlippage }) {
   const trades = result.trades.map(item => ({
     date: iso(item.entryTime),
     openTime: iso(item.entryTime),
@@ -214,42 +200,49 @@ async function runBreakoutStormJob(job, userId, opts = {}, injectedSource) {
 
   const dailyStart = from - 400 * DAY;
   const dailyEnd = until;
-  const daily = await readSpotRange(source, "1d", dailyStart, dailyEnd, job, "warm-up + simulasi");
-  const spotHours = await readSpotRange(source, "1h", from, until, job, "simulasi");
+  const daily = await readRange(source, "1d", dailyStart, dailyEnd, job, "warm-up + simulasi");
+  const spotHours = await readRange(source, "1h", from, until, job, "simulasi");
   // R3 uses Binance BTCUSDT perpetuals for short fills and funding on every
   // spot venue. Keeping this leg fixed makes Bitget/OKX spot comparisons use
   // the same short contract and carry series as the research.
-  const perpPayload = await readPerpetualRange(userId, PERPETUAL_EXCHANGE, from, until, job);
-  const perpHours = perpPayload.candles;
+  const contract = history.createBinancePerpetualSource();
+  const perpHours = await readRange(contract, "1h", from, until, job, "simulasi");
+  // Fail before funding if a re-fetch still leaves an unsafe gap. Only the
+  // simulator may synthesize a small gap, never the cache or funding prices.
+  if (perpHours.length < (until - from) / HOUR) {
+    validateBars(perpHours, HOUR, from, until, "perpetual 1h", { fillSparseGaps: true });
+  }
   const funding = enableFees
-    ? await readFundingHistory(PERPETUAL_EXCHANGE, from, until, perpHours, job)
+    ? await readFundingHistory(contract.exchange, from, until, perpHours, job)
     : [];
   assertNotCancelled(job);
 
-  const dataInfo = {
-    "1d": {
-      bars: daily.filter(item => item.timestamp >= from && !item.filled).length,
-      warmup: daily.filter(item => item.timestamp < from && !item.filled).length,
-      missing: 0,
-    },
-    "1h": {
-      bars: spotHours.filter(item => !item.filled).length,
-      warmup: 0,
-      missing: Number(perpPayload.gapsFilled || 0),
-      spotBars: spotHours.filter(item => !item.filled).length,
-      perpetualBars: perpPayload.realBars ?? perpHours.length,
-      fundingEvents: funding.length,
-      perpetualExchange: PERPETUAL_EXCHANGE,
-    },
-  };
   job.progress({ phase: "compute", pct: 92, message: "Breakout Storm · R3-A · Daily signals + adaptive ATR" });
   const result = simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, {
     from, until, capital, enableFees, enableSlippage,
   });
-  dataInfo["1d"].syntheticBars = result.dataQuality.dailySyntheticBars;
-  dataInfo["1h"].spotSyntheticBars = result.dataQuality.spotHourlySyntheticBars;
-  dataInfo["1h"].perpetualSyntheticBars = result.dataQuality.perpetualHourlySyntheticBars;
-  const report = buildReport(result, { capital, from, until, exchange, dataInfo, enableFees, enableSlippage });
+  const { dailySyntheticBars, spotHourlySyntheticBars, perpetualHourlySyntheticBars } = result.dataQuality;
+  const spotBars = spotHours.filter(item => !item.filled).length;
+  const dataInfo = {
+    "1d": {
+      bars: daily.filter(item => item.timestamp >= from && !item.filled).length,
+      warmup: daily.filter(item => item.timestamp < from && !item.filled).length,
+      missing: dailySyntheticBars,
+      syntheticBars: dailySyntheticBars,
+    },
+    "1h": {
+      bars: spotBars,
+      warmup: 0,
+      missing: spotHourlySyntheticBars + perpetualHourlySyntheticBars,
+      spotBars,
+      spotSyntheticBars: spotHourlySyntheticBars,
+      perpetualBars: perpHours.length,
+      perpetualSyntheticBars: perpetualHourlySyntheticBars,
+      fundingEvents: funding.length,
+      perpetualExchange: contract.exchange,
+    },
+  };
+  const report = buildReport(result, { from, until, exchange, dataInfo, enableFees, enableSlippage });
   report.computeTimeMs = Date.now() - startTime;
   job.done(report);
   return report;
