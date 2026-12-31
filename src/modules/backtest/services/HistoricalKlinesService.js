@@ -315,8 +315,10 @@ async function fetchPaginated(exchange, client, marketSymbol, timeframe, startMs
 
   const byTs = new Map();
   let cursor = startMs;
-  const pageSize = opts.pageSize || PAGE_SIZE;
-  const maxIters = Math.ceil((endMs - startMs) / (tfMs * pageSize)) + 10;
+  let pageSize = opts.pageSize || PAGE_SIZE;
+  // Allow a smaller OKX page if an upstream limit clips the older rows.
+  const guardPageSize = opts.historyParams && exchange === "okx" ? Math.min(pageSize, 100) : pageSize;
+  const maxIters = Math.ceil((endMs - startMs) / (tfMs * guardPageSize)) + 10;
   let guard = 0;
 
   const totalEstimated = Math.ceil((endMs - startMs) / tfMs);
@@ -335,17 +337,25 @@ async function fetchPaginated(exchange, client, marketSymbol, timeframe, startMs
       e.code = "KLINES_FETCH_TIMEOUT";
       throw e;
     }
+    const readPage = () => withExchangeGate(exchange, () => {
+      if (!opts.historyParams) return client.fetchOHLCV(marketSymbol, timeframe, cursor, pageSize);
+      // CCXT derives the upper timestamp from since + limit * interval. Keep
+      // the final window aligned to a closed bar even at the live edge.
+      const limit = Math.min(pageSize, Math.floor((endMs - cursor) / tfMs) + 1);
+      return client.fetchOHLCV(marketSymbol, timeframe, cursor, limit, opts.historyParams);
+    });
     let batch;
     try {
-      batch = await withExchangeGate(exchange, () =>
-        client.fetchOHLCV(marketSymbol, timeframe, cursor, pageSize)
-      );
+      batch = await readPage();
+      if (opts.historyParams && (!batch?.length || (pageSize > guardPageSize && batch[0][0] > cursor))) {
+        // Re-read the same window before treating an empty page as end of history.
+        pageSize = guardPageSize;
+        batch = await readPage();
+      }
     } catch (e) {
       await sleep(500);
       try {
-        batch = await withExchangeGate(exchange, () =>
-          client.fetchOHLCV(marketSymbol, timeframe, cursor, pageSize)
-        );
+        batch = await readPage();
       } catch (retryError) {
         if (opts.throwOnError) throw retryError;
         break;
@@ -362,7 +372,7 @@ async function fetchPaginated(exchange, client, marketSymbol, timeframe, startMs
     }
 
     const lastTs = rows[rows.length - 1].timestamp;
-    if (!Number.isFinite(lastTs) || lastTs <= cursor) break;
+    if (!Number.isFinite(lastTs) || lastTs < cursor || (!opts.historyParams && lastTs === cursor)) break;
     cursor = lastTs + tfMs;
 
     if (onProgress) onProgress(byTs.size, totalEstimated);
@@ -851,18 +861,25 @@ async function createSpotSource(userId, exchangeType) {
     clientCache.set(key, new ctor({ enableRateLimit: true, options: { defaultType: "spot" } }));
   }
   const client = clientCache.get(key);
+  // Trend Surge consumes closed spot candles only. CCXT otherwise switches to
+  // /candles mid-run. Bitget counts the end bar there and drops the first bar
+  // of a full page. Keep both venues on their historical UTC candle APIs.
+  const historyParams = {
+    bitget: { useHistoryEndpoint: true },
+    okx: { type: "HistoryCandles" },
+  }[exchange];
   return {
     exchange,
     read(symbol, timeframe, start, end, opts = {}) {
       const tfMs = CANDLE_INTERVAL_MS[String(timeframe).toLowerCase()];
-      const defaultPageSize = { binance: 1000, bitget: 200, okx: 100 }[exchange];
+      const defaultPageSize = { binance: 1000, bitget: 200, okx: 300 }[exchange];
       // Bitget's historical-candle endpoint caps a single time range at 90d.
       // Leave one interval of headroom because its boundary rounding can add a bar.
       const pageSize = exchange === "bitget" && tfMs
         ? Math.min(defaultPageSize, Math.max(1, Math.floor(90 * 86_400_000 / tfMs) - 1))
         : defaultPageSize;
       return fetchPaginated(exchange, client, symbol, timeframe, start, end, {
-        ...opts, pageSize, throwOnError: true,
+        ...opts, pageSize, historyParams, throwOnError: true,
       });
     },
   };

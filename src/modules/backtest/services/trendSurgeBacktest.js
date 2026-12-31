@@ -1,11 +1,13 @@
 "use strict";
 
 const { PROFILE, M5, runTrendSurge } = require("../../../core/strategy-engine/ts/trendSurge");
+const { completeWeeks } = require("../../../core/strategy-engine/ts/btcP1Signals");
 const { _computeTripleStats } = require("./RealStrategyBacktestService");
 const history = require("./HistoricalKlinesService");
 
 const DAY = 86_400_000;
 const DAILY_WARMUP_DAYS = 400;
+const REGIME_DAYS = 200;
 const iso = ms => new Date(ms).toISOString();
 const KEY = PROFILE.name;
 
@@ -36,28 +38,75 @@ function dateRange(opts) {
   return { from, until };
 }
 
+// The regime for day D uses the 200 closed UTC candles ending on D-1.
+// Retry only missing runs on the same spot venue, including the warm-up.
+async function recoverDailyGaps(rows, source, start, end, requiredFrom, signal) {
+  const present = new Set(rows.filter(c => !c.filled).map(c => c.timestamp));
+  const recovered = [];
+  for (let t = start; t < end; t += DAY) {
+    if (present.has(t)) continue;
+    const gapStart = t;
+    while (t + DAY < end && !present.has(t + DAY)) t += DAY;
+    if (signal?.aborted) throw Object.assign(new Error("Backtest cancelled"), { code: "CANCELLED" });
+    const fresh = await source.read("BTC/USDT", "1d", gapStart, t + DAY - 1, { abortSignal: signal });
+    for (const bar of fresh) {
+      if (bar.filled || bar.timestamp < gapStart || bar.timestamp > t || present.has(bar.timestamp)) continue;
+      present.add(bar.timestamp);
+      recovered.push(bar);
+    }
+    // Older warm-up days are optional if 50 complete weeks remain.
+    for (let day = Math.max(gapStart, requiredFrom); day <= t; day += DAY) {
+      if (!present.has(day)) {
+        throw new Error("Candle spot BTC/USDT 1d " + (source.exchange || "exchange terpilih") +
+          " tanggal " + iso(day).slice(0, 10) + " UTC tetap tidak tersedia setelah pengambilan ulang. " +
+          "Trend Surge membutuhkan " + REGIME_DAYS + " hari berurutan sebelum setiap hari simulasi.");
+      }
+    }
+  }
+  return recovered.length ? rows.concat(recovered).sort((a, b) => a.timestamp - b.timestamp) : rows;
+}
+
 async function loadInputs(source, from, until, job) {
   const dataInfo = {}, inputs = {};
   const signal = job.abortController?.signal;
-  for (const [key, tf, start] of [
+  const exchange = source.exchange || "exchange terpilih";
+  const ranges = [
     // P4 needs 200 daily bars for its regime features and 50 closed weeks for
     // Swing signals. Avoid asking spot APIs for unrelated history back to 2017.
     ["daily", "1d", from - DAILY_WARMUP_DAYS * DAY],
     ["h4", "4h", from - 365 * DAY],
     ["m15", "15m", from - 90 * DAY],
     ["bars", "5m", from],
-  ]) {
+  ].map(([key, tf, start]) => {
     const step = history.CANDLE_INTERVAL_MS[tf];
     const begin = Math.floor(start / step) * step;
     const end = Math.floor(until / step) * step;
+    return { key, tf, step, begin, end };
+  });
+  const total = ranges.reduce((n, r) => n + (r.end - r.begin) / r.step, 0);
+  let processed = 0;
+  let lastPct = -1;
+  for (const { key, tf, step, begin, end } of ranges) {
     const candles = [];
     // Cap each temporary pagination map. Never silently shorten a requested window.
     const chunkSize = Math.min(history.MAX_BARS, 40_000) * step;
     for (let cursor = begin; cursor < end; cursor += chunkSize) {
       if (job.aborted || signal?.aborted) throw Object.assign(new Error("Backtest cancelled"), { code: "CANCELLED" });
       const next = Math.min(cursor + chunkSize, end);
-      job.progress({ phase: "fetch", message: "Trend Surge · BTC/USDT spot " + tf + " · " + iso(cursor).slice(0, 10) });
-      const rows = await source.read("BTC/USDT", tf, cursor, next - 1, { abortSignal: signal });
+      // Report progress across chunks without logging every API page.
+      const onProgress = loaded => {
+        const pct = Math.floor(95 * (processed + loaded) / total);
+        if (loaded && pct === lastPct) return;
+        lastPct = pct;
+        job.progress({ phase: "fetch", pct, message: "Trend Surge · " + exchange +
+          " · BTC/USDT spot " + tf + " · " + (candles.length + loaded) + "/" + (end - begin) / step });
+      };
+      onProgress(0);
+      let rows = await source.read("BTC/USDT", tf, cursor, next - 1, { abortSignal: signal, onProgress });
+      if (tf === "1d") {
+        const required = Math.floor(from / DAY) * DAY - REGIME_DAYS * DAY;
+        rows = await recoverDailyGaps(rows, source, cursor, next, required, signal);
+      }
       for (const { timestamp, open, high, low, close, volume, filled } of rows) {
         if (timestamp < cursor || timestamp >= next || timestamp % step || filled) continue;
         if (![timestamp, open, high, low, close, volume].every(Number.isFinite) ||
@@ -67,6 +116,7 @@ async function loadInputs(source, from, until, job) {
         }
         candles.push({ timestamp, open, high, low, close, volume });
       }
+      processed += (next - cursor) / step;
     }
     const expected = (end - Math.floor(from / step) * step) / step;
     const actual = candles.filter(c => c.timestamp >= Math.floor(from / step) * step).length;
@@ -74,7 +124,6 @@ async function loadInputs(source, from, until, job) {
     const firstTs = candles[0]?.timestamp;
     const lastTs = candles.at(-1)?.timestamp;
     if (!candles.length || firstTs > from || lastTs + step !== end || missing > expected * 0.01) {
-      const exchange = source.exchange || "exchange terpilih";
       const first = Number.isFinite(firstTs) ? iso(firstTs) : "tidak ada";
       const last = Number.isFinite(lastTs) ? iso(lastTs) : "tidak ada";
       throw new Error(
@@ -82,7 +131,10 @@ async function loadInputs(source, from, until, job) {
         " candle pada rentang, " + missing + " gap; candle pertama " + first + ", terakhir " + last + "."
       );
     }
-    if (missing) job.progress({ phase: "warn", message: missing + " candle " + tf + " kosong, tanpa pengisian sintetis." });
+    if (tf === "1d" && completeWeeks(candles.filter(c => c.timestamp + DAY <= from)).length < 50) {
+      throw new Error("Data spot 1d " + exchange + " tidak mencakup 50 minggu lengkap sebelum awal backtest.");
+    }
+    if (missing) job.progress({ phase: "warn", pct: lastPct, message: missing + " candle " + tf + " kosong, tanpa pengisian sintetis." });
     inputs[key] = candles;
     dataInfo[tf] = { bars: actual, missing, warmup: candles.length - actual };
   }
@@ -131,7 +183,7 @@ async function runTrendSurgeJob(job, userId, opts, source) {
   const venue = source || await history.createSpotSource(userId, opts.exchangeType);
   const { inputs, dataInfo } = await loadInputs(venue, from, until, job);
   if (job.aborted || job.abortController?.signal.aborted) throw Object.assign(new Error("Backtest cancelled"), { code: "CANCELLED" });
-  job.progress({ phase: "compute", message: "Trend Surge · P4-55 · Spot + Intraday + Swing" });
+  job.progress({ phase: "compute", pct: 95, message: "Trend Surge · P4-55 · Spot + Intraday + Swing" });
   const options = { from, until, capital, enableFees, enableSlippage };
   const result = runTrendSurge(inputs, options);
   job.done({
