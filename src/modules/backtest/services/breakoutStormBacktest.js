@@ -72,8 +72,8 @@ async function readPerpetualRange(userId, exchange, from, until, job) {
   const payload = await history.fetchHistoricalKlines(userId, {
     symbol: "BTCUSDT",
     timeframe: "1h",
-    start: from,
-    end: until - 1,
+    start: iso(from),
+    end: iso(until - 1),
     allowClamp: true,
     exchangeType: exchange,
     abortSignal: job?.abortController?.signal,
