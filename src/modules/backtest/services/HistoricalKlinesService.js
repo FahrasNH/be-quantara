@@ -83,6 +83,37 @@ function normalizeBatch(batch) {
     }));
 }
 
+function findMissingSpotRanges(candles, startMs, endMs, timeframe) {
+  const tfMs = CANDLE_INTERVAL_MS[String(timeframe || "").toLowerCase()];
+  if (!tfMs) throw new Error(`Unsupported timeframe: ${timeframe}`);
+  const start = Math.ceil(startMs / tfMs) * tfMs;
+  const last = Math.floor(endMs / tfMs) * tfMs;
+  const present = new Set((candles || []).map(c => c?.timestamp).filter(
+    ts => Number.isSafeInteger(ts) && ts >= start && ts <= last && ts % tfMs === 0
+  ));
+  const missing = [];
+  let gapStart = null;
+  for (let ts = start; ts <= last; ts += tfMs) {
+    if (!present.has(ts)) {
+      if (gapStart == null) gapStart = ts;
+    } else if (gapStart != null) {
+      missing.push({ startMs: gapStart, endMs: ts });
+      gapStart = null;
+    }
+  }
+  if (gapStart != null) missing.push({ startMs: gapStart, endMs: last + 1 });
+  return missing;
+}
+
+function isValidSpotCacheCandle(candle, timeframeMs, startMs, endMs) {
+  return Number.isSafeInteger(candle?.timestamp) &&
+    candle.timestamp >= startMs && candle.timestamp <= endMs &&
+    candle.timestamp % timeframeMs === 0 &&
+    [candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite) &&
+    candle.low > 0 && candle.low <= Math.min(candle.open, candle.close) &&
+    candle.high >= Math.max(candle.open, candle.close) && candle.volume >= 0;
+}
+
 /**
  * Dedup + sort ascending; buang bar dengan OHLC invalid.
  */
@@ -870,17 +901,58 @@ async function createSpotSource(userId, exchangeType) {
   }[exchange];
   return {
     exchange,
-    read(symbol, timeframe, start, end, opts = {}) {
+    async read(symbol, timeframe, start, end, opts = {}) {
       const tfMs = CANDLE_INTERVAL_MS[String(timeframe).toLowerCase()];
+      if (!tfMs) throw new Error(`Unsupported timeframe: ${timeframe}`);
+      const first = Math.ceil(start / tfMs) * tfMs;
+      const last = Math.floor(end / tfMs) * tfMs;
+      if (first > last) return [];
+      // The generic candle_cache key has no market-type column. Use a spot-only
+      // symbol suffix so it can never collide with this app's futures candles.
+      const cacheSymbol = String(symbol || "").replace(/[^A-Z0-9]/gi, "").toUpperCase() + ":SPOT";
+      const cachedByTs = new Map();
+      const dbCandles = await loadFromDbCache(exchange, cacheSymbol, timeframe, first, last);
+      for (const candle of dbCandles || []) {
+        if (isValidSpotCacheCandle(candle, tfMs, first, last)) cachedByTs.set(candle.timestamp, candle);
+      }
       const defaultPageSize = { binance: 1000, bitget: 200, okx: 300 }[exchange];
       // Bitget's historical-candle endpoint caps a single time range at 90d.
       // Leave one interval of headroom because its boundary rounding can add a bar.
       const pageSize = exchange === "bitget" && tfMs
         ? Math.min(defaultPageSize, Math.max(1, Math.floor(90 * 86_400_000 / tfMs) - 1))
         : defaultPageSize;
-      return fetchPaginated(exchange, client, symbol, timeframe, start, end, {
-        ...opts, pageSize, historyParams, throwOnError: true,
-      });
+      const expected = Math.floor((last - first) / tfMs) + 1;
+      const missing = findMissingSpotRanges([...cachedByTs.values()], first, last, timeframe);
+      let downloaded = 0;
+      for (const range of missing) {
+        if (opts.abortSignal?.aborted) {
+          const error = new Error("Backtest cancelled");
+          error.code = "CANCELLED";
+          throw error;
+        }
+        const fetchKey = rangeFetchKey(exchange, symbol, timeframe, range.startMs, range.endMs);
+        const rows = await coalesceRangeFetch(fetchKey, () =>
+          fetchPaginated(exchange, client, symbol, timeframe, range.startMs, range.endMs, {
+            ...opts,
+            onProgress: loaded => opts.onProgress?.(cachedByTs.size + downloaded + loaded, expected),
+            pageSize,
+            historyParams,
+            throwOnError: true,
+          })
+        );
+        const fresh = rows.filter(c =>
+          isValidSpotCacheCandle(c, tfMs, range.startMs, range.endMs - 1)
+        );
+        for (const candle of fresh) cachedByTs.set(candle.timestamp, candle);
+        downloaded += fresh.length;
+        if (fresh.length) {
+          // Await the upsert so the next backtest process can reuse this range.
+          await db.cacheCandles(exchange, cacheSymbol, timeframe, fresh);
+        }
+      }
+      const result = [...cachedByTs.values()].sort((a, b) => a.timestamp - b.timestamp);
+      opts.onProgress?.(result.length, expected);
+      return result;
     },
   };
 }

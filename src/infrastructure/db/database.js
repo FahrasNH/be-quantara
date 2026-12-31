@@ -1329,7 +1329,11 @@ const DB_BACKTEST_KLINES_TTL = Number(process.env.BACKTEST_KLINES_DB_TTL_SEC) ||
 /** Fire-and-forget best-effort — batch upsert via UNNEST (no long-held client). */
 async function cacheCandles(exchange, symbol, interval, candles) {
   if (!candles || candles.length === 0) return;
-  const BATCH = 200;
+  // Keep large historical cache fills to a few hundred upsert round-trips.
+  const requestedBatch = Number(process.env.BACKTEST_KLINES_CACHE_BATCH_SIZE);
+  const BATCH = Number.isSafeInteger(requestedBatch)
+    ? Math.max(100, Math.min(5000, requestedBatch))
+    : 2000;
   try {
     for (let i = 0; i < candles.length; i += BATCH) {
       const slice = candles.slice(i, i + BATCH);
