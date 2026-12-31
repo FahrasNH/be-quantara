@@ -4,6 +4,8 @@ const PROFILE = require("../../../config/breakoutStormProfile");
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
+const MAX_SYNTHETIC_BAR_RATE = 0.005;
+const MAX_CONSECUTIVE_SYNTHETIC_BARS = 6;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
 function median(values) {
@@ -101,9 +103,12 @@ function buildDailySignals(daily) {
   return signal;
 }
 
-function validateBars(rows, step, start, until, name) {
+function validateBars(rows, step, start, until, name, options = {}) {
   if (!Array.isArray(rows) || !rows.length) throw new Error(`Data ${name} kosong.`);
   const byTimestamp = new Map();
+  const fillSparseGaps = options.fillSparseGaps === true;
+  const maxSyntheticBarRate = options.maxSyntheticBarRate ?? MAX_SYNTHETIC_BAR_RATE;
+  const maxConsecutiveSyntheticBars = options.maxConsecutiveSyntheticBars ?? MAX_CONSECUTIVE_SYNTHETIC_BARS;
   for (const bar of rows) {
     if (!bar || !Number.isSafeInteger(bar.timestamp) || bar.timestamp % step ||
         ![bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite) ||
@@ -117,18 +122,50 @@ function validateBars(rows, step, start, until, name) {
   const last = Math.floor((until - 1) / step) * step;
   const expected = Math.floor((last - first) / step) + 1;
   if (expected <= 0) throw new Error(`Rentang data ${name} tidak valid.`);
+  const complete = [];
+  let previous = null;
   let missing = 0;
   let firstMissing = null;
+  let consecutiveMissing = 0;
+  let maxConsecutiveMissing = 0;
   for (let timestamp = first; timestamp <= last; timestamp += step) {
-    if (!byTimestamp.has(timestamp)) {
+    let bar = byTimestamp.get(timestamp);
+    if (!bar) {
       missing++;
+      consecutiveMissing++;
+      maxConsecutiveMissing = Math.max(maxConsecutiveMissing, consecutiveMissing);
       if (firstMissing == null) firstMissing = timestamp;
+      if (fillSparseGaps && previous) {
+        const price = previous.close;
+        bar = {
+          timestamp,
+          date: new Date(timestamp).toISOString(),
+          open: price,
+          high: price,
+          low: price,
+          close: price,
+          volume: 0,
+          filled: true,
+        };
+      }
+    } else {
+      consecutiveMissing = 0;
+    }
+    if (bar) {
+      complete.push(bar);
+      previous = bar;
     }
   }
-  if (missing) {
-    throw new Error(`Data ${name} belum lengkap: ${missing}/${expected} candle hilang; gap pertama ${new Date(firstMissing).toISOString()}.`);
+  const maxSyntheticBars = Math.max(1, Math.floor(expected * maxSyntheticBarRate));
+  const sparseRepairAllowed = fillSparseGaps && complete.length === expected &&
+    missing <= maxSyntheticBars && maxConsecutiveMissing <= maxConsecutiveSyntheticBars;
+  if (missing && !sparseRepairAllowed) {
+    const limit = fillSparseGaps
+      ? `; pengisian dibatasi maksimal ${maxSyntheticBars} candle total dan ${maxConsecutiveSyntheticBars} candle berurutan`
+      : "";
+    throw new Error(`Data ${name} belum lengkap: ${missing}/${expected} candle hilang; gap pertama ${new Date(firstMissing).toISOString()}${limit}.`);
   }
-  return [...byTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
+  return complete;
 }
 
 function markEquity(high, low, timestamp, state) {
@@ -152,9 +189,14 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     throw new RangeError("Breakout Storm membutuhkan modal positif dan rentang UTC harian yang valid.");
   }
 
-  const dailyBars = validateBars(daily, DAY, from - 400 * DAY, until, "spot 1d");
-  const executableSpot = validateBars(spotHours, HOUR, from, until, "spot 1h");
-  const executablePerp = validateBars(perpHours, HOUR, from, until, "perpetual 1h");
+  // Exchanges can omit intervals without OHLCV. Rebuild only small sparse gaps
+  // as flat, zero-volume bars so time indexing stays aligned; larger gaps fail.
+  const dailyBars = validateBars(daily, DAY, from - 400 * DAY, until, "spot 1d", {
+    fillSparseGaps: true,
+    maxConsecutiveSyntheticBars: 1,
+  });
+  const executableSpot = validateBars(spotHours, HOUR, from, until, "spot 1h", { fillSparseGaps: true });
+  const executablePerp = validateBars(perpHours, HOUR, from, until, "perpetual 1h", { fillSparseGaps: true });
   const fundingEvents = (funding || [])
     .filter(item => Number.isSafeInteger(item.timestamp) && Number.isFinite(item.fundingRate))
     .filter(item => item.timestamp >= from && item.timestamp < until)
@@ -489,7 +531,12 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
   const grossLoss = Math.abs(trades.reduce((sum, trade) => sum + Math.min(0, trade.pnl), 0));
   stats.profitFactor = grossLoss ? (grossProfit / grossLoss).toFixed(2) : null;
   return { trades, equity, stats, finalCapital, maxDrawdown: state.maxDrawdown,
-    drawdownAt: state.drawdownAt, fundingEventsApplied, openPosition: state.position, exposureHours };
+    drawdownAt: state.drawdownAt, fundingEventsApplied, openPosition: state.position, exposureHours,
+    dataQuality: {
+      dailySyntheticBars: dailyBars.filter(bar => bar.filled).length,
+      spotHourlySyntheticBars: executableSpot.filter(bar => bar.filled).length,
+      perpetualHourlySyntheticBars: executablePerp.filter(bar => bar.filled).length,
+    } };
 }
 
 module.exports = { PROFILE, HOUR, DAY, buildDailySignals, validateBars, simulateBreakoutStorm };

@@ -228,15 +228,15 @@ async function runBreakoutStormJob(job, userId, opts = {}, injectedSource) {
 
   const dataInfo = {
     "1d": {
-      bars: daily.filter(item => item.timestamp >= from).length,
-      warmup: daily.filter(item => item.timestamp < from).length,
+      bars: daily.filter(item => item.timestamp >= from && !item.filled).length,
+      warmup: daily.filter(item => item.timestamp < from && !item.filled).length,
       missing: 0,
     },
     "1h": {
-      bars: spotHours.length,
+      bars: spotHours.filter(item => !item.filled).length,
       warmup: 0,
       missing: Number(perpPayload.gapsFilled || 0),
-      spotBars: spotHours.length,
+      spotBars: spotHours.filter(item => !item.filled).length,
       perpetualBars: perpPayload.realBars ?? perpHours.length,
       fundingEvents: funding.length,
       perpetualExchange: PERPETUAL_EXCHANGE,
@@ -246,6 +246,9 @@ async function runBreakoutStormJob(job, userId, opts = {}, injectedSource) {
   const result = simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, {
     from, until, capital, enableFees, enableSlippage,
   });
+  dataInfo["1d"].syntheticBars = result.dataQuality.dailySyntheticBars;
+  dataInfo["1h"].spotSyntheticBars = result.dataQuality.spotHourlySyntheticBars;
+  dataInfo["1h"].perpetualSyntheticBars = result.dataQuality.perpetualHourlySyntheticBars;
   const report = buildReport(result, { capital, from, until, exchange, dataInfo, enableFees, enableSlippage });
   report.computeTimeMs = Date.now() - startTime;
   job.done(report);
