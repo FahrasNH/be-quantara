@@ -369,6 +369,19 @@ async function runBacktestJob(job, userId, opts) {
     return runTrendSurgeJob(job, userId, { ...opts, exchangeType: exchangeTypeOverride });
   }
 
+  // BREAKOUT_RETEST is the VAULT tier key. Its backtest uses the isolated
+  // Breakout Storm R3-A portfolio profile; the existing live race implementation
+  // stays registered separately and is not changed by this dispatch.
+  if (["BREAKOUT_RETEST", "BREAKOUT_STORM", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"]
+    .includes(String(strategyKey || "").trim().toUpperCase())) {
+    const { runBreakoutStormJob, validateBreakoutStormRequest } = require("./breakoutStormBacktest");
+    const problem = validateBreakoutStormRequest({ ...opts, strategyKey: "BREAKOUT_RETEST", exchangeType: exchangeTypeOverride });
+    if (problem) throw new Error(problem);
+    job.status = "running";
+    assertHeapHeadroom(job);
+    return runBreakoutStormJob(job, userId, { ...opts, strategyKey: "BREAKOUT_RETEST", exchangeType: exchangeTypeOverride });
+  }
+
   let parameters = applyStrategyJobDefaults(strategyKey, parametersIn);
   parameters = await ensurePairTierOnParameters(parameters, {
     symbol: sym,

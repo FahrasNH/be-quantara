@@ -2,7 +2,7 @@
  * Trading Strategy Recap.pdf — SSOT for Konsep, Indicators, PDF trade types.
  * Keep in sync with fe-bot-trading/src/constants/strategyRecapCatalog.js
  *
- * `recapStatus`: implemented | partial | future
+ * `recapStatus`: implemented | partial | future | backtest-only
  * `runtimeTradeTypes`: what STRATEGY_SUPPORTED_TYPES actually allows (may drift from PDF — see recapNotes).
  */
 
@@ -109,15 +109,13 @@ const STRATEGY_RECAP_CATALOG = {
       "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
   },
   BREAKOUT_RETEST: {
-    pdfName: "Breakout Trading",
-    concept:
-      "Leave consolidation — breakout from range with volume confirmation; implementation adds retest gate.",
-    indicators: "Volume, ATR, Bollinger width, range high/low.",
-    pdfTradeType: "Scalping → Swing",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
+    pdfName: "Breakout Storm",
+    concept: "End-of-day BTC range breakout with volume confirmation, adaptive ATR risk, spot longs, and short entries only on confirmed bear breakdowns.",
+    indicators: "SMA 200, 20-day range, 10-day exit channel, relative volume, ATR 14 / prior 90-day ATR-percent median, and historical perpetual funding.",
+    pdfTradeType: "Swing",
+    runtimeTradeTypes: ["Swing"],
+    recapStatus: "backtest-only",
+    recapNotes: "R3-A paper/backtest profile. App execution uses 1h candles; this is not a direct reproduction of the minute-resolution 10-year research run and is not enabled for live orders.",
   },
   ICT_STYLE_TRADING: {
     pdfName: "ICT-style trading",

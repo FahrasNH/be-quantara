@@ -1,0 +1,495 @@
+"use strict";
+
+const PROFILE = require("../../../config/breakoutStormProfile");
+
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+
+function median(values) {
+  if (!values.length) return NaN;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function rollingMedianBefore(values, index, length) {
+  if (index < length) return NaN;
+  return median(values.slice(index - length, index));
+}
+
+function rollingExtremeBefore(values, index, length, max = false) {
+  if (index < length) return NaN;
+  const window = values.slice(index - length, index);
+  return max ? Math.max(...window) : Math.min(...window);
+}
+
+function mean(values, start, end) {
+  if (start < 0 || end >= values.length) return NaN;
+  let sum = 0;
+  for (let i = start; i <= end; i++) sum += values[i];
+  return sum / (end - start + 1);
+}
+
+/** Daily indicators use only information available at that candle's close. */
+function buildDailySignals(daily) {
+  const closes = daily.map(item => item.close);
+  const highs = daily.map(item => item.high);
+  const lows = daily.map(item => item.low);
+  const volumes = daily.map(item => item.volume);
+  const tr = [];
+  const atr = [];
+  const normalizedAtr = [];
+  const sma = [];
+  const signal = [];
+  const closePrefix = [0];
+  for (const close of closes) closePrefix.push(closePrefix.at(-1) + close);
+
+  for (let i = 0; i < daily.length; i++) {
+    const bar = daily[i];
+    const previousClose = i ? daily[i - 1].close : bar.close;
+    tr[i] = Math.max(bar.high - bar.low, Math.abs(bar.high - previousClose), Math.abs(bar.low - previousClose));
+    if (i === PROFILE.atrPeriod - 1) atr[i] = mean(tr, 0, i);
+    else if (i >= PROFILE.atrPeriod) atr[i] = ((atr[i - 1] * (PROFILE.atrPeriod - 1)) + tr[i]) / PROFILE.atrPeriod;
+    else atr[i] = NaN;
+
+    normalizedAtr[i] = Number.isFinite(atr[i]) && bar.close > 0 ? atr[i] / bar.close : NaN;
+    sma[i] = i >= PROFILE.regimeLookback - 1
+      ? (closePrefix[i + 1] - closePrefix[i + 1 - PROFILE.regimeLookback]) / PROFILE.regimeLookback
+      : NaN;
+
+    const resistance = rollingExtremeBefore(highs, i, PROFILE.breakoutLookback, true);
+    const support = rollingExtremeBefore(lows, i, PROFILE.breakoutLookback, false);
+    const exitFloor = rollingExtremeBefore(lows, i, PROFILE.exitLookback, false);
+    const exitCeiling = rollingExtremeBefore(highs, i, PROFILE.exitLookback, true);
+    const volumeMedian = rollingMedianBefore(volumes, i, 20);
+    const volumeRatio = volumeMedian > 0 ? bar.volume / volumeMedian : NaN;
+    const clv = bar.high > bar.low ? (bar.close - bar.low) / (bar.high - bar.low) : 0.5;
+    const trueRangeRatio = i >= 19 ? mean(tr, i - 4, i) / mean(tr, i - 19, i) : NaN;
+    const atrBaseline = rollingMedianBefore(normalizedAtr, i, PROFILE.ratioLookback);
+    const relativeAtr = atrBaseline > 0 ? normalizedAtr[i] / atrBaseline : NaN;
+    const atrMultiple = Number.isFinite(relativeAtr)
+      ? clamp(PROFILE.atrBaseMultiple * Math.sqrt(relativeAtr), PROFILE.atrMinMultiple, PROFILE.atrMaxMultiple)
+      : NaN;
+    const hasRegimeInputs = Number.isFinite(sma[i]) && i >= Math.max(90, PROFILE.regimeLookback - 1 + 20);
+    const bull = hasRegimeInputs && bar.close > sma[i] && bar.close > daily[i - 90].close && sma[i] > sma[i - 20];
+    const bear = hasRegimeInputs && bar.close < sma[i] && bar.close < daily[i - 90].close && sma[i] < sma[i - 20];
+
+    signal[i] = {
+      timestamp: bar.timestamp,
+      close: bar.close,
+      atr: atr[i],
+      atrMultiple,
+      relativeAtr,
+      resistance,
+      support,
+      volumeRatio,
+      clv,
+      regime: bull ? "Bull" : bear ? "Bear" : "Transition",
+      bull,
+      bear,
+      early: Number.isFinite(resistance) && Number.isFinite(atr[i]) && Number.isFinite(trueRangeRatio)
+        && bar.close > sma[i] && bar.high < resistance && bar.close >= resistance - atr[i]
+        && clv >= 0.60 && trueRangeRatio <= 1,
+      breakout: Number.isFinite(resistance) && bar.close > sma[i] && bar.close > resistance
+        && volumeRatio >= PROFILE.volumeRatioMin,
+      sell: Number.isFinite(exitFloor) && bar.close < exitFloor,
+      cover: Number.isFinite(exitCeiling) && bar.close > exitCeiling,
+      breakdown: bear && Number.isFinite(support) && bar.close < support,
+    };
+  }
+  return signal;
+}
+
+function validateBars(rows, step, start, until, name) {
+  if (!Array.isArray(rows) || !rows.length) throw new Error(`Data ${name} kosong.`);
+  const byTimestamp = new Map();
+  for (const bar of rows) {
+    if (!bar || !Number.isSafeInteger(bar.timestamp) || bar.timestamp % step ||
+        ![bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite) ||
+        bar.low <= 0 || bar.low > Math.min(bar.open, bar.close) ||
+        bar.high < Math.max(bar.open, bar.close) || bar.volume < 0) {
+      throw new Error(`Data ${name} mengandung candle tidak valid.`);
+    }
+    if (!bar.filled) byTimestamp.set(bar.timestamp, bar);
+  }
+  const first = Math.ceil(start / step) * step;
+  const last = Math.floor((until - 1) / step) * step;
+  const expected = Math.floor((last - first) / step) + 1;
+  if (expected <= 0) throw new Error(`Rentang data ${name} tidak valid.`);
+  let missing = 0;
+  let firstMissing = null;
+  for (let timestamp = first; timestamp <= last; timestamp += step) {
+    if (!byTimestamp.has(timestamp)) {
+      missing++;
+      if (firstMissing == null) firstMissing = timestamp;
+    }
+  }
+  if (missing) {
+    throw new Error(`Data ${name} belum lengkap: ${missing}/${expected} candle hilang; gap pertama ${new Date(firstMissing).toISOString()}.`);
+  }
+  return [...byTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
+function markEquity(high, low, timestamp, state) {
+  if (!(low > 0) || !Number.isFinite(high)) throw new RangeError("Ekuitas Breakout Storm tidak valid.");
+  // Research assumes the favorable intrabar extreme occurs first (high then
+  // low for long, low then high for short). Update the peak before measuring
+  // this bar's adverse extreme so intraday drawdown includes that path.
+  const peak = Math.max(state.peak, high);
+  const drawdown = Math.max(0, 1 - low / peak);
+  if (drawdown > state.maxDrawdown) {
+    state.maxDrawdown = drawdown;
+    state.drawdownAt = timestamp;
+  }
+  state.peak = peak;
+}
+
+function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options = {}) {
+  const { from, until, capital = 1000, enableFees = true, enableSlippage = true } = options;
+  if (!Number.isFinite(capital) || capital <= 0 || !Number.isSafeInteger(from) ||
+      !Number.isSafeInteger(until) || from >= until || from % DAY || until % DAY) {
+    throw new RangeError("Breakout Storm membutuhkan modal positif dan rentang UTC harian yang valid.");
+  }
+
+  const dailyBars = validateBars(daily, DAY, from - 400 * DAY, until, "spot 1d");
+  const executableSpot = validateBars(spotHours, HOUR, from, until, "spot 1h");
+  const executablePerp = validateBars(perpHours, HOUR, from, until, "perpetual 1h");
+  const fundingEvents = (funding || [])
+    .filter(item => Number.isSafeInteger(item.timestamp) && Number.isFinite(item.fundingRate))
+    .filter(item => item.timestamp >= from && item.timestamp < until)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  if (enableFees && !fundingEvents.length) throw new Error("Riwayat funding BTCUSDT tidak tersedia untuk rentang backtest ini.");
+
+  const signals = buildDailySignals(dailyBars);
+  const dailyIndex = new Map(dailyBars.map((bar, i) => [bar.timestamp, i]));
+  const spotByTime = new Map(executableSpot.map(bar => [bar.timestamp, bar]));
+  const perpByTime = new Map(executablePerp.map(bar => [bar.timestamp, bar]));
+  const fundingByTime = new Map();
+  const fundingAppliedAt = new Set();
+  for (const item of fundingEvents) {
+    const hour = Math.floor(item.timestamp / HOUR) * HOUR;
+    const rows = fundingByTime.get(hour) || [];
+    rows.push(item);
+    fundingByTime.set(hour, rows);
+  }
+
+  const spotFee = enableFees ? PROFILE.spotFee : 0;
+  const perpFee = enableFees ? PROFILE.perpFee : 0;
+  const entrySlip = enableSlippage ? PROFILE.entrySlippage : 0;
+  const exitSlip = enableSlippage ? PROFILE.exitSlippage : 0;
+  const state = { cash: capital, peak: capital, maxDrawdown: 0, drawdownAt: null, position: null };
+  const trades = [];
+  const equity = [{ timestamp: from, balance: capital, regime: "Transition" }];
+  let fundingEventsApplied = 0;
+  let exposureHours = 0;
+
+  const positionEquity = price => {
+    const position = state.position;
+    if (!position) return state.cash;
+    if (position.side === 1) return state.cash + position.qty * price;
+    return state.cash + position.qty * (position.entry - price);
+  };
+
+  function closePosition(quote, timestamp, reason) {
+    const position = state.position;
+    if (!position) return;
+    const exit = quote * (1 - position.side * exitSlip);
+    const fee = position.qty * exit * (position.side === 1 ? spotFee : perpFee);
+    const gross = position.legs.reduce((sum, leg) => sum + leg.qty * position.side * (exit - leg.price), 0);
+    const averageEntry = position.legs.reduce((sum, leg) => sum + leg.qty * leg.price, 0) / position.qty;
+    if (position.side === 1) state.cash += position.qty * exit - fee;
+    else state.cash += position.qty * (position.entry - exit) - fee;
+    const pnl = state.cash - position.before;
+    trades.push({
+      entryTime: position.entryTime,
+      decisionTime: position.decisionTime,
+      closedAt: timestamp,
+      entry: averageEntry,
+      initialEntry: position.entry,
+      exit,
+      stop: position.stop,
+      side: position.side,
+      qty: position.qty,
+      initialQty: position.initialQty,
+      addedQty: position.addedQty,
+      before: position.before,
+      gross,
+      fee: position.fees + fee,
+      funding: position.funding,
+      pnl,
+      balance: state.cash,
+      reason,
+      regime: position.regime,
+      volumeRatio: position.volumeRatio,
+      atr: position.atr,
+      atrRatio: position.atrRatio,
+      atrMultiple: position.atrMultiple,
+      riskBudget: position.riskBudget,
+      confirmed: position.confirmed,
+      instrument: position.side === 1 ? "spot" : "linear_perpetual",
+      fundingEvents: position.fundingEvents,
+    });
+    state.position = null;
+    markEquity(state.cash, state.cash, timestamp, state);
+  }
+
+  function applyFunding(hourTimestamp) {
+    for (const event of fundingByTime.get(hourTimestamp) || []) {
+      if (fundingAppliedAt.has(event.timestamp)) continue;
+      fundingAppliedAt.add(event.timestamp);
+      const position = state.position;
+      if (!enableFees || !position || position.side !== -1) continue;
+      // Positive funding is paid to a short; negative funding is a cost.
+      const flow = -position.side * position.qty * event.markPrice * event.fundingRate;
+      state.cash += flow;
+      position.funding += flow;
+      position.fundingEvents++;
+      fundingEventsApplied++;
+    }
+  }
+
+  function openLong(open, timestamp, signal, tag) {
+    const position = state.position;
+    const part = tag === "break" ? 1 : 0.5;
+    const entry = open * (1 + entrySlip);
+    if (tag === "probe" && entry >= signal.resistance) return;
+    const equityBefore = position ? positionEquity(open) : state.cash;
+    const stopFloor = position?.stop ?? 0.01;
+    const stop = Math.max(entry - signal.atrMultiple * signal.atr, stopFloor);
+    if (!(stop < entry)) return;
+    const unitRisk = entry * (1 + spotFee) - stop * (1 - exitSlip) * (1 - spotFee);
+    const allowedRisk = position
+      ? Math.min(part * signal.riskBudget * position.before,
+        Math.max(0, signal.riskBudget * position.before - position.riskNet))
+      : part * signal.riskBudget * equityBefore;
+    const currentNotional = position ? position.qty * open : 0;
+    const notionalRoom = position
+      ? Math.max(0, Math.min(PROFILE.maxNotional * equityBefore - currentNotional,
+        part * PROFILE.maxNotional * equityBefore))
+      : part * PROFILE.maxNotional * equityBefore;
+    const affordable = Math.max(0, state.cash / (entry * (1 + spotFee)));
+    const quantity = Math.floor(Math.min(allowedRisk / unitRisk, notionalRoom / entry, affordable) * 100_000) / 100_000;
+    if (quantity * entry < 10) return;
+
+    const entryFee = quantity * entry * spotFee;
+    state.cash -= quantity * entry * (1 + spotFee);
+    if (!position) {
+      state.position = {
+        side: 1,
+        tag,
+        entry,
+        stop,
+        qty: quantity,
+        initialQty: quantity,
+        addedQty: 0,
+        before: equityBefore,
+        entryTime: timestamp,
+        decisionTime: signal.timestamp,
+        level: signal.resistance,
+        atr: signal.atr,
+        atrRatio: signal.relativeAtr,
+        atrMultiple: signal.atrMultiple,
+        riskBudget: signal.riskBudget,
+        riskNet: quantity * unitRisk,
+        fees: entryFee,
+        funding: 0,
+        fundingEvents: 0,
+        bars: 0,
+        confirmed: tag !== "probe",
+        regime: signal.regime,
+        volumeRatio: signal.volumeRatio,
+        legs: [{ qty: quantity, price: entry }],
+      };
+    } else {
+      position.qty += quantity;
+      position.addedQty += quantity;
+      position.riskNet += quantity * unitRisk;
+      position.fees += entryFee;
+      position.stop = stop;
+      position.legs.push({ qty: quantity, price: entry });
+      position.addedAt = timestamp;
+      position.addedAtrMultiple = signal.atrMultiple;
+      position.confirmed = true;
+    }
+    markEquity(positionEquity(open), positionEquity(open), timestamp, state);
+  }
+
+  function openShort(open, timestamp, signal) {
+    const entry = open * (1 - entrySlip);
+    const stop = entry * (1 + signal.atrMultiple * signal.atr / signal.close);
+    const sizeStop = entry * (1 + signal.atrMultiple * signal.atr / signal.close);
+    const unitRisk = stop * (1 + exitSlip) * (1 + perpFee)
+      - entry * (1 - perpFee) + entry * PROFILE.fundingRiskBuffer;
+    const sizeUnitRisk = sizeStop * (1 + exitSlip) * (1 + perpFee)
+      - entry * (1 - perpFee) + entry * PROFILE.fundingRiskBuffer;
+    if (!(unitRisk > 0)) return;
+    const quantity = Math.floor(Math.min(
+      signal.riskBudget * state.cash / sizeUnitRisk,
+      PROFILE.maxNotional * state.cash / entry,
+    ) / 0.001) * 0.001;
+    if (quantity * entry < 100) return;
+    const entryFee = quantity * entry * perpFee;
+    state.cash -= entryFee;
+    state.position = {
+      side: -1,
+      tag: "short",
+      entry,
+      stop,
+      qty: quantity,
+      initialQty: quantity,
+      addedQty: 0,
+      before: state.cash + entryFee,
+      entryTime: timestamp,
+      decisionTime: signal.timestamp,
+      level: signal.support,
+      atr: signal.atr,
+      atrRatio: signal.relativeAtr,
+      atrMultiple: signal.atrMultiple,
+      riskBudget: signal.riskBudget,
+      riskNet: quantity * unitRisk,
+      fees: entryFee,
+      funding: 0,
+      fundingEvents: 0,
+      bars: 0,
+      confirmed: true,
+      regime: signal.regime,
+      volumeRatio: signal.volumeRatio,
+      legs: [{ qty: quantity, price: entry }],
+    };
+    markEquity(positionEquity(open), positionEquity(open), timestamp, state);
+  }
+
+  const lastHourly = executableSpot.at(-1)?.timestamp;
+  for (let day = from; day < until; day += DAY) {
+    const dayIndex = dailyIndex.get(day);
+    if (dayIndex == null || dayIndex === 0) throw new Error(`Data spot 1d hilang pada ${new Date(day).toISOString()}.`);
+    const dayBar = dailyBars[dayIndex];
+    const signal = { ...signals[dayIndex - 1] };
+    const firstSpotHour = spotByTime.get(day);
+    const firstPerpHour = perpByTime.get(day);
+    if (!firstSpotHour || !firstPerpHour) throw new Error(`Data eksekusi BTCUSDT hilang pada ${new Date(day).toISOString()}.`);
+
+    // Funding settles at the timestamp of the first hourly candle before the
+    // open-of-day stop/channel decision, matching the research event order.
+    applyFunding(day);
+    const wasOpenAtDayStart = !!state.position;
+    if (state.position?.side === 1) {
+      if (dayBar.open <= state.position.stop) closePosition(dayBar.open, day, "gap_stop");
+      else if (signal.sell) {
+        markEquity(positionEquity(dayBar.open), positionEquity(dayBar.open), day, state);
+        closePosition(dayBar.open, day, "10d_channel");
+      }
+      else if (!state.position.confirmed) {
+        if (signal.close > state.position.level && signal.volumeRatio >= PROFILE.volumeRatioMin) {
+          state.position.confirmed = true;
+          openLong(dayBar.open, day, { ...signal, riskBudget: PROFILE.riskPerPosition }, "add");
+        } else if (state.position.bars >= PROFILE.probeTimeoutDays) {
+          markEquity(positionEquity(dayBar.open), positionEquity(dayBar.open), day, state);
+          closePosition(dayBar.open, day, "probe_timeout");
+        }
+      }
+    } else if (state.position?.side === -1) {
+      const perpOpen = firstPerpHour.open;
+      if (perpOpen >= state.position.stop) closePosition(perpOpen, day, "gap_stop");
+      else if (signal.cover) {
+        markEquity(positionEquity(perpOpen), positionEquity(perpOpen), day, state);
+        closePosition(perpOpen, day, "10d_channel");
+      }
+    }
+    const closedAtOpen = wasOpenAtDayStart && !state.position;
+
+    if (!state.position && !closedAtOpen) {
+      const basicRisk = PROFILE.riskPerPosition;
+      if (signal.early || signal.breakout) {
+        openLong(dayBar.open, day, { ...signal, riskBudget: basicRisk }, signal.early ? "probe" : "break");
+      } else if (signal.breakdown && day >= Date.parse("2020-01-01T00:00:00.000Z")) {
+        openShort(firstPerpHour.open, day, { ...signal, riskBudget: basicRisk });
+      }
+    }
+
+    for (let hour = day; hour < day + DAY; hour += HOUR) {
+      const spotBar = spotByTime.get(hour);
+      const perpBar = perpByTime.get(hour);
+      if (!spotBar || !perpBar) throw new Error(`Data eksekusi BTCUSDT 1h hilang pada ${new Date(hour).toISOString()}.`);
+      if (hour !== day) applyFunding(hour);
+      const position = state.position;
+      if (!position) continue;
+      exposureHours++;
+      const bar = position.side === 1 ? spotBar : perpBar;
+      if (position.side === 1) {
+        if (bar.open <= position.stop) {
+          closePosition(bar.open, hour, "gap_stop");
+        } else if (bar.low <= position.stop) {
+          const exit = position.stop;
+          markEquity(positionEquity(bar.high), positionEquity(exit), hour, state);
+          closePosition(exit, hour + HOUR, "atr_stop");
+        } else {
+          markEquity(positionEquity(bar.high), positionEquity(bar.low), hour, state);
+        }
+      } else if (bar.open >= position.stop) {
+        closePosition(bar.open, hour, "gap_stop");
+      } else if (bar.high >= position.stop) {
+        const exit = position.stop;
+        markEquity(positionEquity(bar.low), positionEquity(exit), hour, state);
+        closePosition(exit, hour + HOUR, "atr_stop");
+      } else {
+        markEquity(positionEquity(bar.low), positionEquity(bar.high), hour, state);
+      }
+    }
+
+    if (state.position) {
+      const lastSpot = spotByTime.get(day + DAY - HOUR);
+      const lastPerp = perpByTime.get(day + DAY - HOUR);
+      const lastBar = state.position.side === 1 ? lastSpot : lastPerp;
+      state.position.bars++;
+      equity.push({
+        timestamp: day + DAY,
+        balance: positionEquity(lastBar.close),
+        regime: signal.regime,
+      });
+    } else {
+      equity.push({ timestamp: day + DAY, balance: state.cash, regime: signal.regime });
+    }
+    if (day + DAY >= until && state.position) {
+      const lastBar = state.position.side === 1 ? spotByTime.get(lastHourly) : perpByTime.get(lastHourly);
+      closePosition(lastBar.close, until, "period_end");
+      equity[equity.length - 1].balance = state.cash;
+    }
+  }
+
+  const finalCapital = state.cash;
+  const years = (until - from) / (365.25 * DAY);
+  const dailyReturns = equity.slice(1).map((row, i) => row.balance / equity[i].balance - 1);
+  const meanReturn = dailyReturns.reduce((sum, value) => sum + value, 0) / Math.max(1, dailyReturns.length);
+  const variance = dailyReturns.reduce((sum, value) => sum + (value - meanReturn) ** 2, 0)
+    / Math.max(1, dailyReturns.length - 1);
+  const standardDeviation = Math.sqrt(variance);
+  const stats = {
+    initialCapital: capital.toFixed(2),
+    finalCapital: finalCapital.toFixed(2),
+    realizedCapital: finalCapital.toFixed(2),
+    unrealizedPnl: "0.00",
+    totalReturn: ((finalCapital / capital - 1) * 100).toFixed(2),
+    cagr: years >= 1 ? ((Math.pow(finalCapital / capital, 1 / years) - 1) * 100).toFixed(2) : null,
+    maxDrawdown: (state.maxDrawdown * 100).toFixed(2),
+    drawdownAt: state.drawdownAt ? new Date(state.drawdownAt).toISOString() : null,
+    totalTrades: trades.length,
+    wins: trades.filter(trade => trade.pnl > 0).length,
+    losses: trades.filter(trade => trade.pnl <= 0).length,
+    winningTrades: trades.filter(trade => trade.pnl > 0).length,
+    losingTrades: trades.filter(trade => trade.pnl <= 0).length,
+    winRate: trades.length ? (100 * trades.filter(trade => trade.pnl > 0).length / trades.length).toFixed(2) : "0.00",
+    totalFees: trades.reduce((sum, trade) => sum + trade.fee, 0).toFixed(2),
+    totalFunding: trades.reduce((sum, trade) => sum + trade.funding, 0).toFixed(2),
+    sharpe: standardDeviation ? (Math.sqrt(365.25) * meanReturn / standardDeviation).toFixed(2) : "0.00",
+    exposurePct: (100 * exposureHours / ((until - from) / HOUR)).toFixed(2),
+  };
+  const grossProfit = trades.reduce((sum, trade) => sum + Math.max(0, trade.pnl), 0);
+  const grossLoss = Math.abs(trades.reduce((sum, trade) => sum + Math.min(0, trade.pnl), 0));
+  stats.profitFactor = grossLoss ? (grossProfit / grossLoss).toFixed(2) : null;
+  return { trades, equity, stats, finalCapital, maxDrawdown: state.maxDrawdown,
+    drawdownAt: state.drawdownAt, fundingEventsApplied, openPosition: state.position, exposureHours };
+}
+
+module.exports = { PROFILE, HOUR, DAY, buildDailySignals, validateBars, simulateBreakoutStorm };
