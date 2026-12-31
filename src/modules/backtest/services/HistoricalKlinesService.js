@@ -346,7 +346,8 @@ async function fetchPaginated(exchange, client, marketSymbol, timeframe, startMs
         batch = await withExchangeGate(exchange, () =>
           client.fetchOHLCV(marketSymbol, timeframe, cursor, pageSize)
         );
-      } catch {
+      } catch (retryError) {
+        if (opts.throwOnError) throw retryError;
         break;
       }
     }
@@ -853,8 +854,16 @@ async function createSpotSource(userId, exchangeType) {
   return {
     exchange,
     read(symbol, timeframe, start, end, opts = {}) {
-      const pageSize = { binance: 1000, bitget: 200, okx: 100 }[exchange];
-      return fetchPaginated(exchange, client, symbol, timeframe, start, end, { ...opts, pageSize });
+      const tfMs = CANDLE_INTERVAL_MS[String(timeframe).toLowerCase()];
+      const defaultPageSize = { binance: 1000, bitget: 200, okx: 100 }[exchange];
+      // Bitget's historical-candle endpoint caps a single time range at 90d.
+      // Leave one interval of headroom because its boundary rounding can add a bar.
+      const pageSize = exchange === "bitget" && tfMs
+        ? Math.min(defaultPageSize, Math.max(1, Math.floor(90 * 86_400_000 / tfMs) - 1))
+        : defaultPageSize;
+      return fetchPaginated(exchange, client, symbol, timeframe, start, end, {
+        ...opts, pageSize, throwOnError: true,
+      });
     },
   };
 }

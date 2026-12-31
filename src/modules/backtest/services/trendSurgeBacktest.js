@@ -5,6 +5,7 @@ const { _computeTripleStats } = require("./RealStrategyBacktestService");
 const history = require("./HistoricalKlinesService");
 
 const DAY = 86_400_000;
+const DAILY_WARMUP_DAYS = 400;
 const iso = ms => new Date(ms).toISOString();
 const KEY = PROFILE.name;
 
@@ -39,7 +40,9 @@ async function loadInputs(source, from, until, job) {
   const dataInfo = {}, inputs = {};
   const signal = job.abortController?.signal;
   for (const [key, tf, start] of [
-    ["daily", "1d", Date.UTC(2017, 0, 1)],
+    // P4 needs 200 daily bars for its regime features and 50 closed weeks for
+    // Swing signals. Avoid asking spot APIs for unrelated history back to 2017.
+    ["daily", "1d", from - DAILY_WARMUP_DAYS * DAY],
     ["h4", "4h", from - 365 * DAY],
     ["m15", "15m", from - 90 * DAY],
     ["bars", "5m", from],
@@ -68,9 +71,16 @@ async function loadInputs(source, from, until, job) {
     const expected = (end - Math.floor(from / step) * step) / step;
     const actual = candles.filter(c => c.timestamp >= Math.floor(from / step) * step).length;
     const missing = expected - actual;
-    if (!candles.length || candles[0].timestamp > from || candles.at(-1).timestamp + step !== end ||
-        missing > expected * 0.01) {
-      throw new Error("Data spot " + tf + " tidak mencakup periode Trend Surge. Coba rentang atau exchange lain.");
+    const firstTs = candles[0]?.timestamp;
+    const lastTs = candles.at(-1)?.timestamp;
+    if (!candles.length || firstTs > from || lastTs + step !== end || missing > expected * 0.01) {
+      const exchange = source.exchange || "exchange terpilih";
+      const first = Number.isFinite(firstTs) ? iso(firstTs) : "tidak ada";
+      const last = Number.isFinite(lastTs) ? iso(lastTs) : "tidak ada";
+      throw new Error(
+        "Data spot " + tf + " dari " + exchange + " tidak lengkap: " + actual + "/" + expected +
+        " candle pada rentang, " + missing + " gap; candle pertama " + first + ", terakhir " + last + "."
+      );
     }
     if (missing) job.progress({ phase: "warn", message: missing + " candle " + tf + " kosong, tanpa pengisian sintetis." });
     inputs[key] = candles;
