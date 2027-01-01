@@ -317,6 +317,8 @@ module.exports = function createBacktestRouter(context) {
       customStart,
       customEnd,
       autoListing,
+      exchangeType,
+      exchange_type: exchangeTypeSnake,
     } = req.query;
 
     const result = await HistoricalKlinesService.fetchHistoricalKlines(req.userId, {
@@ -328,6 +330,7 @@ module.exports = function createBacktestRouter(context) {
       customStart,
       customEnd,
       autoListing: autoListing === "1" || autoListing === "true",
+      exchangeType: exchangeType || exchangeTypeSnake,
     });
 
     res.json({
