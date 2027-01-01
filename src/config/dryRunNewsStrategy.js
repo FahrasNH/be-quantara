@@ -3,9 +3,9 @@
 /**
  * Dry-run execution policy.
  *
- * Dry-run normally runs the full component pool for observation. Keep this
- * policy in one small module so every ingress path (route, resume, coordinator,
- * and engine) agrees on the same strategy list.
+ * Tier entitlement determines the dry-run strategy list. This module validates
+ * and normalizes the list passed by the route, resume flow, and coordinator;
+ * it must never replace an empty or invalid list with a global strategy pool.
  */
 
 const { getAllDryRunComponentPool } = require("./strategies");
@@ -48,8 +48,8 @@ function resolveDryRunStrategies(strategies, dryRun, symbol) {
   }
   const selected = list.map(key => normalizeStrategyKey(String(key).trim().toUpperCase()));
   const valid = selected.filter(key => DRY_RUN_COMPONENT_STRATEGIES.includes(key));
-  if (selected.length && !valid.length && selected.some(isRetiredStrategy)) return [];
-  return forSymbol(valid.length ? [...new Set(valid)] : DRY_RUN_COMPONENT_STRATEGIES.slice(), symbol);
+  if (selected.some(isRetiredStrategy) && !valid.length) return [];
+  return forSymbol([...new Set(valid)], symbol);
 }
 
 function isDryRunNewsStrategy(strategyKey) {

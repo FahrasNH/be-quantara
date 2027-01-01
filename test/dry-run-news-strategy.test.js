@@ -3,7 +3,6 @@
 const assert = require("assert");
 const {
   DRY_RUN_NEWS_STRATEGY_KEY,
-  DRY_RUN_COMPONENT_STRATEGIES,
   isDryRunMode,
   resolveRuntimeStrategyKey,
   resolveDryRunStrategies,
@@ -20,7 +19,7 @@ assert.strictEqual(resolveRuntimeStrategyKey(DRY_RUN_NEWS_STRATEGY_KEY, true), D
 assert.strictEqual(resolveRuntimeStrategyKey("WYCKOFF", false), "WYCKOFF");
 assert.deepStrictEqual(
   resolveDryRunStrategies([], true),
-  DRY_RUN_COMPONENT_STRATEGIES,
+  [],
 );
 assert.deepStrictEqual(
   resolveDryRunStrategies(["SMART_MONEY_CONCEPTS", "WYCKOFF"], true),
@@ -40,13 +39,13 @@ assert.strictEqual(strategyRegistry.validate(DRY_RUN_NEWS_STRATEGY_KEY).valid, t
 const coordinator = new MultiStrategyCoordinator({
   userId: "policy-test",
   symbol: "BTCUSDT",
-  strategies: [],
+  strategies: ["SMART_MONEY_CONCEPTS", "WYCKOFF"],
   totalCapital: 100,
   dryRun: true,
   engineFactory: () => ({}),
 });
-assert.deepStrictEqual(coordinator.strategies, DRY_RUN_COMPONENT_STRATEGIES);
-assert.strictEqual(coordinator.capitalPerStrategy, 100 / DRY_RUN_COMPONENT_STRATEGIES.length);
+assert.deepStrictEqual(coordinator.strategies, ["SMART_MONEY_CONCEPTS", "WYCKOFF"]);
+assert.strictEqual(coordinator.capitalPerStrategy, 50);
 
 const liveCoordinator = new MultiStrategyCoordinator({
   userId: "policy-live-test",

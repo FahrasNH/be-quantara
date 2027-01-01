@@ -4,7 +4,6 @@
  * Mencakup AC-07 (BR tidak boleh live).
  */
 const { isStrategyLiveReady, filterStrategiesByMode } = require("../src/services/entitlement");
-const { getAllDryRunComponentPool } = require("../src/config/strategies");
 
 let pass = 0, fail = 0;
 const t = (name, cond) => {
@@ -21,23 +20,23 @@ t("MEAN_REVERSION live-ready", isStrategyLiveReady("MEAN_REVERSION") === true);
 t("AC-07: BREAKOUT_STORM NOT live-ready (dry-run only)", isStrategyLiveReady("BREAKOUT_STORM") === false);
 
 // ── filterStrategiesByMode ──────────────────────────────────────────────────
-const vault = ["ADAPTIVE_FUSION", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
+const vault = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
 
 {
   const dry = filterStrategiesByMode(vault, "dry");
-  t("dry mode → complete 8-strategy component pool",
-    JSON.stringify(dry) === JSON.stringify(getAllDryRunComponentPool()));
+  t("dry mode → preserves only supplied tier strategies",
+    JSON.stringify(dry) === JSON.stringify(vault));
 }
 {
   const live = filterStrategiesByMode(vault, "live");
   t("AC-07: live mode → portfolios excluded", live.length === 2);
   t("live mode → BR tidak ada", !live.includes("BREAKOUT_STORM"));
   t("live mode → AF/MR tetap ada",
-    live.includes("ADAPTIVE_FUSION") && !live.includes("TREND_SURGE") && live.includes("MEAN_REVERSION"));
+    live.includes("SMART_MONEY_CONCEPTS") && !live.includes("TREND_SURGE") && live.includes("MEAN_REVERSION"));
 }
 {
   t("filter mengembalikan salinan (tidak mutasi input)",
-    (() => { const src = ["ADAPTIVE_FUSION"]; const out = filterStrategiesByMode(src, "dry"); out.push("X"); return src.length === 1; })());
+    (() => { const src = ["SMART_MONEY_CONCEPTS"]; const out = filterStrategiesByMode(src, "dry"); out.push("X"); return src.length === 1; })());
   t("input non-array → array kosong", filterStrategiesByMode(null, "live").length === 0);
 }
 

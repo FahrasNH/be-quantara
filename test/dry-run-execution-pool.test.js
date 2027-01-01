@@ -12,12 +12,11 @@ const {
 const { applyDryRunStrategyRelaxations } = require("../src/config/dryRunStrategyRelaxations");
 const {
   getComponentPoolUpToTier,
-  getAllDryRunComponentPool,
 } = require("../src/config/strategies");
 
-test("FOUNDRY dry-run → complete 12-strategy observation pool", () => {
+test("FOUNDRY dry-run is limited to strategies unlocked by its tier", () => {
   const keys = resolveExecutionStrategies("FOUNDRY", "dry");
-  assert.deepEqual(keys, getAllDryRunComponentPool());
+  assert.deepEqual(keys, getComponentPoolUpToTier("FOUNDRY"));
 });
 
 test("FOUNDRY live → single umbrella key", () => {
@@ -25,21 +24,21 @@ test("FOUNDRY live → single umbrella key", () => {
   assert.deepEqual(keys, ["SMART_MONEY_CONCEPTS"]);
 });
 
-test("VAULT dry-run keeps the complete technical component pool", () => {
+test("VAULT dry-run includes the cumulative component pool unlocked by Vault", () => {
   const keys = resolveExecutionStrategies("VAULT", "dry");
-  assert.deepEqual(keys, getAllDryRunComponentPool());
+  assert.deepEqual(keys, getComponentPoolUpToTier("VAULT"));
 });
 
 test("getComponentPoolUpToTier accumulates tiers", () => {
   assert.equal(getComponentPoolUpToTier("FORGE").length, 4);
 });
 
-test("dry filter restores the complete component pool", () => {
+test("dry filter keeps only supplied component keys", () => {
   const dry = filterStrategiesByMode(
-    ["SMART_MONEY_CONCEPTS", "BREAKOUT_STORM"],
+    ["SMART_MONEY_CONCEPTS", "BREAKOUT_STORM", "NOT_A_STRATEGY"],
     "dry",
   );
-  assert.deepEqual(dry, getAllDryRunComponentPool());
+  assert.deepEqual(dry, ["SMART_MONEY_CONCEPTS", "BREAKOUT_STORM"]);
 });
 
 test("applyDryRunStrategyRelaxations lowers SMC Intraday gates", () => {

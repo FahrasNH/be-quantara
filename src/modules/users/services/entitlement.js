@@ -11,16 +11,9 @@ const { DRY_RUN_ONLY_STRATEGIES } = require("../../../shared/middleware/strategy
 const {
   normalizeStrategyKey,
   getComponentPoolUpToTier,
-  getAllDryRunComponentPool,
 } = require("../../../config/strategies");
 const { isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
 const { DRY_RUN_COMPONENT_STRATEGIES } = require("../../../config/dryRunNewsStrategy");
-
-/**
- * Dry-run defaults to the complete technical observation pool. Set this
- * explicitly to false only when a tier-limited dry-run is needed for testing.
- */
-const DRY_RUN_ALL_STRATEGIES = process.env.DRY_RUN_ALL_STRATEGIES !== "false";
 
 // PrismaClient bersama (satu instance untuk seluruh proses) — lihat prismaClient.js
 const prisma = require("../../../infrastructure/db/prismaClient");
@@ -48,16 +41,13 @@ function filterStrategiesByMode(strategies, mode) {
   if (mode === "live") {
     return list.filter(isStrategyLiveReady);
   }
-  return DRY_RUN_ALL_STRATEGIES
-    ? DRY_RUN_COMPONENT_STRATEGIES.slice()
-    : list.filter(k => DRY_RUN_COMPONENT_STRATEGIES.includes(k));
+  return list.filter(k => DRY_RUN_COMPONENT_STRATEGIES.includes(k));
 }
 
 /**
  * Resolve which strategy keys to spawn for auto multi-strategy execution.
- * Live: umbrella keys from tierConfig (1–4). Dry-run: the component
- * strategies used for staging observation (or a tier-limited pool when
- * DRY_RUN_ALL_STRATEGIES=false).
+ * Live: umbrella keys from tierConfig (1–4). Dry-run: cumulative component
+ * strategies unlocked through the user's active tier.
  *
  * @param {string} tier
  * @param {("dry"|"live")} mode
@@ -67,9 +57,7 @@ function resolveExecutionStrategies(tier, mode) {
   if (mode === "live") {
     return filterStrategiesByMode(getTierConfig(tier)?.strategies, mode);
   }
-  return DRY_RUN_ALL_STRATEGIES
-    ? getAllDryRunComponentPool()
-    : getComponentPoolUpToTier(tier);
+  return filterStrategiesByMode(getComponentPoolUpToTier(tier), mode);
 }
 
 /**
@@ -287,5 +275,4 @@ module.exports = {
   filterStrategiesByMode,
   shouldAutoEnableGrokConfirm,
   getGrokConfirmEntitlement,
-  DRY_RUN_ALL_STRATEGIES,
 };

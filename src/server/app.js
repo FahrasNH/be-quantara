@@ -860,16 +860,47 @@ async function _resumeOneBotAttempt(bot, prisma) {
     await prisma.bot.update({ where: { id: bot.id }, data: { running: false, stoppedAt: new Date() } });
     return { ok: true, action: "stopped-unavailable-strategy" };
   }
+  if (single && savedPortfolio && bot.dryRun) {
+    const allowedDryStrategies = resolveDryRunStrategies(
+      await getTierStrategies(bot.userId, "dry"),
+      true,
+      bot.symbol,
+    );
+    if (!allowedDryStrategies.includes(bot.strategyKey)) {
+      await prisma.bot.update({ where: { id: bot.id }, data: { running: false, stoppedAt: new Date() } });
+      return { ok: true, action: "stopped-tier-locked-strategy" };
+    }
+  }
   if (MULTI_STRATEGY_ENABLED && !savedPortfolio) {
     const mode = bot.dryRun ? "dry" : "live";
     const allowed = await getTierStrategies(bot.userId, mode);
     strategies = resolveDryRunStrategies(allowed, bot.dryRun, bot.symbol);
     if (!strategies.length) throw new Error("Tidak ada strategi yang tersedia untuk bot.");
     if (JSON.stringify(bot.strategyGroup) !== JSON.stringify(strategies) || bot.strategyKey !== strategies[0]) {
+      const oldStrategyCount = Math.max(1, bot.strategyGroup?.length || 1);
+      const storedCapital = Number(bot.capital) > 0 ? Number(bot.capital) : 500;
+      const storedPerStrategy = Number(bot.capitalPerStrategy);
+      const capitalPerStrategy = bot.dryRun
+        ? (Number.isFinite(storedPerStrategy) && storedPerStrategy > 0
+          ? storedPerStrategy
+          : storedCapital / oldStrategyCount)
+        : storedCapital / strategies.length;
+      const totalCapital = bot.dryRun
+        ? Number((capitalPerStrategy * strategies.length).toFixed(2))
+        : storedCapital;
       await prisma.bot.update({
         where: { id: bot.id },
-        data: { strategyGroup: strategies, strategyKey: strategies[0], capitalPerStrategy: bot.capital / strategies.length },
+        data: {
+          strategyGroup: strategies,
+          strategyKey: strategies[0],
+          capital: totalCapital,
+          capitalPerStrategy,
+        },
       });
+      bot.capital = totalCapital;
+      bot.capitalPerStrategy = capitalPerStrategy;
+      bot.strategyGroup = strategies;
+      bot.strategyKey = strategies[0];
     }
   }
 

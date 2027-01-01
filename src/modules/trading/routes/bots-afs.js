@@ -57,6 +57,22 @@ module.exports = function createBotsRouter(helpers) {
     return isEncrypted(value) ? decrypt(value) : value;
   }
 
+  async function dryRunTierStrategyProblem(userId, strategyKey, symbol) {
+    const allowed = forSymbol(await getTierStrategies(userId, "dry"), symbol);
+    if (allowed.includes(strategyKey)) return null;
+    const tier = await getUserTier(userId).catch(() => null);
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        statusCode: 403,
+        code: "STRATEGY_TIER_LOCKED",
+        message: `Strategi ${strategyKey} tidak terbuka pada tier dry-run kamu${tier ? ` (${tier})` : ""}.`,
+        currentTier: tier,
+      },
+    };
+  }
+
   /** Mirror BotEngine.getState() — unrealized PnL per posisi dari mark price. */
   function calcPositionUnrealizedPL(position, markPrice) {
     if (position.unrealizedPL && position.unrealizedPL !== 0) return position.unrealizedPL;
@@ -251,6 +267,7 @@ module.exports = function createBotsRouter(helpers) {
           id: true,
           symbol: true,
           capital: true,
+          capitalPerStrategy: true,
           strategyKey: true,
           strategyGroup: true,
           dryRun: true,
@@ -550,6 +567,10 @@ module.exports = function createBotsRouter(helpers) {
             code: "DRY_RUN_STRATEGY_INVALID",
           });
         }
+        if (!isLive) {
+          const tierProblem = await dryRunTierStrategyProblem(userId, strategyKey, symbol);
+          if (tierProblem) return res.status(tierProblem.status).json(tierProblem.body);
+        }
         strategies = [strategyKey];
       }
 
@@ -579,11 +600,18 @@ module.exports = function createBotsRouter(helpers) {
         }
       }
 
+      const capitalPerStrategy = !isLive
+        ? cap
+        : (useMulti ? cap / strategies.length : 0);
+      const totalCapital = !isLive
+        ? Number((cap * strategies.length).toFixed(2))
+        : cap;
+
       const botData = {
         strategyKey:        strategies[0],
         strategyGroup:      useMulti ? strategies : [],
-        capitalPerStrategy: useMulti ? cap / strategies.length : 0,
-        capital:            cap,
+        capitalPerStrategy,
+        capital:            totalCapital,
         dryRun:             !isLive,
         tpMode,
         running:            false,
@@ -674,6 +702,10 @@ module.exports = function createBotsRouter(helpers) {
         if (effectiveDryRun && strategyKey !== DRY_RUN_NEWS_STRATEGY_KEY && !DRY_RUN_COMPONENT_STRATEGIES.includes(strategyKey)) {
           return res.status(400).json({ ok: false, code: "DRY_RUN_STRATEGY_INVALID", message: "Strategi dry-run tidak dikenal." });
         }
+        if (effectiveDryRun) {
+          const tierProblem = await dryRunTierStrategyProblem(userId, strategyKey, symbol);
+          if (tierProblem) return res.status(tierProblem.status).json(tierProblem.body);
+        }
         try {
           if (!effectiveDryRun) await assertStrategyAllowed(userId, strategyKey);
         } catch (e) {
@@ -727,7 +759,25 @@ module.exports = function createBotsRouter(helpers) {
         strategyWarning = `${symbol} di luar allowlist platform — mode monitor-only (tidak buka posisi baru). Tutup posisi lalu hapus bot.`;
       }
 
-      const capitalPerStrategy = (capital || bot?.capital || 500) / strategies.length;
+      const requestedCapital = Number(capital);
+      const hasRequestedCapital = Number.isFinite(requestedCapital) && requestedCapital > 0;
+      const storedTotalCapital = Number(bot?.capital);
+      const storedStrategyCount = Math.max(1, bot?.strategyGroup?.length || 1);
+      const storedPerStrategyCapital = Number(bot?.capitalPerStrategy);
+      const defaultCapital = effectiveDryRun ? 1000 : 500;
+      const requestedTotalCapital = hasRequestedCapital
+        ? requestedCapital
+        : (Number.isFinite(storedTotalCapital) && storedTotalCapital > 0 ? storedTotalCapital : defaultCapital);
+      const capitalPerStrategy = effectiveDryRun
+        ? (hasRequestedCapital
+          ? requestedCapital
+          : (Number.isFinite(storedPerStrategyCapital) && storedPerStrategyCapital > 0
+            ? storedPerStrategyCapital
+            : requestedTotalCapital / storedStrategyCount))
+        : requestedTotalCapital / strategies.length;
+      const totalCapital = effectiveDryRun
+        ? Number((capitalPerStrategy * strategies.length).toFixed(2))
+        : requestedTotalCapital;
 
       if (legacyMonitorOnly && !bot) {
         return res.status(400).json({
@@ -758,7 +808,7 @@ module.exports = function createBotsRouter(helpers) {
         // strategyKey[0] disimpan untuk backward-compat (kolom lama tetap terisi).
         strategyKey:        strategies[0],
         strategyGroup:      useMulti ? strategies : [],
-        capitalPerStrategy: useMulti ? capitalPerStrategy : 0,
+        capitalPerStrategy: effectiveDryRun || useMulti ? capitalPerStrategy : 0,
         dryRun:             effectiveDryRun,
         tpMode,
       };
@@ -771,7 +821,7 @@ module.exports = function createBotsRouter(helpers) {
           data: {
             userId,
             symbol,
-            capital: capital || 500,
+            capital: totalCapital,
             ...botData,
             grokConfirmEnabled: grokAuto,
           },
@@ -780,7 +830,7 @@ module.exports = function createBotsRouter(helpers) {
         bot = await prisma.bot.update({
           where: { userId_symbol: { userId, symbol } },
           data: {
-            capital: capital || bot.capital,
+            capital: totalCapital,
             ...botData,
             ...(grokAuto && !bot.grokConfirmEnabled ? { grokConfirmEnabled: true } : {}),
           },
@@ -1153,6 +1203,10 @@ module.exports = function createBotsRouter(helpers) {
         && !DRY_RUN_COMPONENT_STRATEGIES.includes(canonicalKey)) {
         return res.status(400).json({ ok: false, code: "DRY_RUN_STRATEGY_INVALID", message: "Strategi tidak tersedia untuk Dry Run." });
       }
+      if (bot.dryRun) {
+        const tierProblem = await dryRunTierStrategyProblem(userId, canonicalKey, symbol);
+        if (tierProblem) return res.status(tierProblem.status).json(tierProblem.body);
+      }
       try {
         if (!bot.dryRun) await assertStrategyAllowed(userId, canonicalKey);
       } catch (e) {
@@ -1175,9 +1229,18 @@ module.exports = function createBotsRouter(helpers) {
       }
 
       // Update strategy in DB
+      const oldGroupCount = Math.max(1, bot.strategyGroup?.length || 1);
+      const dryCapitalPerStrategy = Number(bot.capitalPerStrategy) > 0
+        ? Number(bot.capitalPerStrategy)
+        : Number(bot.capital || 500) / oldGroupCount;
       const updated = await prisma.bot.update({
         where: { userId_symbol: { userId, symbol } },
-        data: { strategyKey: canonicalKey, strategyGroup: [], capitalPerStrategy: 0 },
+        data: {
+          strategyKey: canonicalKey,
+          strategyGroup: [],
+          capital: bot.dryRun ? dryCapitalPerStrategy : bot.capital,
+          capitalPerStrategy: bot.dryRun ? dryCapitalPerStrategy : 0,
+        },
       });
 
       // Buang instance lama (stopped) agar start berikutnya membangun BotEngine
@@ -1249,8 +1312,7 @@ module.exports = function createBotsRouter(helpers) {
 
       const data = {};
 
-      // A paper bot normally runs the complete component pool. Keep legacy
-      // single-strategy records compatible while they are edited.
+      // Refresh grouped paper bots from the strategies unlocked by the current tier.
       if (bot.dryRun && bot.strategyGroup?.length) {
         const group = forSymbol(await getTierStrategies(userId, "dry"), symbol);
         data.strategyKey = group[0];
@@ -1277,6 +1339,10 @@ module.exports = function createBotsRouter(helpers) {
             code: "DRY_RUN_STRATEGY_INVALID",
           });
         }
+        if (bot.dryRun) {
+          const tierProblem = await dryRunTierStrategyProblem(userId, canonicalKey, symbol);
+          if (tierProblem) return res.status(tierProblem.status).json(tierProblem.body);
+        }
         try {
           if (!bot.dryRun) await assertStrategyAllowed(userId, canonicalKey);
         } catch (e) {
@@ -1300,7 +1366,25 @@ module.exports = function createBotsRouter(helpers) {
         data.capital = cap;
       }
 
-      if (data.strategyGroup?.length) {
+      if (bot.dryRun) {
+        const group = data.strategyKey !== undefined
+          ? []
+          : (Array.isArray(data.strategyGroup) ? data.strategyGroup : (bot.strategyGroup || []));
+        const strategyCount = Math.max(1, group.length);
+        if (capital !== undefined) {
+          const capitalPerStrategy = Number(capital);
+          data.capitalPerStrategy = capitalPerStrategy;
+          data.capital = Number((capitalPerStrategy * strategyCount).toFixed(2));
+        } else if (data.strategyGroup !== undefined || data.strategyKey !== undefined) {
+          const oldStrategyCount = Math.max(1, bot.strategyGroup?.length || 1);
+          const storedPerStrategy = Number(bot.capitalPerStrategy);
+          const capitalPerStrategy = Number.isFinite(storedPerStrategy) && storedPerStrategy > 0
+            ? storedPerStrategy
+            : Number(bot.capital || 500) / oldStrategyCount;
+          data.capitalPerStrategy = capitalPerStrategy;
+          data.capital = Number((capitalPerStrategy * strategyCount).toFixed(2));
+        }
+      } else if (data.strategyGroup?.length) {
         data.capitalPerStrategy = (data.capital ?? bot.capital) / data.strategyGroup.length;
       }
 

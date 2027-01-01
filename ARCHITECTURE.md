@@ -89,10 +89,11 @@ presets and backtest jobs cannot execute those components.
 
 ## 2. Execution modes and tier access
 
-The default multi-strategy dry-run monitors eight engines on BTCUSDT.
-The other supported pairs run six. Capital is divided equally after
-filtering by symbol. The first confirmed position takes the shared slot.
-Setting `DRY_RUN_ALL_STRATEGIES=false` limits the automatic pool by tier.
+Dry-run runs only the cumulative component strategies unlocked by the user's
+active tier. BTC portfolios are included only for BTCUSDT. The configured
+capital is per strategy; the bot's total capital is the per-strategy amount
+multiplied by the number of eligible strategies. The first confirmed position
+takes the shared slot.
 
 | Tier | Engines added | Cumulative count on BTCUSDT |
 | --- | --- | --- |
@@ -100,6 +101,10 @@ Setting `DRY_RUN_ALL_STRATEGIES=false` limits the automatic pool by tier.
 | Forge | Trend Surge | 4 |
 | Mint | Mean Drift components | 7 |
 | Vault | Breakout Storm | 8 |
+
+Backtest and dry-run use the entered amount as capital per strategy. The tier
+total is that amount multiplied by the number of eligible strategies. Live
+capital keeps its existing account-total allocation behavior.
 
 Live execution excludes both BTC portfolios. The API enforces this when
 creating, editing and starting a bot. The runtime also checks the symbol

@@ -31,10 +31,16 @@ test("retired keys cannot fall back to another engine or resume a saved backtest
   await assert.rejects(runBacktestJob({}, "tester", opts), /dihapus/);
 });
 
-test("automatic dry-run allocates eight slots on BTC and six on other pairs", () => {
-  const all = resolveDryRunStrategies([], true, "BTCUSDT");
-  assert.equal(new Set(all).size, 8);
-  assert.deepEqual(resolveDryRunStrategies([], true, "ETHUSDT"),
+test("dry-run resolver never restores a global pool when no tier strategies are supplied", () => {
+  assert.deepEqual(resolveDryRunStrategies([], true, "BTCUSDT"), []);
+  assert.deepEqual(resolveDryRunStrategies([], true, "ETHUSDT"), []);
+});
+
+test("dry-run resolver keeps supplied tier strategies and removes BTC portfolios on other pairs", () => {
+  const tierPool = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
+  const all = resolveDryRunStrategies(tierPool, true, "BTCUSDT");
+  assert.equal(new Set(all).size, 4);
+  assert.deepEqual(resolveDryRunStrategies(tierPool, true, "ETHUSDT"),
     all.filter(key => !profiles.some(([k]) => key === k)));
   for (const key of ["TREND_SURGE", "TS", "BREAKOUT_STORM", "BS"]) {
     assert.throws(() => new AdaptiveStrategyEngine({ strategyKey: key, symbol: "ETHUSDT", dryRun: true }), /BTCUSDT/);
