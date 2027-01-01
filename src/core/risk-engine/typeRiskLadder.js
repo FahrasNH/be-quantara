@@ -11,13 +11,7 @@
 //   AF / MD components  combined 0.05 → 1% (Scalping) / 2% (Intraday) / 2% (Swing)
 //           (uniform per user directive 2026-07-19 — supersedes v3.2 2:3:4)
 //
-// Used by BOTH RealStrategyBacktestService (runTripleTypeBacktest /
-// runMultiTypeBacktest) and live BotEngine._handleMultiPositionSignal — single
-// source of truth so live sizing can never drift from what the backtest showed
-// (the 3× SMC live-risk bug class, 311e18d).
-//
-// Optional cfg.typeRiskWeights overrides the default map per strategy (e.g.
-// Wyckoff de-emphasizes Scalping fee-drag while keeping trade frequency).
+// Shared risk cap across Mean Drift legs. Optional cfg.typeRiskWeights overrides the defaults.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const TYPE_RISK_WEIGHTS = { Scalping: 1, Intraday: 2, Swing: 2 };

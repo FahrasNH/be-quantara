@@ -16,16 +16,18 @@
 "use strict";
 
 const prisma = require("../../infrastructure/db/prismaClient");
-const { assertBotStrategySupported } = require("../../config/strategyKeyNormalizer");
+const { isRetiredStrategy, isPortfolioStrategy, ingressNormalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
+
+function assertTunable(strategyKey) {
+  const key = ingressNormalizeStrategyKey(strategyKey);
+  if (isRetiredStrategy(key) || isPortfolioStrategy(key)) {
+    throw new Error("Strategy is retired or uses a fixed portfolio profile.");
+  }
+}
 
 // ── Default search spaces per strategy ───────────────────────────────────────
 
 const SEARCH_SPACE = {
-  SMART_MONEY_CONCEPTS: {
-    confidenceFloor:    { min: 60,   max: 85,   step: 5    },
-    slMultiplierScalp:  { min: 0.8,  max: 1.5,  step: 0.1  },
-    tpMultiplierScalp:  { min: 3.0,  max: 6.0,  step: 0.5  },
-  },
   MEAN_REVERSION: {
     rsiOversold:   { min: 20,  max: 35,  step: 5    },
     rsiOverbought: { min: 65,  max: 80,  step: 5    },
@@ -148,15 +150,6 @@ function applyParamsToTrade(trade, strategyKey, params) {
   const ctx    = trade.entryContext ?? {};
 
   switch (strategyKey) {
-    case "SMART_MONEY_CONCEPTS": {
-      const { confidenceFloor = 70, slMultiplierScalp = 1.0, tpMultiplierScalp = 4.0 } = params;
-      const signalConf = ctx.signalConfidence ?? ctx.confidence ?? 75;
-      if (signalConf < confidenceFloor) return null; // filtered out
-      const scaleFactor = won
-        ? (tpMultiplierScalp / 4.0)  // reference tp = 4.0
-        : (slMultiplierScalp / 1.0); // reference sl = 1.0
-      return won ? Math.abs(pnl) * scaleFactor : -Math.abs(pnl) * scaleFactor;
-    }
     case "MEAN_REVERSION": {
       const { rsiOversold = 30, rsiOverbought = 70, bbMultiplier = 2.0 } = params;
       const rsi = ctx.rsi ?? 50;
@@ -183,8 +176,7 @@ class WalkForwardOptimizer {
    * @returns {{ strategyKey, symbol, bestParams, validationMetrics, iteration, timestamp, history }}
    */
   async optimize(strategyKey, symbol, options = {}) {
-    // A custom search space must not reactivate archived strategies or tune the fixed P4-55 profile.
-    assertBotStrategySupported(strategyKey);
+    assertTunable(strategyKey);
     const {
       trainDays  = 90,
       validDays  = 30,
@@ -261,6 +253,7 @@ class WalkForwardOptimizer {
    * @returns {Array<{ params, trainMetrics, validMetrics }>} sorted by validMetrics.sharpe desc
    */
   async runGridSearch(strategyKey, _symbol, trainTrades, searchSpace, validTrades = []) {
+    assertTunable(strategyKey);
     const keys        = Object.keys(searchSpace);
     const valueArrays = keys.map(k => rangeValues(searchSpace[k]));
     const passing     = [];
@@ -288,6 +281,7 @@ class WalkForwardOptimizer {
    * @returns {{ winRate, profitFactor, sharpe, sortino, tradeCount, maxDrawdown }}
    */
   simulateTrades(trades, strategyKey, params) {
+    assertTunable(strategyKey);
     const pnlList = this._simulatePnlList(trades, strategyKey, params);
     return computeMetrics(pnlList);
   }

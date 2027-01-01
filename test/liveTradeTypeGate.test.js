@@ -10,27 +10,20 @@ const {
   DEFAULT_LIVE_ELIGIBLE_TYPES,
 } = require("#config/liveTradeTypeGate.js");
 
-test("LIVE-GATE: Scalping is not live-eligible (any strategy)", () => {
-  assert.equal(isTypeLiveEligible("SMART_MONEY_CONCEPTS", "Scalping"), false);
-  assert.equal(isTypeLiveEligible("ADAPTIVE_FUSION", "Scalping"), false);
-  assert.equal(isTypeLiveEligible("WYCKOFF", "Scalping"), false);
-});
-
-test("LIVE-GATE: SMART_MONEY_CONCEPTS dry-run only until walk-forward re-validates (Sprint 22)", () => {
-  assert.equal(isTypeLiveEligible("SMART_MONEY_CONCEPTS", "Intraday"), false);
-  assert.equal(isTypeLiveEligible("SMART_MONEY_CONCEPTS", "Swing"), false);
-  assert.equal(isTypeLiveEligible("SMART_MONEY_CONCEPTS", "Scalping"), false);
-});
-
-test("LIVE-GATE: VOLUME_SPREAD_ANALYSIS dry-run only — Sprint 23 walk-forward BLOCK 0/3", () => {
-  assert.equal(isTypeLiveEligible("VOLUME_SPREAD_ANALYSIS", "Intraday"), false);
-  assert.equal(isTypeLiveEligible("VOLUME_SPREAD_ANALYSIS", "Swing"), false);
-  assert.equal(isTypeLiveEligible("VOLUME_SPREAD_ANALYSIS", "Scalping"), false);
+test("LIVE-GATE: no Foundry profile, alias or archived component can trade live", () => {
+  const keys = ["AF_BOS_DISPLACEMENT", "AF", "ADAPTIVE_FUSION", "SMART_MONEY_CONCEPTS",
+    "WYCKOFF", "VOLUME_SPREAD_ANALYSIS", "AF_SMC", "AF_WYCKOFF", "AF_VSA"];
+  for (const key of keys) {
+    for (const type of ["Scalping", "Intraday", "Swing"]) {
+      assert.equal(isTypeLiveEligible(key, type), false, key + " " + type);
+    }
+  }
 });
 
 test("LIVE-GATE: other strategies keep Intraday + Swing live-eligible", () => {
-  assert.equal(isTypeLiveEligible("WYCKOFF", "Intraday"), true);
-  assert.equal(isTypeLiveEligible("WYCKOFF", "Swing"), true);
+  assert.equal(isTypeLiveEligible("MEAN_REVERSION", "Scalping"), false);
+  assert.equal(isTypeLiveEligible("MEAN_REVERSION", "Intraday"), true);
+  assert.equal(isTypeLiveEligible("MEAN_REVERSION", "Swing"), true);
   assert.deepEqual(DEFAULT_LIVE_ELIGIBLE_TYPES, ["Intraday", "Swing"]);
 });
 

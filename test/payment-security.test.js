@@ -71,7 +71,7 @@ t("FOUNDRY autoSelector → denied", () => {
   assert.strictEqual(r.allowed, false); assert.strictEqual(r.reason, "FEATURE_NOT_IN_TIER");
 });
 t("MINT autoSelector → allowed", () => assert.strictEqual(checkTierFeature("MINT", "autoSelector").allowed, true));
-t("FOUNDRY ADAPTIVE_FUSION strategy → allowed", () => assert.strictEqual(checkTierFeature("FOUNDRY", "ADAPTIVE_FUSION").allowed, true));
+t("FOUNDRY Adaptive Fusion profile → allowed", () => assert.strictEqual(checkTierFeature("FOUNDRY", "AF_BOS_DISPLACEMENT").allowed, true));
 t("FOUNDRY TREND_SURGE → denied with requiredTier", () => {
   const r = checkTierFeature("FOUNDRY", "TREND_SURGE");
   assert.strictEqual(r.allowed, false);

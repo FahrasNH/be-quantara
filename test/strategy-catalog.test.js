@@ -19,14 +19,15 @@ assert.deepEqual(catalog.engines.map((e) => e.key), CANONICAL_ENGINE_KEYS);
 assert.deepEqual(catalog.components.map((c) => c.key), LIVE_COMPONENT_KEYS);
 assert.ok(!catalog.engines.some((e) => e.key === "ADAPTIVE_FUSION"));
 assert.ok(!catalog.components.some((c) => /legacy/i.test(c.label)));
-assert.equal(catalog.aliases.ADAPTIVE_FUSION, "SMART_MONEY_CONCEPTS");
+assert.equal(catalog.aliases.ADAPTIVE_FUSION, undefined);
 assert.equal(catalog.aliases.TS_TF, undefined);
 assert.equal(catalog.aliases.BS_BR, undefined);
 assert.equal(catalog.aliases.BS, "BREAKOUT_STORM");
 assert.deepEqual(catalog.components.filter(c => c.status === "dry-run-only").map(c => c.key),
-  ["TREND_SURGE", "BREAKOUT_STORM"]);
+  ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "BREAKOUT_STORM"]);
 assert.equal(catalog.aliases.TS, "TREND_SURGE");
-assert.ok(catalog.components.some((c) => c.key === "WYCKOFF" && c.label === "Wyckoff Method"));
+assert.ok(catalog.components.some((c) => c.key === "AF_BOS_DISPLACEMENT" && c.label === "Adaptive Fusion"));
+assert.ok(!catalog.components.some((c) => ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"].includes(c.key)));
 assert.ok(catalog.components.some((c) => c.key === "SUPPLY_AND_DEMAND" && c.label === "Supply and Demand"));
 assert.ok(catalog.components.some((c) => c.key === "STATISTICAL_ARBITRAGE" && c.label === "Statistical Arbitrage"));
 assert.ok(catalog.components.some((c) => c.key === "BREAKOUT_STORM" && c.label === "Breakout Storm"));

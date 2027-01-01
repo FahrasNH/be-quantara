@@ -754,29 +754,7 @@ function detectSidewaysBreakout(htfCandles, config = {}) {
  * Router utama: pilih detector berdasarkan signalType
  */
 // Singleton agar BotEngine bisa mengambil metadata setelah signal
-let _adaptiveFusionInstance = null;
 let _meanReversionInstance = null;
-function getAdaptiveFusionInstance() {
-  if (!_adaptiveFusionInstance) {
-    // Sprint 8: use umbrella (SMC + Wyckoff + VSA) so detectSignal runs 3-component voting
-    const { strategyRegistry } = require("../strategy-engine");
-    _adaptiveFusionInstance = strategyRegistry.get("SMART_MONEY_CONCEPTS");
-    if (!_adaptiveFusionInstance) {
-      const AdaptiveFusionUmbrella = require("../strategy-engine/umbrellas/AdaptiveFusionUmbrella");
-      _adaptiveFusionInstance = new AdaptiveFusionUmbrella();
-    }
-  }
-  return _adaptiveFusionInstance;
-}
-
-/**
- * Expose metadata sinyal ADAPTIVE_FUSION terakhir (component, scores, dll)
- * agar BotEngine bisa pilih SL/TP yang tepat per komponen.
- */
-function getAdaptiveFusionMeta() {
-  return _adaptiveFusionInstance ? _adaptiveFusionInstance.getLastSignalMeta() : null;
-}
-
 /**
  * Singleton getter untuk MEAN_REVERSION strategy
  */
@@ -789,7 +767,7 @@ function getMeanReversionInstance() {
 }
 
 function detectSignal(indicators, i, config = {}, higherTfIndicators = null) {
-  const signalType = config.signalType || "SMART_MONEY_CONCEPTS";
+  const signalType = config.signalType || "AF_BOS_DISPLACEMENT";
   const { isRetiredStrategy, isPortfolioStrategy } = require("../../config/strategyKeyNormalizer");
   if (isPortfolioStrategy(signalType) || isRetiredStrategy(signalType)) return null;
 
@@ -798,22 +776,10 @@ function detectSignal(indicators, i, config = {}, higherTfIndicators = null) {
     case "PDF_DAYTRADING":  return detectSignalPdfDayTrading(indicators, i, config);
     case "PDF_SWING":       return detectSignalPdfSwing(indicators, i, config);
 
-    // ADAPTIVE_FUSION — multi-component voting dengan ranking filter
-    case "ADAPTIVE_FUSION": {
-      const afs = getAdaptiveFusionInstance();
-      return afs.detectSignal(indicators, i, config);
-    }
-
     // MEAN_REVERSION — layered BB+RSI → ADX gate → OB/FVG (MINT tier)
     case "MEAN_REVERSION": {
       const mr = getMeanReversionInstance();
       return mr.detectSignal(indicators, i, config);
-    }
-
-    // SMART_MONEY_CONCEPTS — SMC sequence engine (legacy BotEngine path)
-    case "SMART_MONEY_CONCEPTS": {
-      const smc = getAdaptiveFusionInstance();
-      return smc.detectSignal(indicators, i, config);
     }
 
     // Legacy support
@@ -1013,7 +979,6 @@ module.exports = {
   detectSignalPdfDayTrading,
   detectSignalPdfSwing,
   detectSignalLegacy,
-  getAdaptiveFusionMeta,
   getMeanReversionInstance,
   calcPositionSize,
   calcSidewaysRange,

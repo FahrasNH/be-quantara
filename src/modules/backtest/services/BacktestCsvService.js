@@ -64,6 +64,7 @@ const TYPE_TRADE_CLASSES = ["Scalping", "Intraday", "Swing"];
  * component; the Strategy column shows its parent umbrella (what the user picked).
  */
 const COMPONENT_TO_ENGINE = {
+  AF_BOS_DISPLACEMENT: "AF_BOS_DISPLACEMENT",
   SMART_MONEY_CONCEPTS: "SMART_MONEY_CONCEPTS",
   WYCKOFF: "SMART_MONEY_CONCEPTS",
   VOLUME_SPREAD_ANALYSIS: "SMART_MONEY_CONCEPTS",
@@ -84,6 +85,7 @@ const COMPONENT_TO_ENGINE = {
  * Umbrella engine → user-facing umbrella name (what user selected in UI).
  */
 const UMBRELLA_DISPLAY_NAMES = {
+  AF_BOS_DISPLACEMENT: "Adaptive Fusion",
   SMART_MONEY_CONCEPTS: "Adaptive Fusion",
   TREND_SURGE: "Trend Surge",
   TREND_FOLLOWING: "Trend Following",

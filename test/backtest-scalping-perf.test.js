@@ -1,13 +1,13 @@
 /**
  * Regression: Scalping-only triple-TF backtest must stay under a sane bar budget.
- * Guards htfTrendAt O(n²) + Intraday pivot leak + full AF race on SMC-only jobs.
+ * Guards against O(n²) higher timeframe trend computation.
  */
 "use strict";
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { applyStrategyJobDefaults } = require("../src/modules/backtest/services/runBacktestJob");
-const { runTripleTypeBacktest } = require("../src/modules/backtest/services/RealStrategyBacktestService");
+const { runMultiTypeBacktest } = require("../src/modules/backtest/services/RealStrategyBacktestService");
 
 const TF_MS = { "5m": 5 * 60e3, "1h": 60 * 60e3 };
 
@@ -56,32 +56,19 @@ function build180dWindow() {
   };
 }
 
-test("applyStrategyJobDefaults: SMC-only racer → afCombinationMode smc_only", () => {
-  const out = applyStrategyJobDefaults("SMART_MONEY_CONCEPTS", {
-    afActiveVoters: ["SMART_MONEY_CONCEPTS"],
-    selectedComponents: ["SMART_MONEY_CONCEPTS"],
-  });
-  assert.strictEqual(out.afCombinationMode, "smc_only");
-  const full = applyStrategyJobDefaults("SMART_MONEY_CONCEPTS", {
-    afActiveVoters: ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"],
-  });
-  assert.strictEqual(full.afCombinationMode, undefined);
-});
-
 test("180d Scalping-only backtest completes under 90s on CI hardware", async () => {
   const { nEntry, ...window } = build180dWindow();
   const t0 = Date.now();
-  const result = await runTripleTypeBacktest({
-    strategyKey: "SMART_MONEY_CONCEPTS",
+  const result = await runMultiTypeBacktest({
+    strategyKey: "MEAN_REVERSION",
     capital: 1000,
     enableFees: false,
     ...window,
-    typeOrder: ["Scalping"],
-    config: applyStrategyJobDefaults("SMART_MONEY_CONCEPTS", {
-      afActiveVoters: ["SMART_MONEY_CONCEPTS"],
-      selectedComponents: ["SMART_MONEY_CONCEPTS"],
+    config: applyStrategyJobDefaults("MEAN_REVERSION", {
+      mdActiveRacers: ["MEAN_REVERSION"],
+      selectedComponents: ["MEAN_REVERSION"],
     }),
-  });
+  }, ["Scalping"]);
   const ms = Date.now() - t0;
   const msPerBar = ms / nEntry;
   assert.ok(Number.isFinite(result.perTypeStats.Scalping?.entryBars), "Scalping leg ran");

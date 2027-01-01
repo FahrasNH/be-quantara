@@ -45,7 +45,7 @@ function makeReservingEngineFactory(ac) {
 console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
 
 (async () => {
-  const strategies = ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"];
+  const strategies = ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"];
   const ac = new AccountCoordinator({ userId: "grass", maxAccountUtilization: 0.8 });
   ac.setAccountEquity(1000);
   const { factory, engines } = makeReservingEngineFactory(ac);
@@ -61,12 +61,12 @@ console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
   t("4 engines spawned (VAULT-like)", Object.keys(engines).length === 4);
 
   // Simulate GRASS: first strategy confirms SHORT
-  const first = await engines.ADAPTIVE_FUSION.tryEnter("SHORT");
+  const first = await engines.STRATEGY_A.tryEnter("SHORT");
   t("first SHORT entry allowed", first.ok === true);
 
   // Other 3 strategies confirm SHORT on same tick → all blocked
   const results = [];
-  for (const key of ["WYCKOFF", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"]) {
+  for (const key of ["STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"]) {
     results.push(await engines[key].tryEnter("SHORT"));
   }
   t("2nd strategy SHORT blocked", results[0].ok === false);
@@ -78,17 +78,17 @@ console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
   t("open side is SHORT", st.openPositions[0].side === "SHORT");
 
   // Opposite direction also blocked
-  const longAttempt = await engines.WYCKOFF.tryEnter("LONG");
+  const longAttempt = await engines.STRATEGY_B.tryEnter("LONG");
   t("LONG blocked while SHORT open", longAttempt.ok === false);
 
   // After flat, another strategy may enter
-  engines.ADAPTIVE_FUSION.state.openPositions = [];
-  ac.release(`grass:GRASSUSDT#ADAPTIVE_FUSION`);
+  engines.STRATEGY_A.state.openPositions = [];
+  ac.release(`grass:GRASSUSDT#STRATEGY_A`);
   // Re-arm undirected slot so margin footprint remains (mirrors reserveGroup leftover)
-  ac.reserve(`grass:GRASSUSDT#ADAPTIVE_FUSION`, {
-    symbol: "GRASSUSDT", margin: 25, groupKey: "grass:GRASSUSDT", strategyKey: "ADAPTIVE_FUSION",
+  ac.reserve(`grass:GRASSUSDT#STRATEGY_A`, {
+    symbol: "GRASSUSDT", margin: 25, groupKey: "grass:GRASSUSDT", strategyKey: "STRATEGY_A",
   });
-  const afterFlat = await engines.WYCKOFF.tryEnter("SHORT");
+  const afterFlat = await engines.STRATEGY_B.tryEnter("SHORT");
   t("after flat → TM SHORT allowed again", afterFlat.ok === true);
 
   await coord.stop();

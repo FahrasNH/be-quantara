@@ -9,7 +9,7 @@ const { createExchangeClient, getExchangeInfo } = require("../../../infrastructu
 const { fetchCandlesWithCache, LTF_CACHE_TTL, HTF_CACHE_TTL } = require("../../../infrastructure/exchange/candleFetch");
 const { isRateLimitError } = require("../../../infrastructure/exchange/exchangeRateGate");
 const cfg = require("../../../config/env");
-const { calcIndicators, detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, getAdaptiveFusionMeta, calcEMA, calcRSI, calcATR, calcSMA, calcADX } = require("../../../core/analytics-engine/indicators");
+const { calcIndicators, detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, calcEMA, calcRSI, calcATR, calcSMA, calcADX } = require("../../../core/analytics-engine/indicators");
 // ── Quantara Patch v1.0 ─────────────────────────────────────────────────────
 const { isDuplicate } = require("../../../core/signal-engine/signalIdempotency");
 const { meanReversionRegimeFilter } = require("../../../core/signal-engine/htfRegimeFilter");
@@ -75,9 +75,8 @@ const LEGACY_PDF_SIDEWAYS_SIGNAL_TYPES = new Set([
 
 /** Non-legacy detectors — skip TF-style EMA+RSI no-entry diagnostics. */
 const MODERN_SIGNAL_TYPES = new Set([
+  "AF_BOS_DISPLACEMENT",
   "MEAN_REVERSION",
-  "SMART_MONEY_CONCEPTS",
-  "ADAPTIVE_FUSION",
   "GROK_NEWS_TRADING",
 ]);
 
@@ -126,8 +125,9 @@ class BotEngine extends EventEmitter {
       runtimeDryRun,
       configOverrides.symbol,
     );
-    // Strategi dari DB (configOverrides.strategyKey/strategy); getStrategy fallback ke SMART_MONEY_CONCEPTS
+    // Resolve defaults from the active Foundry profile if no strategy key was stored.
     const strat = getStrategy(requestedStrategyKey);
+    if (!strat) throw new Error("Strategi tidak dikenal: " + requestedStrategyKey);
     const runtimeStrategyKey = strat.name || requestedStrategyKey;
 
     // ── Resolve API credentials: DB key (dari Settings) > env var ──────────────
@@ -211,17 +211,7 @@ class BotEngine extends EventEmitter {
       // akar kerugian net (fee 8× lebih besar dari edge per trade). 0 = nonaktif.
       minEdgeFeeMultiple: strat.minEdgeFeeMultiple ?? 5,
 
-      // ── FEE-01/01b: ADAPTIVE_FUSION entry-quality knobs ───────────────────
-      // Diteruskan ke AdaptiveFusionStrategy.detectSignal (lewat AdaptiveStrategyEngine)
-      // agar anti-chase & conviction-veto bisa di-tune live tanpa ubah kode.
-      // - maxEntryExtensionATR: tolak entry bila |close−EMA9|/ATR melebihi ini.
-      // - afRejectOnDissent: tolak entry saat komponen saling berlawanan (2-1).
-      // - afMinVotes: kuorum minimum komponen searah (2 = default; 3 = unanim).
       maxEntryExtensionATR: strat.maxEntryExtensionATR ?? 1.5,
-      afRejectOnDissent:    strat.afRejectOnDissent ?? true,
-      // v2.3 spec (STRATEGIES.md §4): afMinVotes default 2 → 3 (konsensus lebih kuat).
-      afMinVotes:           strat.afMinVotes ?? 3,
-
       strongTrendTPMult:    strat.strongTrendTPMult ?? 1,
 
       // ── Eksekusi & posisi ─────────────────────────────────────────────────
@@ -296,13 +286,10 @@ class BotEngine extends EventEmitter {
 
       // Per-strategy leg overrides + multi-leg component enablement (SSOT: strategyDefaults)
       typeOverrides: strat.typeOverrides || {},
-      enabledComponents: strat.enabledComponents || strat.smcEnabledComponents || null,
-      afEnabledComponents: strat.afEnabledComponents || null,
-      afCombinationMode: strat.afCombinationMode,
-      afUseThreeComponentVoting: strat.afUseThreeComponentVoting,
+      enabledComponents: strat.enabledComponents || null,
       mdCombinationMode: strat.mdCombinationMode,
 
-      // Full strategy SSOT knobs (smc*, typeOverrides, race flags, …)
+      // Full strategy SSOT knobs (typeOverrides, race flags, …)
       ...stratKnobs,
 
       // ── DB overrides (SELALU override semua default di atas) ─────────────
@@ -317,9 +304,6 @@ class BotEngine extends EventEmitter {
       ),
     };
 
-    const { normalizeSmcParams } = require("../../../core/strategy-engine/af/smcParamCompat");
-    const { applyDryRunStrategyRelaxations } = require("../../../config/dryRunStrategyRelaxations");
-    this.config = applyDryRunStrategyRelaxations(normalizeSmcParams(this.config));
     if (runtimeDryRun) this.config.dryRun = true;
 
     this.state = {
@@ -334,10 +318,6 @@ class BotEngine extends EventEmitter {
       errors:        0,
       lastTick:      null,
       lastPrice:     null,
-
-      // Multi-position tracking (v3.0 — ADAPTIVE_FUSION mode)
-      // Maps componentId (A/B/C) → {side, entry, sl, tp, component, riskAmt, ...}
-      positions:       new Map(),
 
       // Risk management tracking
       dailyTradeCount: 0,        // Jumlah trade hari ini
@@ -380,34 +360,6 @@ class BotEngine extends EventEmitter {
     this._reportInterval = null;
     this._lastGrokNewsCallAt = 0;
     this._newsTradeKeys = new Set();
-  }
-
-  /**
-   * Get real-time strategy rankings for Adaptive Fusion Strategy
-   * Returns array of ranked components with scores and activation status
-   */
-  getStrategyRankings() {
-    try {
-      const SmartMoneyConceptsStrategy = require("../../../core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
-      const afs = new SmartMoneyConceptsStrategy();
-      
-      const volatility = this.state?.volatility || 1.0;
-      const trendStrength = this.state?.trendStrength || 0.1;
-      
-      const rankings = afs.rankByMarketConditions({
-        volatility,
-        trend_strength: trendStrength,
-      });
-      
-      const balance = this.config.capital || 0;
-      return rankings.map(r => ({
-        ...r,
-        canActivate: balance >= (r.key === 'A' ? 500 : r.key === 'B' ? 50 : 0),
-      }));
-    } catch (err) {
-      this._log("error", `Failed to get strategy rankings: ${err.message}`);
-      return [];
-    }
   }
 
   /**
@@ -1426,8 +1378,6 @@ class BotEngine extends EventEmitter {
               balance:          this.state.capital,
 
               // alignment, anti-chase, dan SL komponen-C (VOLATILE) aktif live.
-              afMinVotes:           this.config.afMinVotes,
-              afRejectOnDissent:    this.config.afRejectOnDissent,
               maxEntryExtensionATR: this.config.maxEntryExtensionATR,
               htfTrend:             this.state.htfTrend,
               htfTrendStrength,
@@ -1535,99 +1485,6 @@ class BotEngine extends EventEmitter {
               filteredSignal = null;
             }
 
-            // ── MULTI-POSITION MODE (v3.0): ADAPTIVE_FUSION independent components ──
-            // Sprint 8: use AdaptiveFusionUmbrella (SMC + Wyckoff + VSA voting).
-            if (this.config.strategyKey === "ADAPTIVE_FUSION" && this.state.positions) {
-              const indicatorSnapshot = {};
-              const { strategyRegistry } = require("../../../core/strategy-engine/index");
-              let afInstance = strategyRegistry.get("SMART_MONEY_CONCEPTS");
-              if (!afInstance || typeof afInstance.detectSignalMulti !== "function") {
-                const AdaptiveFusionUmbrella = require("../../../core/strategy-engine/umbrellas/AdaptiveFusionUmbrella");
-                afInstance = new AdaptiveFusionUmbrella();
-              }
-              const multiSignal = afInstance.detectSignalMulti(indicators, lastIdx, {
-                ...this.config,
-                volatility:           atrPctNow,
-                trend_strength:       trendStr,
-                balance:              this.state.capital,
-                afRejectOnDissent:    this.config.afRejectOnDissent,
-                maxEntryExtensionATR: this.config.maxEntryExtensionATR,
-                htfTrend:             this.state.htfTrend,
-                htfTrendStrength,
-                htfTrendStrengthMin:  this.config.htfTrendStrengthMin,
-                pairTier:             this.config.pairTier,
-                symbol:               this.config.symbol,
-                tierOverrides:        this.config.tierOverrides,
-                volSmaMultiplier:     this.config.volSmaMultiplier,
-                afEnabledComponents:  this.config.afEnabledComponents,
-                afMinComponentConfidence: this.config.afMinComponentConfidence,
-                afMinAggregateConfidence: this.config.afMinAggregateConfidence,
-                afUseThreeComponentVoting: this.config.afUseThreeComponentVoting,
-                afCombinationMode:    this.config.afCombinationMode,
-                afMinVotes:           this.config.afMinVotes,
-                selectedComponents:   this.config.selectedComponents || this.config.activeStrategyComponents,
-                afActiveRacers:       this.config.afActiveRacers || this.config.afActiveVoters,
-                typeOverrides:        this.config.typeOverrides,
-                candleTimestamp:      Date.now(),
-                dailyRegime:          this.state.dailyRegime,
-              });
-              // Persist vote breakdown onto indicator snapshot for entryContext
-              if (multiSignal?.meta?.afVotes || multiSignal?.meta?.signalComponents || multiSignal?.meta?.afRace) {
-                indicatorSnapshot.signalComponents = multiSignal.meta.signalComponents
-                  || multiSignal.meta.afVotes?.breakdown
-                  || {};
-                indicatorSnapshot.afVotes = multiSignal.meta.afVotes || null;
-                indicatorSnapshot.afRace = multiSignal.meta.afRace || null;
-                if (multiSignal.meta.winningComponent) {
-                  indicatorSnapshot.winningComponent = multiSignal.meta.winningComponent;
-                  indicatorSnapshot.strategyLabel = multiSignal.meta.strategyLabel || null;
-                }
-              }
-
-              // Check each component independently for entry
-              // Direction lock across A/B/C: first open component locks direction for the tick.
-              let lockedDirection = null;
-              for (const [, openPos] of this.state.positions) {
-                if (openPos?.side) { lockedDirection = openPos.side; break; }
-              }
-              for (const componentId of ["A", "B", "C"]) {
-                const componentSignal = multiSignal[componentId];
-                if (!componentSignal) continue;
-
-                // Check if this component already has an open position
-                if (this.state.positions.has(componentId)) {
-                  continue; // Component already trading
-                }
-
-                // Cross-component hedge guard (legacy AF multi-position path)
-                if (lockedDirection && componentSignal !== lockedDirection) {
-                  this._log("info",
-                    `[Multi-AF:${componentId}] ${componentSignal} ditolak — komponen lain sudah ${lockedDirection}`
-                  );
-                  continue;
-                }
-
-                // Check component-level risk gates
-                const compCooldown = this.state.componentCooldown.get(componentId);
-                if (compCooldown && Date.now() < compCooldown) {
-                  continue; // Component in cooldown
-                }
-
-                const compConsecLoss = this.state.componentConsecLoss.get(componentId) || 0;
-                if (compConsecLoss >= this.config.maxConsecLoss) {
-                  continue; // Component exceeded max consecutive loss
-                }
-
-                // Multi-position entry (pass the real regime so strong-trend TP can fire)
-                await this._handleMultiPositionSignal(componentId, componentSignal, price, atr, indicators, lastIdx, indicatorSnapshot, multiSignal.meta?.marketCond, multiSignal.meta?.confidence?.[componentId]);
-                if (this.state.positions.has(componentId)) {
-                  lockedDirection = componentSignal;
-                }
-              }
-              // Skip single-position logic below for AF in multi-position mode
-              return;
-            }
-
             if (filteredSignal && filteredSignal !== this.state.lastSignal) {
               const vol    = indicators.volumes[lastIdx]  ?? 0;
               const volSMA = indicators.volSMA[lastIdx]   ?? 1;
@@ -1644,37 +1501,8 @@ class BotEngine extends EventEmitter {
                 strategy:     this.config.strategyKey ?? null,
               };
 
-              // P1: For ADAPTIVE_FUSION, use component-aware SL/TP
               let signalOptions = {};
-              if (this.config.signalType === "ADAPTIVE_FUSION") {
-                const meta = getAdaptiveFusionMeta();
-                if (meta) {
-                  const SmartMoneyConceptsStrategy = require("../../../core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
-                  const afsInstance = new SmartMoneyConceptsStrategy();
-                  const riskCfg = afsInstance.calculateRiskConfig(price, atr, filteredSignal, meta.component, {
-                    marketCond: meta.marketCond,
-                    strongTrendTPMult: this.config.strongTrendTPMult ?? 1,
-                  });
-                  signalOptions.slDist = riskCfg.slDistance;
-                  signalOptions.tpDist = riskCfg.tpDistance;
-                  if (meta.marketCond === "STRONG_TREND" && this.config.riskPerTradeStrong > 0) {
-                    signalOptions.riskPerTrade = this.config.riskPerTradeStrong;
-                  }
-                  indicatorSnapshot.afComponent  = meta.component;
-                  indicatorSnapshot.afVotes      = meta.votes;
-                  indicatorSnapshot.afMarketCond = meta.marketCond;
-                  indicatorSnapshot.afConfidence = meta.componentConfidence ?? null;
-                  indicatorSnapshot.afAggregateConfidence = meta.aggregateConfidence ?? null;
-                  const tpMultNote = riskCfg.strongTrendTPApplied
-                    ? ` | TP×${this.config.strongTrendTPMult} (STRONG_TREND)`
-                    : "";
-                  const confNote = meta.aggregateConfidence != null ? ` | Conf ${meta.aggregateConfidence}%` : "";
-                  this._log("info",
-                    `[AF] Component: ${meta.component} | Votes: ${JSON.stringify(meta.votes)} | ` +
-                    `RR 1:${riskCfg.riskReward} | SL×${riskCfg.slMultiplier} TP×${riskCfg.tpMultiplier}${tpMultNote}${confNote}`
-                  );
-                }
-              } else if (isMeanReversionKey(this.config.signalType) || isMeanReversionKey(this.config.strategyKey)) {
+              if (isMeanReversionKey(this.config.signalType) || isMeanReversionKey(this.config.strategyKey)) {
                 const mrMeta = typeof this.strategy.getLastSignalMeta === "function"
                   ? this.strategy.getLastSignalMeta()
                   : null;
@@ -2616,7 +2444,7 @@ class BotEngine extends EventEmitter {
     const pairSlMult = hasAbsoluteSlTp ? 1 : (this.config.pairSlMultiplier || 1);
     const baseSlDist = options.slDist != null ? options.slDist : atr * this.config.atrMultiplier;
     const derivedSlDist = baseSlDist * pairSlMult;
-    // tpDist can be overridden independently (used by ADAPTIVE_FUSION per-component RR)
+    // tpDist can be overridden independently
     const derivedTpDist = options.tpDist != null ? options.tpDist * pairSlMult : derivedSlDist * this.config.riskReward;
     const sl = hasAbsoluteSlTp
       ? Number(options.slPrice)
@@ -2682,53 +2510,12 @@ class BotEngine extends EventEmitter {
     // strategyKey. Simpan atribusi eksplisit + SL/TP + multiplier ke snapshot
     // indikator yang dipersist di kolom trades.indicators agar setiap trade bisa
     // ditelusuri ke strategi yang memfire-nya (AC-04).
-    // Sprint 12 AF/TS race: prefer winning racer label over umbrella key.
+    // Prefer the winning Mean Drift component over its umbrella key.
     let attributionKey = this.config.strategyKey;
     let attributionLabel = this.config.strategyLabel;
     try {
       const sk = normalizeStrategyKey(String(this.config.strategyKey || this.config.signalType || "").toUpperCase());
       if (
-        sk === "SMART_MONEY_CONCEPTS" || sk === "WYCKOFF" || sk === "VOLUME_SPREAD_ANALYSIS"
-      ) {
-        const afMeta = (() => {
-          try {
-            const { strategyRegistry: reg } = require("../../../core/strategy-engine/index");
-            return reg.get("SMART_MONEY_CONCEPTS")?.getLastSignalMeta?.()
-              || reg.get(sk)?.getLastSignalMeta?.()
-              || null;
-          } catch {
-            return null;
-          }
-        })();
-        if (afMeta?.winningComponent) {
-          attributionKey = afMeta.winningComponent;
-          attributionLabel = afMeta.strategyLabel || attributionLabel;
-          if (indicatorSnapshot) {
-            indicatorSnapshot.winningComponent = afMeta.winningComponent;
-            indicatorSnapshot.strategyLabel = attributionLabel;
-            indicatorSnapshot.signalComponents = afMeta.signalComponents || null;
-            indicatorSnapshot.afRace = afMeta.afRace || null;
-            if (afMeta.afVotes) indicatorSnapshot.afVotes = afMeta.afVotes;
-            if (afMeta.winningComponent === "VOLUME_SPREAD_ANALYSIS") {
-              indicatorSnapshot.vsaPatternType = afMeta.vsaPatternType ?? null;
-              indicatorSnapshot.vsaSpread = afMeta.vsaSpread ?? null;
-              indicatorSnapshot.vsaVolume = afMeta.vsaVolume ?? null;
-              indicatorSnapshot.vsaAvgSpread = afMeta.vsaAvgSpread ?? null;
-              indicatorSnapshot.vsaAvgVolume = afMeta.vsaAvgVolume ?? null;
-              indicatorSnapshot.vsaSwingProximity = afMeta.vsaSwingProximity ?? null;
-              indicatorSnapshot.vsaReversal = afMeta.vsaReversal ?? null;
-            } else if (afMeta.winningComponent === "WYCKOFF") {
-              indicatorSnapshot.wyPatternType = afMeta.wyPatternType ?? null;
-              indicatorSnapshot.wyAccumulationBars = afMeta.wyAccumulationBars ?? null;
-              indicatorSnapshot.wyFakeBreakDepthAtr = afMeta.wyFakeBreakDepthAtr ?? null;
-              indicatorSnapshot.wyReclameBars = afMeta.wyReclameBars ?? null;
-              indicatorSnapshot.wyVolumeRatio = afMeta.wyVolumeRatio ?? null;
-              indicatorSnapshot.wySosOrSow = afMeta.wySosOrSow ?? null;
-              indicatorSnapshot.wyLpsLevel = afMeta.wyLpsLevel ?? null;
-            }
-          }
-        }
-      } else if (
         sk === "MEAN_REVERSION" || sk === "SUPPLY_AND_DEMAND" || sk === "STATISTICAL_ARBITRAGE"
         || sk === "MEAN_DRIFT"
       ) {
@@ -3169,7 +2956,7 @@ class BotEngine extends EventEmitter {
             dryRun:     false,
             orderId:    order?.orderId,
             indicators: enrichedSnapshot,
-            // Persist winning-racer canonical key (WYCKOFF / SUPPLY_AND_DEMAND / …), not umbrella.
+            // Persist winning-racer canonical key for component-level attribution.
             strategyName: attributionKey ?? this.config.strategyKey ?? null,
             winningComponent: mlEntry.winningComponent,
             signalDelayMs:    mlEntry.signalDelayMs,
@@ -3296,295 +3083,6 @@ class BotEngine extends EventEmitter {
         dryRun:     true,
       });
       return true;
-    }
-  }
-
-  // ─────────────────────────────────────────────
-  // MULTI-POSITION SIGNAL HANDLING (v3.0)
-  // ─────────────────────────────────────────────
-
-  async _handleMultiPositionSignal(componentId, signal, price, atr, indicators, lastIdx, indicatorSnapshot, marketCond = "NORMAL", confidence = null) {
-    if (!signal || !atr) return;
-
-    const SmartMoneyConceptsStrategy = require("../../../core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
-    const afStrategy = new SmartMoneyConceptsStrategy();
-    const { resolveScalpingGateFlags, resolveIntradayGateFlags, resolveSwingGateFlags, applySmcSideRegimeGate, applySmcFundingGuard } = require("../../../core/strategy-engine/af/smcEntry");
-    const { checkNoTradeSessionGate } = require("../../../core/risk-engine/entryRiskGates");
-    const runtimeStrategyKey = this.config.signalType || this.config.strategyKey || this.config.name;
-
-    // Map legacy letters → type names for typeOverrides lookup
-    const typeName = { A: "Scalping", B: "Intraday", C: "Swing" }[componentId] || componentId;
-
-    // Sprint 14 live-safety gate: unproven legs (the new 5m Scalping) are
-    // Advance-backtest-only and must not trade real money until they clear
-    // walk-forward validation. Real-live only (dryRun === false) — dry-run still
-    // exercises every leg. Skip-only: cannot enable anything, only blocks.
-    if (this.config.dryRun === false) {
-      const { isTypeLiveEligible } = require("../../../config/liveTradeTypeGate");
-      if (!isTypeLiveEligible(runtimeStrategyKey, typeName)) {
-        this._log("info", `[Multi-AF:${componentId}] ${typeName} leg skipped — backtest-only, not live-eligible (Sprint 14)`);
-        return;
-      }
-    }
-
-    const typeOverride = this.config.typeOverrides?.[typeName] || this.config.typeOverrides?.[componentId] || {};
-
-    // Sprint 13: Side×Regime for Scalping LONGs in CHOP (live parity with backtest)
-    if (typeName === "Scalping") {
-      const flags = resolveScalpingGateFlags({ ...this.config, ...typeOverride, typeOverrides: this.config.typeOverrides });
-      const ts = indicatorSnapshot?.candleTimestamp
-        ?? indicators?.timestamps?.[lastIdx]
-        ?? Date.now();
-      const sessionGate = checkNoTradeSessionGate({
-        timestamp: ts,
-        noTradeSessions: flags.noTradeSessions,
-        enabled: flags.smcSessionFilter,
-        tradeTier: "Scalping",
-        strategyKey: this.config.strategyKey || "SMART_MONEY_CONCEPTS",
-      });
-      if (!sessionGate.ok) {
-        this._log("info", `[Multi-AF:${componentId}] ${signal} ditolak — ${sessionGate.reason}`);
-        return;
-      }
-      const dailyRegime = this.state.dailyRegime || indicatorSnapshot?.dailyRegime || "UNKNOWN";
-      const sideGate = applySmcSideRegimeGate({
-        signal,
-        dailyRegime,
-        enabled: flags.smcBlockLongInChop === true,
-      });
-      if (!sideGate.allow) {
-        this._log("info", `[Multi-AF:${componentId}] ${signal} ditolak — ${sideGate.reason}`);
-        return;
-      }
-    }
-
-    // Sprint 22: Intraday session (London block) + CHOP all-sides gate (live parity)
-    if (typeName === "Intraday") {
-      const flags = resolveIntradayGateFlags({ ...this.config, ...typeOverride, typeOverrides: this.config.typeOverrides });
-      const ts = indicatorSnapshot?.candleTimestamp
-        ?? indicators?.timestamps?.[lastIdx]
-        ?? Date.now();
-      const sessionGate = checkNoTradeSessionGate({
-        timestamp: ts,
-        noTradeSessions: flags.noTradeSessions,
-        enabled: flags.smcSessionFilter,
-        tradeTier: "Intraday",
-        strategyKey: this.config.strategyKey || "SMART_MONEY_CONCEPTS",
-      });
-      if (!sessionGate.ok) {
-        this._log("info", `[Multi-AF:${componentId}] ${signal} ditolak — ${sessionGate.reason}`);
-        return;
-      }
-      const dailyRegime = this.state.dailyRegime || indicatorSnapshot?.dailyRegime || "UNKNOWN";
-      const sideGate = applySmcSideRegimeGate({
-        signal,
-        dailyRegime,
-        enabled: flags.smcBlockAllInChop === true,
-        blockAllInChop: true,
-      });
-      if (!sideGate.allow) {
-        this._log("info", `[Multi-AF:${componentId}] ${signal} ditolak — ${sideGate.reason}`);
-        return;
-      }
-    }
-
-    // Sprint 13 Swing: funding premium guard
-    if (typeName === "Swing") {
-      const swingFlags = resolveSwingGateFlags({ ...this.config, ...typeOverride, typeOverrides: this.config.typeOverrides });
-      if (swingFlags.smcFundingGuard) {
-        const rate = indicatorSnapshot?.fundingRate
-          ?? indicators?.fundingRate?.[lastIdx]
-          ?? this.state.fundingRate
-          ?? null;
-        const fundGate = applySmcFundingGuard({
-          signal,
-          fundingRate: rate,
-          enabled: true,
-          maxAbsRate: swingFlags.smcMaxFundingRate,
-        });
-        if (!fundGate.allow) {
-          this._log("info", `[Multi-AF:${componentId}] ${signal} ditolak — ${fundGate.reason} (funding=${rate})`);
-          return;
-        }
-      }
-    }
-
-    // Calculate risk config for this component. Pass the real regime so
-    // strongTrendTPMult (let winners run in STRONG_TREND) can fire.
-    // Sprint 13: honour typeOverrides SL/TP so Planned RR matches backtest (RR 2.0).
-    const riskCfg = afStrategy.calculateRiskConfig(price, atr, signal, typeName, {
-      marketCond: marketCond || "NORMAL",
-      strongTrendTPMult: this.config.strongTrendTPMult ?? 1,
-      slMultiplier: typeOverride.slAtrMult ?? this.config.slAtrMult,
-      tpMultiplier: typeOverride.tpAtrMult ?? this.config.tpAtrMult,
-      tpMode: typeOverride.tpMode,
-      slPlusPartial1Pct: typeOverride.slPlusPartial1Pct,
-      slPlusPartial2Pct: typeOverride.slPlusPartial2Pct,
-      slPlusM1R: typeOverride.slPlusM1R,
-      slPlusM2R: typeOverride.slPlusM2R,
-      slPlusBeOffsetR: typeOverride.slPlusBeOffsetR,
-      minRr: typeOverride.minRr,
-      minSlPct: typeOverride.minSlPct,
-      minSlPctMode: typeOverride.minSlPctMode,
-      minSlAtrMult: typeOverride.minSlAtrMult,
-    });
-
-    if (!riskCfg || !(riskCfg.slDistance > 0) || !(riskCfg.tpDistance > 0)) {
-      this._log("info", `[Multi-AF:${componentId}] ${signal} ditolak — risk config rejected (min SL / invalid levels)`);
-      return;
-    }
-
-    const baseSlDist = riskCfg.slDistance;
-    const slDist = baseSlDist * (this.config.pairSlMultiplier || 1);
-    const tpDist = riskCfg.tpDistance * (this.config.pairSlMultiplier || 1);
-
-    const sl = signal === "LONG" ? price - slDist : price + slDist;
-    const tp = signal === "LONG" ? price + tpDist : price - tpDist;
-
-    // Validate SL/TP
-    if (!Number.isFinite(sl) || sl <= 0 || !Number.isFinite(tp) || tp <= 0) {
-      this._log("warn", `[Multi-AF:${componentId}] Invalid SL/TP — sl=${sl} tp=${tp}`);
-      return;
-    }
-    if ((signal === "LONG" && sl >= price) || (signal === "SHORT" && sl <= price)) {
-      this._log("warn", `[Multi-AF:${componentId}] SL on wrong side for ${signal}`);
-      return;
-    }
-
-    // Calculate position size based on risk — loss when SL hits must equal
-    // riskAmt, so qty = riskAmt / slDist. Dividing by the full SL→TP span (as
-    // before) silently under-sized every position ~2.8×.
-    //
-    // riskPerTrade is the COMBINED cap across all concurrent AF components, not
-
-    // (A/Scalping 0.5 : B/Intraday 1 : C/Swing 2) via the SAME riskShareForType
-    // helper the backtest engines use — single source of truth, so live sizing
-    // can never silently drift from the backtest (the 3× SMC live-risk bug
-    // class, 311e18d). With combined 0.035 → A 0.5%, B 1%, C 2%.
-    const { riskShareForType, applyLegRiskShare } = require("../../../core/risk-engine/typeRiskLadder");
-    const enabledComponents =
-      this.config.afEnabledComponents ||
-      this.config.enabledComponents ||
-      this.config.smcEnabledComponents ||
-      ["Scalping", "Intraday", "Swing"];
-    const { resolveNaturalRiskTypeOrder } = require("../../../config/tradeTypeAvailability");
-    const riskTypeOrder = resolveNaturalRiskTypeOrder(runtimeStrategyKey, enabledComponents);
-    const legOverrides =
-      this.config.typeOverrides?.[typeName] ||
-      this.config.typeOverrides?.[componentId] ||
-      {};
-    const riskPerTrade = applyLegRiskShare(
-      riskShareForType(
-        componentId,
-        riskTypeOrder,
-        this.config.riskPerTrade || 0.01,
-        this.config.typeRiskWeights,
-      ),
-      legOverrides,
-    );
-    // Parity with RealStrategyBacktestService riskSizingBasis:"initial".
-    const riskBasis = this.config.riskSizingBasis === "initial"
-      ? (this.state.startCapital || this.config.capital || this.state.capital)
-      : this.state.capital;
-    const riskAmt = riskBasis * riskPerTrade;
-    const qty = slDist > 0 ? riskAmt / slDist : 0;
-
-    if (qty <= 0) {
-      this._log("warn", `[Multi-AF:${componentId}] Invalid qty=${qty}`);
-      return;
-    }
-
-    // AccountCoordinator gate (was missing on legacy AF multi-position path).
-    const botKey = this.config.botKey || `${this.config.userId ?? "anon"}:${this.config.symbol}:AF:${componentId}`;
-    const lev = this.config.leverage || 1;
-    const requiredMargin = (price * qty) / lev;
-    if (this.config.coordinator) {
-      const verdict = this.config.coordinator.canOpen({
-        botKey,
-        symbol: this.config.symbol,
-        requiredMargin,
-        groupKey: this.config.groupKey ?? null,
-        direction: signal,
-      });
-      if (!verdict.ok) {
-        this._log("warn", `[Multi-AF:${componentId}] Entry ditahan koordinator: ${verdict.reason}`);
-        return;
-      }
-      this.config.coordinator.reserve(botKey, {
-        symbol: this.config.symbol,
-        margin: requiredMargin,
-        groupKey: this.config.groupKey ?? null,
-        strategyKey: this.config.strategyKey ?? null,
-        direction: signal,
-      });
-    }
-
-    // Create position object
-    const positionId = `${componentId}-${Date.now()}`;
-    const tpMode = riskCfg.preferredTpMode || typeOverride.tpMode || this.config.tpMode || "full";
-    const position = {
-      positionId,
-      componentId,
-      tradeType: typeName,
-      symbol: this.config.symbol,
-      side: signal,
-      entry: price,
-      sl,
-      tp,
-      qty,
-      size: qty,
-      riskAmt,
-      openTime: new Date().toISOString(),
-      openCandle: lastIdx,
-      unrealizedPL: 0,
-      confidence: confidence ?? null,
-      marketCond: marketCond || "NORMAL",
-      marginReserved: requiredMargin,
-      coordinatorBotKey: botKey,
-      // SL+ / partial ladder — parity with backtest typeOverrides + calculateRiskConfig
-      tpMode,
-      slPlusPartial1Pct: riskCfg.slPlusPartial1Pct ?? typeOverride.slPlusPartial1Pct ?? this.config.slPlusPartial1Pct,
-      slPlusPartial2Pct: riskCfg.slPlusPartial2Pct ?? typeOverride.slPlusPartial2Pct ?? this.config.slPlusPartial2Pct,
-      slPlusM1R: riskCfg.slPlusM1R ?? typeOverride.slPlusM1R ?? this.config.slPlusM1R ?? 1.0,
-      slPlusM2R: riskCfg.slPlusM2R ?? typeOverride.slPlusM2R ?? this.config.slPlusM2R ?? 2.0,
-      slPlusBeOffsetR: riskCfg.slPlusBeOffsetR ?? typeOverride.slPlusBeOffsetR ?? this.config.slPlusBeOffsetR ?? 0.3,
-      remainingSize: qty,
-      R: slDist,
-      slCurrent: sl,
-      m1: false, m2: false, m3: false,
-      makerEntry: typeOverride.makerEntry === true || this.config.makerEntry === true,
-    };
-
-    // Store position
-    this.state.positions.set(componentId, position);
-
-    const confNote = confidence != null ? ` | Conf ${confidence}%` : "";
-    this._log("info",
-      `[Multi-AF:${componentId}] ENTRY ${signal} @ $${price.toFixed(2)} | ` +
-      `SL $${sl.toFixed(2)} TP $${tp.toFixed(2)} | ` +
-      `RR 1:${riskCfg.riskReward.toFixed(2)} | Qty ${qty.toFixed(4)}${confNote}`
-    );
-
-    // Execute order in live mode
-    if (!this.config.dryRun && this.client) {
-      try {
-        const order = await this.client.createOrder({
-          symbol: this.config.symbol,
-          side: signal,
-          type: "MARKET",
-          quantity: qty,
-          takeProfitPrice: tp,
-          stopLossPrice: sl,
-        });
-        position.orderId = order.id;
-        this._log("info", `[Multi-AF:${componentId}] Order placed: ${order.id}`);
-      } catch (err) {
-        this._log("error", `[Multi-AF:${componentId}] Order failed: ${err.message}`);
-        this.state.positions.delete(componentId);
-        if (this.config.coordinator) {
-          this.config.coordinator.release(botKey);
-        }
-      }
     }
   }
 

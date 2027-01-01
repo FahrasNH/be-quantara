@@ -19,10 +19,10 @@ function test(name, fn) {
 
 console.log("\n📋 tpMode multi-strategy override\n");
 
-test("BotEngine: tpMode full dari DB override strategi Wyckoff default partial", () => {
+test("BotEngine: tpMode full dari DB override default strategi", () => {
   const eng = new BotEngine({
     symbol: "WLDUSDT",
-    strategyKey: "WYCKOFF",
+    strategyKey: "MEAN_REVERSION",
     tpMode: "full",
     dryRun: true,
     capital: 1000,
@@ -33,7 +33,7 @@ test("BotEngine: tpMode full dari DB override strategi Wyckoff default partial",
 test("BotEngine: tpMode partial eksplisit aktif", () => {
   const eng = new BotEngine({
     symbol: "WLDUSDT",
-    strategyKey: "WYCKOFF",
+    strategyKey: "MEAN_REVERSION",
     tpMode: "partial",
     dryRun: true,
     capital: 1000,

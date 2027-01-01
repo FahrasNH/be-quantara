@@ -67,7 +67,7 @@ describe('PairClassifier', () => {
       const r = pairClassifier.classify('BTCUSDT');
       assert.equal(r.tier, 'LIQUID');
       assert.equal(r.riskLevel, 'LOW');
-      assert.ok(r.recommendedStrategies.includes('ADAPTIVE_FUSION'));
+      assert.ok(r.recommendedStrategies.includes('AF_BOS_DISPLACEMENT'));
       assert.ok(r.recommendedStrategies.includes('TREND_SURGE'));
       assert.ok(r.recommendedStrategies.includes('MEAN_REVERSION'));
       assert.deepEqual(r.blockedStrategies, []);
@@ -92,7 +92,7 @@ describe('PairClassifier', () => {
       assert.equal(r.riskLevel, 'HIGH-MED');
       assert.ok(r.recommendedStrategies.includes('MEAN_REVERSION'));
       assert.ok(!r.recommendedStrategies.includes('TREND_SURGE'));
-      assert.ok(r.blockedStrategies.includes('ADAPTIVE_FUSION'));
+      assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
       // Continuous SL/size now interpolate from the score instead of the
       // fixed tier step (1.3/0.75) — verify against the same formula.
       assert.ok(Math.abs(r.paramOverrides.slMultiplier - (1.0 + 0.5 * Math.min(Math.max((r.hybridScore - 0.40) / 0.45, 0), 1))) < 1e-9);
@@ -109,9 +109,9 @@ describe('PairClassifier', () => {
       const r = pairClassifier.classify('AVAXUSDT', metrics);
       assert.equal(r.tier, 'STABLE');
       assert.equal(r.riskLevel, 'MEDIUM');
-      assert.ok(r.recommendedStrategies.includes('ADAPTIVE_FUSION'));
+      assert.ok(!r.recommendedStrategies.includes('AF_BOS_DISPLACEMENT'));
       assert.ok(r.recommendedStrategies.includes('MEAN_REVERSION'));
-      assert.deepEqual(r.blockedStrategies, []);
+      assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
       // Continuous sizing: score sits mid-STABLE, so SL/size land between the
       // old LIQUID and STABLE fixed steps rather than exactly on 1.1/0.95.
       assert.ok(r.paramOverrides.slMultiplier > 1.0 && r.paramOverrides.slMultiplier < 1.3);
@@ -129,7 +129,7 @@ describe('PairClassifier', () => {
       const r = pairClassifier.classify('HYPEUSDT', metrics);
       assert.equal(r.tier, 'SEMI_VOLATILE');
       assert.equal(r.riskLevel, 'HIGH-MED');
-      assert.ok(r.blockedStrategies.includes('ADAPTIVE_FUSION'));
+      assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
     });
 
     it('thin microcap with hybrid metrics → VOLATILE', () => {
@@ -142,7 +142,7 @@ describe('PairClassifier', () => {
       assert.equal(r.riskLevel, 'HIGH');
       assert.ok(r.recommendedStrategies.includes('MEAN_REVERSION'));
       assert.ok(!r.recommendedStrategies.includes('TREND_SURGE'));
-      assert.ok(r.blockedStrategies.includes('ADAPTIVE_FUSION'));
+      assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
       assert.ok(r.blockedStrategies.includes('BREAKOUT_STORM'));
       assert.equal(r.paramOverrides.slMultiplier, 1.5);
       assert.equal(r.paramOverrides.positionSizeAdjustment, 0.55);
@@ -184,9 +184,9 @@ describe('PairClassifier', () => {
     it('TREND_SURGE blocked on ETHUSDT (LIQUID)', () => {
       assert.equal(pairClassifier.isStrategyBlocked('ETHUSDT', 'TREND_SURGE'), true);
     });
-    it('ADAPTIVE_FUSION NOT blocked on AVAXUSDT with stable metrics', () => {
+    it('ADAPTIVE_FUSION blocked on AVAXUSDT with stable metrics', () => {
       const metrics = { hv30: 70, atrPercent14: 3.0, liquidityRatio: 0.04, marketCapRank: 40 };
-      assert.equal(pairClassifier.isStrategyBlocked('AVAXUSDT', 'ADAPTIVE_FUSION', metrics), false);
+      assert.equal(pairClassifier.isStrategyBlocked('AVAXUSDT', 'ADAPTIVE_FUSION', metrics), true);
     });
   });
 
@@ -348,7 +348,7 @@ describe('PairClassifier', () => {
       const r = pc.classify('HYPEUSDT');
       assert.equal(r.tier, 'SEMI_VOLATILE');
       assert.equal(r.riskLevel, 'HIGH-MED');
-      assert.ok(r.blockedStrategies.includes('ADAPTIVE_FUSION'));
+      assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
       assert.ok(typeof r.hybridScore === 'number');
     });
 

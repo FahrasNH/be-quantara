@@ -1,31 +1,7 @@
 /**
- * RealStrategyBacktestService.js — Server-side 1:1 backtest engine.
- *
- * Replays historical candles through the REAL strategy classes
- * (AdaptiveFusionStrategy.detectSignal / calculateRiskConfig) + the REAL HTF
- * trend filter (detectHTFTrend) + the REAL risk gates, mirroring the decision
- * path of AdaptiveStrategyEngine._tick() / BotEngine._checkRiskGates().
- *
- * WHY: the legacy backtest ran a SIMPLIFIED re-implementation in the browser
- * (fe/src/engine/strategyBacktest.js) that drifted from live — different voting
- * logic, only an HTF *strength* gate (no directional block), flat SL/TP (not
- * component-aware), an EMA-reversal "Signal" exit that live does NOT have, and
- * single-timeframe (no 15m-entry + 1h-HTF layering). This engine removes that
- * drift by calling the same code live uses.
- *
- * Intentionally EXCLUDED (live-execution concerns, not strategy decisions —
- * they don't change which trades the strategy takes):
- *   - live ticker price / stale-signal guard (backtest fills at candle close)
- *   - signal idempotency cache (only matters for the 15-min live tick cache)
- *   - group coordinator / cross-bot account gates
- *   - exchange min-lot / margin-budget feasibility
- *
- * Exit model mirrors live AF: SL or TP only (intrabar high/low, SL checked
- * first = conservative). No opposite-signal exit.
+ * Component backtests for Mean Drift. BTC portfolio profiles run through
+ * their dedicated simulators in runBacktestJob.
  */
-
-const fs = require("fs");
-const path = require("path");
 const { calcIndicators, detectHTFTrend, calcEMA, calcATR, calcRSI, calcSMA, calcADX } = require("../../../core/analytics-engine/indicators");
 
 /**
@@ -61,7 +37,6 @@ function htfStrengthAtIndex(formingIndex, emaFast, emaSlow, atr) {
 }
 const { strategyRegistry } = require("../../../core/strategy-engine/index");
 const { STRATEGIES, resolveStrategyDefaults } = require("#config/strategyDefaults.js");
-const { normalizeSmcParams } = require("../../../core/strategy-engine/af/smcParamCompat");
 const { meanReversionRegimeFilter } = require("../../../core/signal-engine/htfRegimeFilter");
 const { computeStatisticalArbitrageZ } = require("../../../core/strategy-engine/md/statisticalArbitrageEntry");
 const { riskShareForType, applyLegRiskShare } = require("../../../core/risk-engine/typeRiskLadder");
@@ -72,14 +47,7 @@ const {
 } = require("../../../core/risk-engine/entryRiskGates");
 const { computeDailyTrendStrength, getRegimeForDate, applyRegimeGate } = require("../../../core/signal-engine/dailyRegimeGate");
 const {
-  resolveScalpingGateFlags,
-  resolveIntradayGateFlags,
   resolveSmcSessionGateFlags,
-  resolveSwingGateFlags,
-  buildSmcEntryFeatures,
-  applySmcSideRegimeGate,
-  applySmcFundingGuard,
-  buildCostModelMeta,
   holdHoursBetween,
 } = require("../../../core/strategy-engine/af/smcEntry");
 const {
@@ -134,18 +102,12 @@ function scalarIndicator(v, { min = -Infinity, max = Infinity } = {}) {
 
 // Strategy-key checks normalize ingress aliases via ACL — FE may send Gen2 component keys.
 const MR_COMPONENTS = new Set(["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
-const SMC_COMPONENTS = new Set(["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"]);
 
 const isMRKey = (k) => {
   const n = normalizeStrategyKey(String(k || "").toUpperCase());
   return MR_COMPONENTS.has(n)
     || ["SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"].includes(String(k || "").toUpperCase());
 };
-const isSmcKey = (k) => {
-  const n = normalizeStrategyKey(String(k || "").toUpperCase());
-  return SMC_COMPONENTS.has(n) || n === "ADAPTIVE_FUSION";
-};
-
 const isSaKey = (k) => String(k || "").toUpperCase() === "STATISTICAL_ARBITRAGE";
 
 /** Align benchmark (BTC) closes to entry-TF bar timestamps for SA residual z-score. */
@@ -196,20 +158,20 @@ function mergeTypeOverrides(baseOv, overrideOv) {
 function mergeBacktestCfg(base, optsConfig, feeModel) {
   const opts = optsConfig || {};
   const { typeOverrides: optsTypeOverrides, ...optsRest } = opts;
-  return normalizeSmcParams({
+  return {
     ...base,
     ...optsRest,
     typeOverrides: mergeTypeOverrides(base?.typeOverrides, optsTypeOverrides),
     makerFeeRate: opts.makerFeeRate ?? feeModel.makerFeeRate,
     fundingRate8h: feeModel.fundingRate8h,
     _feeModel: feeModel,
-  });
+  };
 }
 
 /**
  * Resolve the effective exit mode for one backtest leg.
  *
- * `tpMode` from the FE is a run-level/user choice, while Wyckoff's
+ * `tpMode` from the FE is a run-level/user choice, while the strategy's
  * `typeOverrides[leg].tpMode` is only a strategy default.  The explicit run
  * choice must win; otherwise spreading the leg override after the base config
  * silently turns Fixed TP back into the partial ladder.
@@ -238,87 +200,11 @@ function getExplicitTpMode(config) {
     : undefined;
 }
 
-/** Normalize FE/BE AF component aliases to canonical racer keys. */
-function _normalizeAfRacerKeys(raw) {
-  if (!Array.isArray(raw) || !raw.length) return [];
-  const out = new Set();
-  for (const c of raw) {
-    const k = normalizeStrategyKey(String(c || "").toUpperCase());
-    if (k === "SMART_MONEY_CONCEPTS" || String(c || "").toUpperCase() === "SMC") {
-      out.add("SMART_MONEY_CONCEPTS");
-    } else if (k === "WYCKOFF") {
-      out.add("WYCKOFF");
-    } else if (k === "VOLUME_SPREAD_ANALYSIS" || k === "VSA") {
-      out.add("VOLUME_SPREAD_ANALYSIS");
-    }
-  }
-  return [...out];
+function resolveBacktestStrategyDefaults(strategyKey) {
+  assertComponentBacktest({ strategyKey });
+  return resolveStrategyDefaults(strategyKey);
 }
 
-function _resolveAfActiveRacers(config = {}) {
-  return _normalizeAfRacerKeys(
-    config.afActiveRacers || config.afActiveVoters || config.selectedComponents,
-  );
-}
-
-/** VSA-only job — standalone key or FE collapse to SMART_MONEY_CONCEPTS engine. */
-function _isVsaOnlyJob(strategyKey, config = {}) {
-  if (strategyKey === "VOLUME_SPREAD_ANALYSIS") return true;
-  if (!isSmcKey(strategyKey)) return false;
-  const active = _resolveAfActiveRacers(config);
-  return active.length === 1 && active[0] === "VOLUME_SPREAD_ANALYSIS";
-}
-
-/** Wyckoff-only job — standalone key or FE collapse to SMART_MONEY_CONCEPTS engine. */
-function _isWyckoffOnlyJob(strategyKey, config = {}) {
-  if (strategyKey === "WYCKOFF") return true;
-  if (!isSmcKey(strategyKey)) return false;
-  const active = _resolveAfActiveRacers(config);
-  return active.length === 1 && active[0] === "WYCKOFF";
-}
-
-function _afRacersIncludeVsa(config = {}) {
-  return _resolveAfActiveRacers(config).includes("VOLUME_SPREAD_ANALYSIS");
-}
-
-/**
- * Backtest SSOT: merge component leg overrides when FE collapses racers into umbrella
- * engine keys.
- * - VSA gates live in STRATEGIES.VOLUME_SPREAD_ANALYSIS (not SMART_MONEY_CONCEPTS).
- * - Wyckoff partial-bank / blockedUtcHours / risk ladder live in STRATEGIES.WYCKOFF.
- * Without remount, Advance "Wyckoff" (engine=SMC + selectedComponents=[WYCKOFF])
- * silently runs SMC geometry → WR/PnL diverge from CLI strategyKey=WYCKOFF.
- */
-function resolveBacktestStrategyDefaults(strategyKey, config = {}) {
-  const base = resolveStrategyDefaults(strategyKey);
-
-  // Pure remount — do NOT overlay SMC typeOverrides (would wipe tpMode:partial,
-  // blockedUtcHours, makerEntry, Wyckoff ATR floors). Client opts still merge later
-  // via mergeBacktestCfg(base, opts.config).
-  if (_isWyckoffOnlyJob(strategyKey, config)) {
-    return { ...resolveStrategyDefaults("WYCKOFF") };
-  }
-
-  const vsaDefaults = STRATEGIES.VOLUME_SPREAD_ANALYSIS;
-  if (!vsaDefaults) return base;
-
-  if (_isVsaOnlyJob(strategyKey, config)) {
-    const vsaBase = resolveStrategyDefaults("VOLUME_SPREAD_ANALYSIS");
-    return {
-      ...vsaBase,
-      typeOverrides: mergeTypeOverrides(vsaBase.typeOverrides, base.typeOverrides),
-    };
-  }
-
-  if (_afRacersIncludeVsa(config) && isSmcKey(strategyKey)) {
-    return {
-      ...base,
-      typeOverrides: mergeTypeOverrides(base.typeOverrides, vsaDefaults.typeOverrides),
-    };
-  }
-
-  return base;
-}
 
 /**
  * Resolve MD race participants from Advance selectedComponents.
@@ -360,12 +246,10 @@ const { enrichMetaWithGradedScore } = require("../../../core/strategy-engine/sco
 /**
  * Resolve the winning racer/component key for trade attribution.
  * Never treat trade-leg names (Scalping/Intraday/Swing) as strategy components.
- * Prefer explicit winningComponent / afRace / getLastRaceMeta over stale meta.component
- * (Wyckoff evaluate always stamps component:"WYCKOFF" even when SMC wins the race).
+ * Prefer a recorded winner to the component that last evaluated the bar.
  */
 function resolveWinningComponentKey(meta, strategy, strategyKey) {
   if (meta?.winningComponent) return meta.winningComponent;
-  if (meta?.afRace?.winningComponent) return meta.afRace.winningComponent;
   const raceMeta = typeof strategy?.getLastRaceMeta === "function"
     ? strategy.getLastRaceMeta()
     : null;
@@ -373,7 +257,7 @@ function resolveWinningComponentKey(meta, strategy, strategyKey) {
   const comp = meta?.component;
   if (comp && !TRADE_LEG_NAMES.has(comp)) {
     const n = normalizeStrategyKey(String(comp).toUpperCase());
-    if (n && n !== "ADAPTIVE_FUSION") return n;
+    if (n && !isRetiredStrategy(n)) return n;
   }
   return strategyKey;
 }
@@ -383,8 +267,6 @@ function resolveEnrichedSignalMeta(strategy, strategyKey, rawMeta = null, tradeT
   const signalMeta = typeof strategy?.getLastSignalMeta === "function"
     ? strategy.getLastSignalMeta()
     : null;
-  // AF detectSignalMulti attaches gate/race overlays on multi.meta; merge with
-  // getLastSignalMeta() so Wyckoff/VSA ML fields propagate to positions/CSV.
   const meta = rawMeta
     ? {
         ...(signalMeta || {}),
@@ -402,10 +284,7 @@ function resolveEnrichedSignalMeta(strategy, strategyKey, rawMeta = null, tradeT
     TRADE_LEG_NAMES.has(meta.component) ? meta.component : null
   );
 
-  // SMC multi-leg detection already calculates the canonical graded score
-  // before applying the per-leg confidence floor. Preserve that exact score
-  // here. Re-scoring the merged meta loses sequence-only fields and produced
-  // a different (usually lower) score in CSV/RAG than the entry gate used.
+  // Preserve a graded score recorded by the strategy before merging signal metadata.
   const canonicalByLeg = meta.gradedConfidence || meta.gradedScores;
   const canonicalScore = leg && canonicalByLeg
     ? Number(canonicalByLeg[leg] ?? canonicalByLeg[leg === "Scalping" ? "A" : leg === "Intraday" ? "B" : "C"])
@@ -427,14 +306,6 @@ function resolveEnrichedSignalMeta(strategy, strategyKey, rawMeta = null, tradeT
     tradeType: leg,
     component: leg ?? (TRADE_LEG_NAMES.has(meta.component) ? meta.component : key),
   }, key);
-}
-
-/** Drop null/empty enrichment keys so later spreads do not clobber computed mlFeatures. */
-function definedEnrichmentOnly(obj) {
-  if (!obj || typeof obj !== "object") return {};
-  return Object.fromEntries(
-    Object.entries(obj).filter(([, v]) => v != null && v !== ""),
-  );
 }
 
 /** Sprint 15 + Sprint 16: collect all strategy ML enrichments from signal meta. */
@@ -600,9 +471,6 @@ function resolveStrategyDisplayName(strategyKey, cfg = {}) {
     });
     if (labels.length === 1) return labels[0];
     if (labels.length > 1) {
-      const afMode = String(cfg.afCombinationMode || "race").toLowerCase();
-      const isAf = comps.some((c) => isSmcKey(c));
-      if (isAf && afMode === "race") return `Adaptive Fusion race (${labels.join(", ")})`;
       const mdMode = String(cfg.mdCombinationMode || "race").toLowerCase();
       const isMd = comps.some((c) => isMRKey(c));
       if (isMd && mdMode === "race") return `Mean Drift race (${labels.join(", ")})`;
@@ -618,942 +486,6 @@ function resolveTradeDisplayName(strategyKey, cfg, meta, fallbackDisplayName) {
     return STRATEGIES[meta.winningComponent].label;
   }
   return fallbackDisplayName || resolveStrategyDisplayName(strategyKey, cfg);
-}
-
-/**
- * Run a faithful server-side backtest.
- *
- * @param {Object}   opts
- * @param {Array}    opts.entryCandles  - entry-TF candles {timestamp,open,high,low,close,volume}
- * @param {Array}    opts.htfCandles    - HTF candles (null = no HTF filter)
- * @param {string}   opts.strategyKey   - e.g. "ADAPTIVE_FUSION"
- * @param {number}   opts.capital       - starting capital
- * @param {Object}   [opts.config]      - override of the canonical strategy config
- * @param {boolean}  [opts.enableFees=true]
- * @param {boolean}  [opts.enableSlippage=false]
- * @returns {{trades:Array, equity:Array, stats:Object, meta:Object}}
- */
-// Multi-position backtest (v3.0): each AF component opens independent positions
-// Pass opts.debug=true to get a per-bar rejection log (capped at 500 entries).
-
-// AF-SCALP-02: rolling mean of ATR — per-leg baseline for the relative ATR gate.
-// cfg.atrMinMult/atrMaxMult are ABSOLUTE price-% bounds calibrated for a ~1h
-// chart (SMC: 0.8-5%). Applied TF-agnostically they starve low-TF legs: 5m BTC
-// ATR is 0.05-0.15%, so the 0.8% floor only passes during flash crashes
-// (Scalping = 3 trades / 12 months, all in extreme candles, worst-possible
-// fee+slippage conditions). The relative gate compares each bar's ATR to the
-// leg's OWN recent baseline instead — "market not dead / not panicking" means
-// the same thing on every timeframe.
-async function _runMultiPositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles) {
-  const strategyKey = opts.strategyKey || "ADAPTIVE_FUSION";
-  const startCapital = opts.capital || 1000;
-  const strategyDisplayName = resolveStrategyDisplayName(strategyKey, cfg);
-
-  // AF umbrella is a process singleton — clear ablation counters between runs.
-  if (typeof strategy.resetAblation === "function") strategy.resetAblation();
-
-  const indicators = calcIndicators(entryCandles, {
-    emaFast: cfg.emaFast ?? 9,
-    emaSlow: cfg.emaSlow ?? 21,
-    emaTrend: cfg.emaTrend ?? 50,
-    rsiPeriod: cfg.rsiPeriod ?? 14,
-    atrPeriod: cfg.atrPeriod ?? 14,
-  });
-
-  // Replay candles are immutable and this cache belongs to one job/leg only.
-  // Reuse overlapping event calculations without changing the signal rules.
-  indicators.wyckoffEventCache = { entries: new Map(), signature: null };
-
-  // Session / hour filters (Wyckoff Scalping blockedUtcHours, AMT VWAP) need bar times.
-  if (!indicators.timestamps) {
-    indicators.timestamps = entryCandles.map((c) => c.timestamp ?? c.openTime ?? c.time ?? null);
-  }
-
-  // SMART_MONEY_CONCEPTS entry-TF ADX (chop gate) + MEAN_REVERSION ADX regime gate (MD-SUB-01):
-  // calcIndicators does not populate adx — attach it for strategies that need it.
-  if (isSmcKey(strategyKey) || isMRKey(strategyKey)) {
-    indicators.adx = calcADX(indicators.highs, indicators.lows, indicators.closes, 14).adx;
-  }
-
-  const htfPtr = htfCandles?.length ? buildHtfIndexPointer(entryCandles, htfCandles) : null;
-  const htfTrendCache = new Map();
-
-  // Pre-compute HTF EMA fast/slow + ATR arrays for htfTrendStrength (mirrors BotEngine live calc)
-  let htfEmaFastArr = null, htfEmaSlowArr = null, htfAtrArr = null;
-  if (htfCandles?.length) {
-    const htfCloses = htfCandles.map(c => c.close);
-    const htfHighs  = htfCandles.map(c => c.high);
-    const htfLows   = htfCandles.map(c => c.low);
-    htfEmaFastArr = calcEMA(htfCloses, cfg.htfEmaFast ?? 9);
-    htfEmaSlowArr = calcEMA(htfCloses, cfg.htfEmaSlow ?? 21);
-    htfAtrArr     = calcATR(htfHighs, htfLows, htfCloses, cfg.atrPeriod ?? 14);
-  }
-
-  // Pre-compute daily trend strength for regime gate
-  let dailyTrendCache = null;
-  if (opts.dailyCandles?.length) {
-    const dailyCloses = opts.dailyCandles.map(c => c.close);
-    const dailyHighs = opts.dailyCandles.map(c => c.high);
-    const dailyLows = opts.dailyCandles.map(c => c.low);
-    const dailyTrend = computeDailyTrendStrength({
-      close: dailyCloses,
-      high: dailyHighs,
-      low: dailyLows,
-    });
-
-    // Build a causal dateMap: an intraday bar on date D may only use the
-    // previous fully closed daily candle (D-1). Mapping D to its own daily
-    // index leaks that day's final close/high/low into an intraday decision.
-    const dailyDateMap = new Map();
-    for (let i = 1; i < opts.dailyCandles.length; i++) {
-      const dateStr = new Date(opts.dailyCandles[i].timestamp).toISOString().split("T")[0];
-      dailyDateMap.set(dateStr, i - 1);
-    }
-    // If the feed has not published the current day's candle yet, allow the
-    // next calendar date to use the last fully closed candle as well.
-    const dailyLast = new Date(opts.dailyCandles.at(-1).timestamp);
-    dailyLast.setUTCDate(dailyLast.getUTCDate() + 1);
-    dailyDateMap.set(dailyLast.toISOString().split("T")[0], opts.dailyCandles.length - 1);
-
-    dailyTrendCache = { dailyTrend, dateMap: dailyDateMap };
-  }
-
-  function htfStrengthAt(i) {
-    if (!htfPtr || !htfEmaFastArr) return null;
-    return htfStrengthAtIndex(htfPtr[i], htfEmaFastArr, htfEmaSlowArr, htfAtrArr);
-  }
-
-  function htfTrendAt(i) {
-    if (!htfPtr) return null;
-    const j = htfPtr[i];
-    if (htfTrendCache.has(j)) return htfTrendCache.get(j);
-    const trend = htfEmaFastArr
-      ? htfTrendAtIndex(j, htfCandles, htfEmaFastArr, htfEmaSlowArr, cfg)
-      : detectHTFTrend(htfCandles.slice(0, j + 1), {
-        htfEmaFast: cfg.htfEmaFast ?? 9,
-        htfEmaSlow: cfg.htfEmaSlow ?? 21,
-        sidewaysThresholdPct: cfg.sidewaysThresholdPct ?? 0.2,
-      });
-    htfTrendCache.set(j, trend);
-    return trend;
-  }
-
-  const loopTiming = process.env.BACKTEST_TIMING === "1" ? Date.now() : 0;
-
-  const trades = [];
-  const equity = [{ date: isoOf(entryCandles[0]), value: startCapital }];
-  const debugLog = opts.debug ? [] : null; // per-bar rejection log (debug mode only)
-
-  // Multi-position state: Map<componentId, { side, entry, sl, tp, size, openIdx, ... }>
-  const positions = new Map();
-  const componentCooldown = new Map();
-  const componentConsecLoss = new Map();
-
-  // EXECUTION-STAGE ablation — instruments the gap between "signal fired inside
-  // detectSignalMulti" and "position actually opened". The strategy-internal
-  // funnel (SmartMoneyConceptsStrategy._ablation) stops at "passed"; these
-  // counters make every `continue` in the execution loop below visible, so a
-  // "N passed → 0 trades" run can be attributed to a specific execution gate.
-  // Purely observational — does NOT change any gate logic or threshold.
-  const execAbl = {
-    signalBars: 0,     // bars where multiSignal[componentId] was non-null
-    rejRegimeGate: 0,  // applyRegimeGate → allow:false (daily regime hard-block)
-    rejSideRegime: 0,  // applySmcSideRegimeGate → allow:false (Side×Regime)
-    rejFunding: 0,     // Swing funding guard → allow:false
-    rejPositionOpen: 0,// component already has an open position
-    rejCooldown: 0,    // post-loss cooldown still active
-    rejConsecLoss: 0,  // max consecutive losses reached
-    rejDailyTrades: 0, // maxTradesPerDay reached
-    rejDailyLoss: 0,   // maxDailyLossPct (incl floating) reached
-    rejAtrGate: 0,     // ATR relative/absolute range gate
-    rejSlTp: 0,        // sl/tp not finite
-    rejFeeEdge: 0,     // planned reward too small versus fee + slippage
-    rejSize: 0,        // computed position size <= 0
-    opened: 0,         // positions.set(...) actually executed
-  };
-
-  let capital = startCapital;
-  let dayKey = null;
-  let dailyTradeCount = 0;
-  let dailyLoss = 0;
-  let dailyStartCapital = startCapital;
-
-  const maxConsecLoss = cfg.maxConsecLoss ?? 3;
-  const maxTradesPerDay = cfg.maxTradesPerDay ?? 6;
-  const maxDailyLossPct = cfg.maxDailyLossPct ?? 0.03;
-  const atrMinPct = cfg.atrMinMult ?? 0;
-  const atrMaxPct = cfg.atrMaxMult ?? Infinity;
-
-  // atrGateRelative is a PER-LEG flag (typeOverrides[componentId].atrGateRelative),
-  // not a top-level one — this engine races multiple components (Scalping/Intraday/
-  // Swing) in the SAME loop, so the relative-vs-absolute decision must be resolved
-  // per componentId below, not once here off cfg.atrGateRelative (which is never
-  // set at top level and previously made the relative gate permanently dead code).
-  // Precompute unconditionally — building the array is cheap (single pass over ATR).
-  const atrBaselineArr = buildAtrBaseline(indicators.atr);
-  const cooldownMs = (cfg.cooldownAfterLoss ?? 0) * 60000;
-  const riskPerTrade = cfg.riskPerTrade ?? 0.01;
-
-  const warmup = Math.max(cfg.emaSlow ?? 21, cfg.atrPeriod ?? 14, 30) + 2;
-
-
-  // (see checkPartialMilestones in runRealBacktest). Previously this multi-position
-  // engine — the one SMART_MONEY_CONCEPTS/triple-type backtests actually use — had NO partial-TP
-  // path at all: "Is Partial" was always false regardless of the FE tpMode toggle.
-  // Per-leg tpMode is resolved onto cfg in runTripleTypeBacktest; an explicit
-  // run-level selection (Fixed/Partial) overrides the leg's strategy default.
-  const tpModeCfg = cfg.tpMode ?? "full";
-  const slPlusEnabled = tpModeCfg === "partial" && (cfg.slPlusEnabled ?? true);
-  const slPlusPartial1Pct = cfg.slPlusPartial1Pct ?? 0.40;
-  const slPlusPartial2Pct = cfg.slPlusPartial2Pct ?? 0.275;
-  // Ladder trigger points in R-multiples. Per-leg via typeOverrides[type] (cfg
-  // here is already the per-type merged config in runTripleTypeBacktest) — the
-  // milestone 1/2 R-thresholds were hardcoded 1.0/2.0 regardless of tradeType,
-  // so a leg-specific ladder (e.g. Swing 1.5R/2.67R) could never be tested.
-  const slPlusM1R = cfg.slPlusM1R ?? 1.0;
-  const slPlusM2R = cfg.slPlusM2R ?? 2.0;
-  // 0 = true breakeven; default 0.3 locks a small buffer (VAULT lesson).
-  const slPlusBeOffsetR = Number.isFinite(cfg.slPlusBeOffsetR) ? cfg.slPlusBeOffsetR : 0.3;
-
-  function checkPartialMilestones(componentId, position, c, exitIdx) {
-    if (!slPlusEnabled || !position || position.remainingSize <= 0) return;
-    const R = position.R;
-    if (!Number.isFinite(R) || R <= 0) return;
-
-    const favorableExtreme = position.side === "LONG" ? c.high : c.low;
-    const gain = position.side === "LONG" ? favorableExtreme - position.entry : position.entry - favorableExtreme;
-    const rMult = gain / R;
-    const m1R = position.slPlusM1R ?? slPlusM1R;
-    const m2R = position.slPlusM2R ?? slPlusM2R;
-    const p1 = position.slPlusPartial1Pct ?? slPlusPartial1Pct;
-    const p2 = position.slPlusPartial2Pct ?? slPlusPartial2Pct;
-    const beOff = Number.isFinite(position.slPlusBeOffsetR) ? position.slPlusBeOffsetR : slPlusBeOffsetR;
-
-    const partialAt = (price, size, reason, newSL) => {
-      let px = price;
-      // Partial takes are limit exits at the R-level (same as TP), not market stops.
-      const compOv = cfg.typeOverrides?.[componentId] || {};
-      const useMaker = compOv.makerEntry === true || cfg.makerEntry === true || position.makerEntry === true;
-      const makerRate = cfg.makerFeeRate ?? 0.0002;
-      if (slip && !useMaker) px = position.side === "LONG" ? px * (1 - slip) : px * (1 + slip);
-      const grossPnl = position.side === "LONG" ? (px - position.entry) * size : (position.entry - px) * size;
-      const entryFeeRate = useMaker ? makerRate : feeRate;
-      const exitFeeRate = useMaker ? makerRate : feeRate;
-      const fee = entryFeeRate * position.entry * size + exitFeeRate * px * size;
-      const pnl = grossPnl - fee;
-      capital += pnl;
-      position.remainingSize -= size;
-      position.slCurrent = newSL;
-      const tradeTypeLabel = typeof strategy.getTradeTypeLabel === "function"
-        ? strategy.getTradeTypeLabel(componentId)
-        : componentId;
-      trades.push(withBacktestEntryContext({
-        date: isoOf(c),
-        openTime: isoOf(entryCandles[position.openIdx]),
-        closeTime: isoOf(c),
-        side: position.side,
-        strategy: strategyKey,
-        component: tradeTypeLabel,
-        tradeType: tradeTypeLabel,
-        marketCond: position.marketCond,
-        entry: position.entry,
-        exit: px,
-        sl: position.sl,
-        tp: position.tp,
-        size,
-        grossPnl,
-        fee,
-        pnl,
-        pnlPct: (pnl / (position.entry * size)) * 100,
-        plannedRR: position.plannedRR,
-        confidence: position.confidence ?? null,
-        atr: position.atr ?? null,
-        entryRsi: position.entryRsi ?? null,
-        htfTrend: position.htfTrend ?? null,
-        dailyRegime: position.dailyRegime ?? null,
-        entryMeta: position.entryMeta ?? null,
-        reason,
-        result: pnl > 0 ? "win" : "loss",
-        isPartial: true,
-      }, position, position.winningComponent || strategyKey, position.strategyLabel || strategyDisplayName));
-    };
-
-    // Milestone 1: +slPlusM1R → partial (or 0% = BE-trail only), SL → entry±beOff*R.
-    // p1≥1 (or size≈remaining) = full bank at m1R — no runner left for taker SL_TRAIL drag.
-    if (!position.m1 && rMult >= m1R) {
-      position.m1 = true;
-      const partial = Math.min(position.originalSize * p1, position.remainingSize);
-      const newSL = position.side === "LONG" ? position.entry + beOff * R : position.entry - beOff * R;
-      const px = position.entry + (position.side === "LONG" ? m1R * R : -m1R * R);
-      if (partial > 0 && partial >= position.remainingSize * 0.999) {
-        closePosition(componentId, position, px, "TP", exitIdx);
-        position.remainingSize = 0;
-        return;
-      } else if (partial > 0 && partial < position.remainingSize) {
-        partialAt(px, partial, "Partial_1R", newSL);
-      } else {
-        position.slCurrent = newSL;
-      }
-    }
-
-    // Milestone 2: +slPlusM2R → partial 27.5% of ORIGINAL (capped to 90% of remaining), SL → +1R
-    if (position.m1 && !position.m2 && rMult >= m2R && position.remainingSize > 0) {
-      position.m2 = true;
-      const fromOriginal = position.originalSize * p2;
-      const partial = Math.min(fromOriginal, position.remainingSize * 0.90);
-      const newSL = position.side === "LONG" ? position.entry + R : position.entry - R;
-      if (partial > 0 && partial < position.remainingSize) {
-        partialAt(position.entry + (position.side === "LONG" ? m2R * R : -m2R * R), partial, "Partial_2R", newSL);
-      } else {
-        position.slCurrent = newSL;
-      }
-    }
-
-    // Milestone 3: +3R → log-only marker, no partial (mirrors live)
-    if (position.m1 && position.m2 && !position.m3 && rMult >= 3.0) {
-      position.m3 = true;
-    }
-  }
-
-  function closePosition(componentId, position, exitPrice, reason, exitIdx) {
-
-    //   entry (limit-at-level)  → maker, no slippage
-    //   TP exit (limit order)   → maker, no slippage
-    //   SL / TIME_STOP (market) → taker, slippage applies
-    // CSV3 forensics: gross PF 1.23 but net 0.95 — the whole gap is execution
-    // cost. 26 wins were paying taker on a TP that fills as a maker limit.
-    const compOv = cfg.typeOverrides?.[componentId] || {};
-    const useMaker = compOv.makerEntry === true || cfg.makerEntry === true;
-    const makerRate = cfg.makerFeeRate ?? 0.0002;
-    const isLimitExit = reason === "TP"; // TP = resting limit (maker); SL/time = market (taker)
-
-
-    const closeSize = position.remainingSize ?? position.size;
-
-    let px = exitPrice;
-    // Slippage only on MARKET exits (stop/time). Limit fills execute at the level.
-    if (slip && !(useMaker && isLimitExit)) {
-      px = position.side === "LONG" ? px * (1 - slip) : px * (1 + slip);
-    }
-    const grossPnl = position.side === "LONG"
-      ? (px - position.entry) * closeSize
-      : (position.entry - px) * closeSize;
-    const entryFeeRate = useMaker ? makerRate : feeRate;
-    const exitFeeRate  = (useMaker && isLimitExit) ? makerRate : feeRate;
-    const fee = entryFeeRate * position.entry * closeSize + exitFeeRate * px * closeSize;
-    const openTs = entryCandles[position.openIdx]?.timestamp ?? 0;
-    const closeTs = entryCandles[exitIdx]?.timestamp ?? 0;
-    const funding = estimateFundingCost(
-      position.entry, closeSize, openTs, closeTs,
-      cfg.simulateFunding !== false && feeRate > 0,
-      cfg.fundingRate8h ?? FUNDING_RATE_8H
-    );
-    const pnl = grossPnl - fee - funding;
-    capital += pnl;
-
-    // Sprint 13 Fee=0 audit: if cost model is ON, never emit silent zero fees
-    // on a real-sized close (guards against makerRate/feeRate misconfig).
-    let feeOut = fee;
-    if (feeRate > 0 && closeSize > 0 && feeOut === 0) {
-      feeOut = feeRate * (position.entry + px) * closeSize;
-    }
-
-    if (pnl < 0) {
-      const compLoss = (componentConsecLoss.get(componentId) || 0) + 1;
-      componentConsecLoss.set(componentId, compLoss);
-      dailyLoss += Math.abs(pnl);
-      componentCooldown.set(componentId, (entryCandles[exitIdx].timestamp ?? 0) + cooldownMs);
-    } else {
-      componentConsecLoss.set(componentId, 0);
-    }
-
-    const closeTime = isoOf(entryCandles[exitIdx]);
-    // Use human-readable trade type label if strategy supports it
-    const tradeTypeLabel = typeof strategy.getTradeTypeLabel === "function"
-      ? strategy.getTradeTypeLabel(componentId)
-      : componentId;
-
-    const holdHours = holdHoursBetween(openTs, closeTs);
-    const excursions = computeExcursionFields(position, px);
-
-    trades.push(withBacktestEntryContext({
-      date: closeTime,
-      openTime: isoOf(entryCandles[position.openIdx]),
-      closeTime,
-      side: position.side,
-      strategy: strategyKey,
-      component: tradeTypeLabel,
-      tradeType: tradeTypeLabel,
-      marketCond: position.marketCond || "NORMAL",
-      entry: position.entry,
-      exit: px,
-      sl: position.sl,
-      tp: position.tp,
-      size: closeSize,
-      grossPnl,
-      fee: feeOut,
-      funding,
-      pnl,
-      pnlPct: closeSize > 0 ? (pnl / (position.entry * closeSize)) * 100 : 0,
-      plannedRR: position.plannedRR,
-      confidence: position.confidence ?? null,
-      // GROK-FIX: entry-context snapshot forwarded for post-hoc Grok Confirm Gate.
-      atr: position.atr ?? null,
-      entryRsi: position.entryRsi ?? null,
-      htfTrend: position.htfTrend ?? null,
-      dailyRegime: position.dailyRegime ?? "UNKNOWN",
-      entryMeta: position.entryMeta ?? null,
-      // Sprint 13 ML / confidence component columns
-      sweepStrength: position.sweepStrength ?? null,
-      fvgSizeAtr: position.fvgSizeAtr ?? null,
-      obDistanceAtr: position.obDistanceAtr ?? null,
-      displacementPct: position.displacementPct ?? null,
-      htfAdx: position.htfAdx ?? null,
-      hourUtc: position.hourUtc ?? null,
-      volumeRatio: position.volumeRatio ?? null,
-      bbWidth: position.bbWidth ?? null,
-      bbSqueezeWidthAtr: position.bbSqueezeWidthAtr ?? null,
-      breakoutVolumeRatio: position.breakoutVolumeRatio ?? null,
-      retestDepthAtr: position.retestDepthAtr ?? null,
-      rejectionWickPct: position.rejectionWickPct ?? null,
-      consolidationBars: position.consolidationBars ?? null,
-      breakoutCandleAtr: position.breakoutCandleAtr ?? null,
-      fundingRateAtEntry: position.fundingRateAtEntry ?? null,
-      fundingForecast24h: position.fundingForecast24h ?? null,
-      holdHours,
-      confSweepStrength: position.confSweepStrength ?? null,
-      confFvgSize: position.confFvgSize ?? null,
-      confDisplacementPct: position.confDisplacementPct ?? null,
-      confHtfAlignment: position.confHtfAlignment ?? null,
-      confMitigationDepth: position.confMitigationDepth ?? null,
-      confObConfluence: position.confObConfluence ?? null,
-      sweepAgeBars: position.sweepAgeBars ?? null,
-      sweepToChochBars: position.sweepToChochBars ?? null,
-      chochToEntryBars: position.chochToEntryBars ?? null,
-      mfe: excursions.mfe,
-      mae: excursions.mae,
-      mfePercent: excursions.mfePercent,
-      maePercent: excursions.maePercent,
-      exitEfficiency: excursions.exitEfficiency,
-      vpVwapLevel: position.vpVwapLevel ?? null,
-      vpVahLevel: position.vpVahLevel ?? null,
-      vpValLevel: position.vpValLevel ?? null,
-      vpPocLevel: position.vpPocLevel ?? null,
-      vpTriggerType: position.vpTriggerType ?? null,
-      // Sprint 15 ML enrichments — only defined position keys (null must not
-      // overwrite explicit mfe/mae/sweepAgeBars set above).
-      ...Object.fromEntries(
-        ALL_ML_ENRICH_KEYS
-          .filter((k) => !k.startsWith("vp"))
-          .filter((k) => position[k] != null)
-          .map((k) => [k, position[k]])
-      ),
-      reason,
-      result: pnl > 0 ? "win" : "loss",
-      isPartial: false,
-    }, position, position.winningComponent || strategyKey, position.strategyLabel || strategyDisplayName));
-    positions.delete(componentId);
-  }
-
-  const totalBars = entryCandles.length;
-  const progressEvery = Math.max(500, Math.floor(totalBars / 100));
-
-  // Main loop
-  for (let i = warmup; i < entryCandles.length; i++) {
-    // Abort check + progress emit
-    if (opts.abortSignal?.aborted) break;
-    if (i % progressEvery === 0 && opts.onProgress) {
-      opts.onProgress(Math.round(i / totalBars * 100), i, totalBars);
-    }
-    // BT-FIX: yield every 250 bars on large runs (was 500). AF Wyckoff+VSA is ~3×
-    // heavier per bar; keep the main/worker event loop free for health + job polls.
-    // Child-process isolation (BacktestJobService) is the primary 502 guard; this
-    // yield still matters for BACKTEST_ISOLATE=0 and for IPC progress flush.
-    const yieldEvery = totalBars > 20_000 ? 250 : 500;
-    if (i % yieldEvery === 0) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    const c = entryCandles[i];
-    const price = c.close;
-    const atr = scalarIndicator(indicators.atr[i], { min: 0, max: 1e9 });
-    if (atr == null || price == null) {
-      equity.push({ date: isoOf(c), value: round2(capital) });
-      continue;
-    }
-
-    const dk = (isoOf(c) || "").slice(0, 10);
-    if (dk !== dayKey) {
-      dayKey = dk;
-      dailyTradeCount = 0;
-      dailyLoss = 0;
-      dailyStartCapital = capital;
-      // Daily reset: consecutive loss counters reset each day (mirrors live bot daily restart).
-      // Prevents one bad day from permanently blocking a component across months of backtest.
-      componentConsecLoss.clear();
-    }
-
-    // Monitor all open positions for SL/TP / TIME_STOP (maxHoldHours)
-    for (const [componentId, pos] of positions.entries()) {
-
-      // the SL/TP check below (mirrors runRealBacktest's single-position order).
-      updatePositionExcursions(pos, c);
-      checkPartialMilestones(componentId, pos, c, i);
-      if (!positions.has(componentId)) continue; // safety: milestone logic never fully closes, but guard anyway
-
-      // TIME_STOP: typeOverrides[leg].maxHoldHours (Scalping 2h / Intraday 6h / Swing 120h).
-      const holdOv = cfg.typeOverrides?.[pos.component || componentId] || {};
-      const maxHoldHours = holdOv.maxHoldHours
-        ?? holdOv.scalpingMaxHoldHours
-        ?? holdOv.swingMaxHoldHours
-        ?? (componentId === "Scalping" ? cfg.maxHoldHours : undefined);
-      if (maxHoldHours) {
-        const openTs = entryCandles[pos.openIdx]?.timestamp ?? 0;
-        const holdMs = (c.timestamp ?? 0) - openTs;
-        if (holdMs > maxHoldHours * 3600 * 1000) {
-          closePosition(componentId, pos, price, "TIME_STOP", i);
-          continue;
-        }
-      }
-
-      const stopLevel = pos.slCurrent;
-      const hitSL = pos.side === "LONG" ? c.low <= stopLevel : c.high >= stopLevel;
-      const hitTP = pos.side === "LONG" ? c.high >= pos.tp : c.low <= pos.tp;
-      if (hitSL) {
-        closePosition(componentId, pos, stopLevel, pos.m1 ? "SL_TRAIL" : "SL", i);
-      } else if (hitTP) {
-        closePosition(componentId, pos, pos.tp, "TP", i);
-      }
-    }
-
-    // Check market conditions
-    const emaF = indicators.emaFast?.[i];
-    const emaS = indicators.emaSlow?.[i];
-    const volatility = atr && price ? (atr / price) * 100 : 1.0;
-    const emaDelta = emaS > 0 ? Math.abs(emaF - emaS) / emaS : 0;
-    const trendStrength = Math.min(emaDelta * 50, 1.0);
-
-    const htfTrend = htfTrendAt(i);
-    if (htfTrend === "UNKNOWN") continue; // fail-closed
-
-    const entryDate = new Date(c.timestamp).toISOString().split("T")[0];
-    const dailyRegime = dailyTrendCache ? getRegimeForDate(entryDate, dailyTrendCache) : "UNKNOWN";
-
-    // Detect multi-component signals (AF v3.0 / SMC v3.1)
-    const multiSignal = strategy.detectSignalMulti(indicators, i, {
-      // BT-FIX: spread full strategy config so SMC knobs (smcMinConfidenceA/B/C,
-      // smcEnabledComponents, smcSweepVolMult, smcOBDispMult, …) actually reach
-      // the detector. Previously only af* keys were forwarded, so detectSignalMulti
-      // used its internal `?? 60` defaults and ignored our tuned gates → Scalping 0.
-      ...cfg,
-      balance: capital,
-      volatility,
-      trend_strength: trendStrength,
-      htfTrend,
-      htfTrendStrength: htfStrengthAt(i), // v3.3 fix: was missing → htfTrendStrengthMin gate blocked all
-      maxEntryExtensionATR: cfg.maxEntryExtensionATR,
-      afRejectOnDissent: cfg.afRejectOnDissent,
-      pairTier: cfg.pairTier,
-      tierOverrides: cfg.tierOverrides,
-      volSmaMultiplier: cfg.volSmaMultiplier,
-      marketThresholds: cfg.marketThresholds,
-      afEnabledComponents: cfg.afEnabledComponents,
-      afMinComponentConfidence: cfg.afMinComponentConfidence,
-      afMinAggregateConfidence: cfg.afMinAggregateConfidence,
-
-      regimeDetection: cfg.regimeDetection, // EMA gap thresholds, ADX strength
-      typeOverrides: cfg.typeOverrides, // per-leg overrides (Scalping/Intraday/Swing)
-      candleTimestamp: c.timestamp, // Sprint 13 session filter
-      dailyRegime,
-    });
-
-
-    const nowMs = c.timestamp ?? 0; // backtest "now" = current candle time (NOT wall-clock)
-
-    // Debug: log rejection reason for each bar (capped at 500 to avoid huge responses)
-    if (debugLog != null && debugLog.length < 500) {
-      const anyFired = ["Scalping", "Intraday", "Swing"].some(k => multiSignal[k]);
-      if (!anyFired) {
-        const blockReasons = [];
-        const mc = multiSignal.meta?.marketCond;
-        if (mc === "DEAD_MARKET")     blockReasons.push("DEAD_MARKET");
-        if (mc === "CHOPPY_VOLATILE") blockReasons.push("CHOPPY_VOLATILE");
-        if (htfTrend === "UNKNOWN")   blockReasons.push("htfTrend=UNKNOWN");
-        const conf = multiSignal.meta?.confidence || {};
-        const compSigs = {};
-        // Re-run with gate off to see what the raw signal would have been
-        const rawMulti = strategy.detectSignalMulti(indicators, i, {
-          ...cfg,
-          balance: capital, volatility, trend_strength: trendStrength,
-          htfTrend, htfTrendStrength: htfStrengthAt(i),
-          maxEntryExtensionATR: cfg.maxEntryExtensionATR,
-          afEnabledComponents: cfg.afEnabledComponents,
-          regimeDetection: cfg.regimeDetection,
-          typeOverrides: cfg.typeOverrides,
-          // gates OFF for diagnosis:
-          smcMinConfidenceA: 0, smcMinConfidenceB: 0, smcMinConfidenceC: 0,
-          afMinComponentConfidence: 0, afMinAggregateConfidence: 0,
-        });
-        for (const k of ["Scalping", "Intraday", "Swing"]) {
-          compSigs[k] = rawMulti[k] ?? "null";
-          if (rawMulti[k] && !multiSignal[k]) {
-            const c_ = conf[k];
-            if (c_ != null && c_ < (cfg.afMinComponentConfidence ?? 60)) {
-              blockReasons.push(`${k}: conf=${c_}<${cfg.afMinComponentConfidence ?? 60}`);
-            } else {
-              blockReasons.push(`${k}: htf/chase/netEdge block`);
-            }
-          }
-        }
-        debugLog.push({
-          date: isoOf(c), bar: i, marketCond: mc, htfTrend,
-          volatility: +volatility.toFixed(3), trendStrength: +trendStrength.toFixed(3),
-          rawSignals: compSigs, confidence: conf, blockReasons,
-        });
-      }
-    }
-
-    // Check each trade type for independent entry (type names + legacy letters deduped by position Map).
-    // opts.activeComponents restricts which components can open (used by triple-TF backtest so each
-    // trade-type run only opens its own component on the correct TF data).
-    const tradeTypeKeys = opts.activeComponents ?? ["Scalping", "Intraday", "Swing"];
-    for (const componentId of tradeTypeKeys) {
-      const signal = multiSignal[componentId];
-      if (!signal) continue;
-      execAbl.signalBars += 1;
-
-      // Apply daily regime gate — block momentum strategies during chop, reduce size for structure
-      const entryDate = new Date(c.timestamp).toISOString().split("T")[0];
-      const dailyRegime = dailyTrendCache ? getRegimeForDate(entryDate, dailyTrendCache) : "UNKNOWN";
-      const scalpFlags = componentId === "Scalping"
-        ? resolveScalpingGateFlags({ ...cfg, ...(cfg.typeOverrides?.Scalping || {}) })
-        : {};
-      const intradayFlags = componentId === "Intraday"
-        ? resolveIntradayGateFlags({ ...cfg, ...(cfg.typeOverrides?.Intraday || {}) })
-        : {};
-      const swingFlags = componentId === "Swing"
-        ? resolveSwingGateFlags({ ...cfg, ...(cfg.typeOverrides?.Swing || {}) })
-        : {};
-      const regimeResult = applyRegimeGate({
-        signal,
-        strategyKey,
-        regime: dailyRegime,
-        riskPerTrade,
-        // Sprint 13: Side×Regime — block LONG in CHOP for Scalping (config flag)
-        blockLongInChop: componentId === "Scalping" && scalpFlags.smcBlockLongInChop === true,
-        // Sprint 22: Intraday — block ALL sides in CHOP (both sides lose on BNB data)
-        blockAllInChop: componentId === "Intraday" && intradayFlags.smcBlockAllInChop === true,
-      });
-      if (!regimeResult.allow) { execAbl.rejRegimeGate += 1; continue; }
-
-      // Redundant explicit check (same gate) so unit tests / future callers that
-      // bypass applyRegimeGate still see the Side×Regime contract.
-      if (componentId === "Scalping") {
-        const sideGate = applySmcSideRegimeGate({
-          signal,
-          dailyRegime,
-          enabled: scalpFlags.smcBlockLongInChop === true,
-        });
-        if (!sideGate.allow) { execAbl.rejSideRegime += 1; continue; }
-      }
-      if (componentId === "Intraday") {
-        const sideGate = applySmcSideRegimeGate({
-          signal,
-          dailyRegime,
-          enabled: intradayFlags.smcBlockAllInChop === true,
-          blockAllInChop: true,
-        });
-        if (!sideGate.allow) { execAbl.rejSideRegime += 1; continue; }
-      }
-
-      // Sprint 13 Swing: skip entry on extreme perp funding premium
-      const fundingRateNow = cfg.fundingRate ?? indicators.fundingRate?.[i] ?? null;
-      if (componentId === "Swing" && swingFlags.smcFundingGuard) {
-        const fundGate = applySmcFundingGuard({
-          signal,
-          fundingRate: fundingRateNow,
-          enabled: true,
-          maxAbsRate: swingFlags.smcMaxFundingRate,
-        });
-        if (!fundGate.allow) { execAbl.rejFunding += 1; continue; }
-      }
-
-      // AF-SWING-V3: confidence/RVOL/ATR-tiered position size (SWING_ENGINE_V3.md
-      // improvement 9). No-op (multiplier 1) unless typeOverrides.Swing.smcSwingV3Gate
-      // is enabled — see SmartMoneyConceptsStrategy._evaluateSwingV3Gate.
-      const swingV3Mult = componentId === "Swing" ? (multiSignal.meta?.swingV3?.sizeMultiplier ?? 1) : 1;
-      const adjustedRiskPerTrade = regimeResult.riskPerTrade * swingV3Mult;
-
-      // Skip if component already has open position
-      if (positions.has(componentId)) { execAbl.rejPositionOpen += 1; continue; }
-
-      // Skip if component in cooldown (use candle time, not Date.now())
-      const cooldown = componentCooldown.get(componentId);
-      if (cooldown && nowMs < cooldown) { execAbl.rejCooldown += 1; continue; }
-
-      // Skip if component exceeded max consecutive loss
-      const compLoss = componentConsecLoss.get(componentId) || 0;
-      if (compLoss >= maxConsecLoss) { execAbl.rejConsecLoss += 1; continue; }
-
-      // Check daily limits — include floating loss (live BotEngine._checkRiskGates parity)
-      if (dailyTradeCount >= maxTradesPerDay) { execAbl.rejDailyTrades += 1; continue; }
-      const floatingLoss = [...positions.values()].reduce((s, p) => {
-        const sz = p.remainingSize ?? p.size ?? 0;
-        const u = p.side === "LONG"
-          ? (price - p.entry) * sz
-          : (p.entry - price) * sz;
-        return u < 0 ? s + Math.abs(u) : s;
-      }, 0);
-      const dailyBase = dailyStartCapital || capital;
-      if (dailyBase > 0 && (dailyLoss + floatingLoss) / dailyBase >= maxDailyLossPct) { execAbl.rejDailyLoss += 1; continue; }
-
-      // Check ATR gate — relative to the leg's own baseline when enabled.
-      // Per-leg atrMinMult/atrMaxMult/atrGateRelative (typeOverrides[componentId])
-      // let each TF use its own band (e.g. 5m Scalping adaptive baseline ratio,
-      // 15m Intraday / 4h Swing absolute floor 0.4%/0.8%). Falls back to the
-      // top-level atrMinPct/atrMaxPct/cfg.atrGateRelative when a leg has no
-      // override, so non-SMC strategies and live gating are unaffected.
-      const compAtr = cfg.typeOverrides?.[componentId] || {};
-      const compAtrMin = compAtr.atrMinMult ?? atrMinPct;
-      const compAtrMax = compAtr.atrMaxMult ?? atrMaxPct;
-      const compAtrGateRelative = compAtr.atrGateRelative ?? cfg.atrGateRelative ?? false;
-      const compAtrRelMin = compAtr.atrRelMin ?? cfg.atrRelMin ?? 0.4;
-      const compAtrRelMax = compAtr.atrRelMax ?? cfg.atrRelMax ?? 4.0;
-      const atrPct = (atr / price) * 100;
-      if (compAtrGateRelative && atrBaselineArr) {
-        const base = atrBaselineArr[i];
-        const rel = base > 0 ? atr / base : 1;
-        if (rel < compAtrRelMin || rel > compAtrRelMax) { execAbl.rejAtrGate += 1; continue; }
-      } else if (atrPct < compAtrMin || atrPct > compAtrMax) { execAbl.rejAtrGate += 1; continue; }
-
-      // Calculate risk config for this component. Pass the REAL regime so
-      // strongTrendTPMult (let winners run in STRONG_TREND) can fire — it was
-      // hardcoded "NORMAL", so the ×1.8 TP extension never applied and every
-      // winner was capped at the base RR.
-      // Sprint 13 field SSOT:
-      //   marketCond  = entry-TF vol/trend bucket (SMC meta)
-      //   dailyRegime = daily ADX-proxy (STRONG_TREND/CHOP/TRANSITION/UNKNOWN)
-      const marketCond = multiSignal.meta?.marketCond || "NORMAL";
-
-
-      // Backtest uses full type names (Scalping/Intraday/Swing), not legacy A/B/C
-      const typeOverride = cfg.typeOverrides?.[componentId] || {};
-      const slMult = typeOverride.slAtrMult ?? cfg.slAtrMult;
-      const tpMult = typeOverride.tpAtrMult ?? cfg.tpAtrMult;
-
-      const riskCfg = strategy.calculateRiskConfig(price, atr, signal, componentId, {
-        marketCond,
-        strongTrendTPMult: cfg.strongTrendTPMult ?? 1,
-        // Keep the strategy risk metadata aligned with the execution mode
-        // resolved on the per-leg config above (Fixed/Full must not fall back
-        // to Wyckoff's partial leg default).
-        tpMode: cfg.tpMode,
-
-        // typeConfig → cfg). Merged from typeOverrides per componentId.
-        // Undefined = strategy's SUB_STRATEGIES defaults, so live and non-overridden legs are unchanged.
-        slMultiplier: slMult,
-        tpMultiplier: tpMult,
-      });
-
-      // Wyckoff (and others) may reject fee-toxic micro-SL via calculateRiskConfig → null
-      if (!riskCfg || !(riskCfg.slDistance > 0) || !(riskCfg.tpDistance > 0)) {
-        execAbl.rejSlTp += 1;
-        continue;
-      }
-
-      // Apply pair-tier SL/TP adjustments for STABLE/VOLATILE classification
-      // (live parity: BotEngine.js:2601-2602). cfg.pairSlMultiplier set by
-      // PairClassifier.classify(...).paramOverrides.slMultiplier — a CONTINUOUS
-      // function of the hybrid volatility score (v2.4, 1.0×-1.5×), not a fixed
-      // per-tier step. Backtest must match live so tier backtest results align
-      // with live trade behavior.
-      const pairSlMult = cfg.pairSlMultiplier || 1;
-      const slDist = riskCfg.slDistance * pairSlMult;
-      const tpDist = riskCfg.tpDistance * pairSlMult;
-      const sl = signal === "LONG" ? price - slDist : price + slDist;
-      const tp = signal === "LONG" ? price + tpDist : price - tpDist;
-
-      if (!Number.isFinite(sl) || !Number.isFinite(tp)) { execAbl.rejSlTp += 1; continue; }
-
-      const makerEntry = typeOverride.makerEntry === true
-        || cfg.makerEntry === true
-        || cfg.entryMode === "maker";
-      const feeEdge = evaluateFeeEdgeGate({
-        price,
-        tpDistance: tpDist,
-        minEdgeFeeMultiple: cfg.minEdgeFeeMultiple,
-        perSideFee: makerEntry ? (cfg.makerFeeRate ?? 0.0002) : feeRate,
-        perSideSlippage: slip,
-      });
-      if (!feeEdge.ok) { execAbl.rejFeeEdge += 1; continue; }
-
-      // Calculate position size — risk-based: the loss when SL is hit must equal
-      // riskAmt. size = riskAmt / slDist. Dividing by the FULL SL→TP span (as
-      // before) shrank every position ~2.8× → effective risk ~0.18% instead of
-      // the configured 0.5%, which is why return + drawdown were both tiny.
-      // riskSizingBasis:"initial" → size from startCapital (live parity via
-      // BotEngine startCapital) so equity run-ups cannot inflate $ risk / MDD.
-      const riskBase = cfg.riskSizingBasis === "initial" ? startCapital : capital;
-      const riskAmt = riskBase * adjustedRiskPerTrade;
-      const size = slDist > 0 ? riskAmt / slDist : 0;
-
-      if (size <= 0) { execAbl.rejSize += 1; continue; }
-
-      const lastMeta = resolveEnrichedSignalMeta(strategy, strategyKey, null, componentId);
-      const meta = multiSignal.meta
-        ? resolveEnrichedSignalMeta(strategy, strategyKey, multiSignal.meta, componentId)
-        : lastMeta;
-      const tradeLabel = resolveTradeDisplayName(strategyKey, cfg, meta, strategyDisplayName);
-      const winningComponent = resolveWinningComponentKey(meta, strategy, strategyKey);
-
-      // Sprint 13: granular ML features + confidence components for CSV
-      const seqMeta = meta?.sequenceMeta ? { ...meta.sequenceMeta } : null;
-      if (seqMeta && meta?.confidenceComponents && !seqMeta.confidenceComponents) {
-        seqMeta.confidenceComponents = meta.confidenceComponents;
-      }
-      if (seqMeta && atr > 0 && seqMeta.obDistanceAbs != null) {
-        seqMeta.obDistanceAtr = seqMeta.obDistanceAbs / atr;
-      }
-      const mlFeatures = buildSmcEntryFeatures(indicators, i, seqMeta, {
-        atr,
-        price,
-        timestamp: c.timestamp,
-        htfAdx: indicators.adx?.[i] ?? null,
-        fundingRate: fundingRateNow,
-        confidenceComponents: meta?.confidenceComponents ?? seqMeta?.confidenceComponents ?? null,
-      });
-      const mlEnrich = extractStrategyMlEnrichment(meta || lastMeta);
-
-      // Open position
-      positions.set(componentId, {
-        side: signal,
-        entry: price,
-        sl,
-        tp,
-        size,
-        riskAmt,
-        openIdx: i,
-        component: componentId,
-        marketCond,
-        plannedRR: riskCfg.riskReward,
-
-        confidence: multiSignal.meta?.confidence?.[componentId]
-          ?? meta?.gradedScore
-          ?? meta?.componentConfidence
-          ?? lastMeta?.gradedScore
-          ?? lastMeta?.componentConfidence
-          ?? null,
-        // GROK-FIX: entry-context snapshot so the trade can be Grok-confirmed post-hoc.
-        atr,
-        entryRsi: indicators.rsi?.[i] ?? null,
-        htfTrend,
-        dailyRegime: dailyRegime || "UNKNOWN",
-        entryMeta: lastMeta || multiSignal.meta || null,
-        strategyLabel: tradeLabel,
-        winningComponent,
-        ...mlFeatures,
-        ...definedEnrichmentOnly(mlEnrich),
-
-        // is the live stop (moves to +0.3R/+1R as milestones fire), remainingSize
-        // shrinks as partials execute; originalSize stays fixed for milestone %.
-        R: slDist,
-        slCurrent: sl,
-        originalSize: size,
-        remainingSize: size,
-        m1: false,
-        m2: false,
-        m3: false,
-        ...initPositionExcursions(),
-      });
-      execAbl.opened += 1;
-
-      dailyTradeCount += 1;
-    }
-
-    equity.push({ date: isoOf(c), value: round2(capital) });
-  }
-
-  if (loopTiming) {
-    const bars = Math.max(0, entryCandles.length - warmup);
-    const ms = Date.now() - loopTiming;
-    console.log(
-      `[BACKTEST_TIMING] ${strategyKey}/${cfg.tradeType || "multi"} ${bars} bars ${ms}ms`
-      + ` (${bars > 0 ? (ms / bars).toFixed(2) : "?"}ms/bar)`,
-    );
-  }
-
-  // Compile stats
-  const wins = trades.filter(t => t.result === "win");
-  const losses = trades.filter(t => t.result === "loss");
-  const totalReturn = ((capital - startCapital) / startCapital) * 100;
-
-  const grossWin = wins.reduce((s, t) => s + t.pnl, 0);
-  const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnl, 0));
-  const profitFactor = grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : (grossWin > 0 ? "Inf" : "0.00");
-
-  const avgWin = wins.length ? grossWin / wins.length : 0;
-  const avgLoss = losses.length ? grossLoss / losses.length : 0;
-  const riskReward = avgLoss > 0 ? (avgWin / avgLoss).toFixed(2) : "0.00";
-
-  // Max drawdown
-  let peak = startCapital, bal = startCapital, mdd = 0;
-  for (const t of trades) {
-    bal += t.pnl;
-    peak = Math.max(peak, bal);
-    mdd = Math.max(mdd, peak > 0 ? (peak - bal) / peak : 0);
-  }
-
-  // Sharpe
-  const rets = trades.map(t => t.pnl);
-  const avg = rets.length ? rets.reduce((s, r) => s + r, 0) / rets.length : 0;
-  const std = rets.length > 1
-    ? Math.sqrt(rets.reduce((s, r) => s + (r - avg) ** 2, 0) / (rets.length - 1))
-    : 0;
-  const sharpe = std > 0 ? ((avg / std) * Math.sqrt(252)).toFixed(2) : "0.00";
-
-  return {
-    ok: true,
-    trades,
-    equity,
-    debugLog: debugLog ?? undefined, // only present when opts.debug=true
-    execAblation: execAbl, // execution-stage funnel (signal → opened position)
-    stats: {
-      totalTrades: trades.length,
-      wins: wins.length,
-      losses: losses.length,
-      winRate: trades.length > 0 ? (wins.length / trades.length * 100).toFixed(1) : "0.0",
-      totalReturn: totalReturn.toFixed(2),
-      finalCapital: capital.toFixed(2),
-      profitFactor,
-      avgWin: avgWin.toFixed(2),
-      avgLoss: avgLoss.toFixed(2),
-      riskReward,
-      maxDrawdown: (mdd * 100).toFixed(2),
-      sharpe,
-      totalFees: trades.reduce((s, t) => s + (t.fee || 0), 0).toFixed(2),
-    },
-    meta: {
-      strategyKey,
-      entryBars: entryCandles.length,
-      htfBars: htfCandles?.length ?? 0,
-      higherTf: cfg.higherTf || null,
-      feeRate: cfg._feeModel?.takerFeeRate ?? FEE_RATE_PER_SIDE,
-      slippage: slip,
-      // Sprint 13 Fee=0 audit — every window documents cost-model assumptions
-      costModel: buildCostModelMeta({
-        enableFees: feeRate > 0,
-        feeRate: feeRate || (cfg._feeModel?.takerFeeRate ?? FEE_RATE_PER_SIDE),
-        simulateFunding: cfg.simulateFunding !== false,
-        fundingRate8h: cfg.fundingRate8h ?? FUNDING_RATE_8H,
-      }),
-      exchange: cfg._feeModel?.exchange,
-      exchangeLabel: cfg._feeModel?.exchangeLabel,
-      feeSchedule: cfg._feeModel ? {
-        takerFeeRate: cfg._feeModel.takerFeeRate,
-        makerFeeRate: cfg._feeModel.makerFeeRate,
-        fundingRate8h: cfg._feeModel.fundingRate8h,
-      } : undefined,
-    },
-  };
 }
 
 const KNOWN_TRADE_TYPE_LEGS = new Set(["Scalping", "Intraday", "Swing"]);
@@ -1647,11 +579,6 @@ function _computeTripleStats(trades, startCapital) {
   };
 }
 
-// SMART_MONEY_CONCEPTS ingress normalizes to ADAPTIVE_FUSION for Grok prompt/validation.
-const GROK_KEY_ALIAS = {
-  SMART_MONEY_CONCEPTS: "ADAPTIVE_FUSION",
-};
-
 /**
  * Post-hoc Grok Confirm Gate for the real (triple-TF) engine.
  * Each produced trade's ENTRY is sent to Grok; rejected entries are dropped, then
@@ -1668,7 +595,7 @@ const GROK_KEY_ALIAS = {
  * @returns {Promise<{trades:Array, rejected:number, logs:Array, stats:Object}>}
  */
 async function _applyGrokGate(trades, ctx = {}) {
-  const grokKey = GROK_KEY_ALIAS[ctx.strategyKey] || ctx.strategyKey;
+  const grokKey = ctx.strategyKey;
 
   // Map each trade → the signal shape the Grok batch processor expects.
   const signals = trades.map((t, idx) => ({
@@ -2129,30 +1056,7 @@ async function _applyRagGate(trades, ctx = {}, opts = {}) {
   };
 }
 
-/**
- * Build the Scalping "filter funnel" text — SSOT so the server job, the
- * dataset-expand CLI and the inline logger all render an IDENTICAL breakdown.
- *
- * Two sections:
- *  A) STRATEGY gates (from SmartMoneyConceptsStrategy._ablation `a`) — now also
- *     surfaces the previously-hidden OB-retest gate so the setups→signals math
- *     is fully transparent.
- *  B) EXECUTION gates (from _runMultiPositionBacktest `execAbl`) — turns
- *     "N passed → 0 trades" into a precise per-gate breakdown of the loop that
- *     was previously a blind spot (signal fired vs. position opened).
- *
- * @param {Object}  a       strategy ablation counters (may be null)
- * @param {Object}  execAbl execution-stage counters (may be null)
- * @param {string}  headerLine  first line, e.g. "Scalping filter funnel (via-api, 0 trades):"
- * @returns {string}
- */
-/**
- * Shared EXECUTION-stage section for the funnel. Handles BOTH engine shapes:
- *  - multi-position engine (AF): `execAbl.signalBars` + rejBy* counters
- *  - single-position engine (TS/MD/BS): the `diag` object (`barsEvaluated` + *Block)
- * so every strategy — not only SMC — gets an execution funnel.
- * @returns {string[]} lines (empty when execAbl is null/unknown-shape)
- */
+/** Format execution counters for both current and archived reports. */
 function formatExecSection(execAbl) {
   const pct = (n, d) => (d > 0 ? ((n / d) * 100).toFixed(1) : "0.0");
   if (!execAbl) return [];
@@ -2204,35 +1108,7 @@ function normalizeFunnelLabel(label) {
   return noEquals.trim();
 }
 
-function formatScalpingFunnel(a, execAbl, headerLine) {
-  const pct = (n, d) => (d > 0 ? ((n / d) * 100).toFixed(1) : "0.0");
-  const lines = [headerLine];
-  if (a) {
-    lines.push(
-      `  - Raw setups (FVG+mitigation) : ${a.seqCandidate}`,
-      `  - Rejection-wick gate : -${a.rejByRejection} (${pct(a.rejByRejection, a.seqCandidate)}% of setups)`,
-      `  - OB/FVG retest gate : -${a.rejByObRetest} (${pct(a.rejByObRetest, a.seqCandidate)}% of setups)`,
-      `  - Signals after rejection : ${a.seqSignal}`,
-      `  - Regime hard-block : -${a.rejByRegime} (${pct(a.rejByRegime, a.seqSignal)}% of signals)`,
-      `  - 5m CHoCH validation : -${a.rejByChoch}`,
-      `  - UTC session filter : -${a.rejBySession ?? 0}`,
-      `  - Confidence floor : -${a.rejByConf}`,
-      `  - PASSED (tradeable signals) : ${a.passed}`,
-    );
-  }
-  lines.push(...formatExecSection(execAbl));
-  return lines.join("\n");
-}
-
-/**
- * Resolve the ACTIVE ablation strategy/component key for a job. Umbrella keys
- * (SMART_MONEY_CONCEPTS/MEAN_REVERSION/ADAPTIVE_FUSION)
- * resolve to the active racer (config afActiveRacers/mdActiveRacers/… → highest-priority
- * present, default primary). Component keys (WYCKOFF, SUPPLY_AND_DEMAND, …)
- * resolve to themselves. Generalizes the SMC-only smcAblationApplies() so EVERY
- * strategy surfaces its OWN funnel.
- * @returns {string|null} canonical component key, or null when unknown
- */
+/** Attribute a Mean Drift run to the selected component. */
 function resolveAblationStrategyKey(strategyKey, config = {}) {
   const strat = strategyRegistry.get(strategyKey);
   if (!strat || typeof strat.getComponentKeys !== "function") {
@@ -2240,7 +1116,7 @@ function resolveAblationStrategyKey(strategyKey, config = {}) {
   }
   const compKeys = strat.getComponentKeys();
   const upper = String(strategyKey || "").toUpperCase();
-  // Direct NON-primary component selection wins (e.g. WYCKOFF, SUPPLY_AND_DEMAND).
+  // Direct NON-primary component selection wins (e.g. SUPPLY_AND_DEMAND).
   if (compKeys.includes(upper) && upper !== compKeys[0]) return upper;
   // Umbrella key → resolve active racers → highest-priority present.
   let active = null;
@@ -2262,16 +1138,7 @@ function getAblationSchemaFor(componentKey) {
   try { return strat.getAblationSchema(componentKey); } catch { return null; }
 }
 
-/**
- * Strategy-dispatching funnel formatter. `componentKey` is the ALREADY-RESOLVED
- * active component (see resolveAblationStrategyKey). SMC keeps its bespoke,
- * byte-stable formatter; every other strategy renders from its ordered schema.
- * The shared execution-stage section is appended for all.
- */
 function formatStrategyFunnel(componentKey, abl, execAbl, headerLine) {
-  if (componentKey === "SMART_MONEY_CONCEPTS") {
-    return formatScalpingFunnel(abl, execAbl, headerLine);
-  }
   const schema = getAblationSchemaFor(componentKey);
   const lines = [headerLine];
   if (abl && Array.isArray(schema) && schema.length) {
@@ -2283,322 +1150,12 @@ function formatStrategyFunnel(componentKey, abl, execAbl, headerLine) {
   return lines.join("\n");
 }
 
-/**
- * Whether the SMC "Scalping filter funnel" ablation should be emitted/attributed
- * for this job. SSOT for the 3 funnel print sites (server job, via-api CLI, inline
- * logger) so attribution is consistent across ablation + backtest + dry-run.
- *
- * The AF umbrella shares ONE SMC component instance across all racers: its
- * detectSignalMulti runs SMC's sequence EVERY bar as a side-effect (incrementing
- * SMC ablation counters) and getAblation() ALWAYS delegates to SMC — even when the
- * active racer is WYCKOFF/VSA only. So the counters are real SMC numbers but would
- * be wrongly attributed to a non-SMC racer. Gate on SMC actually racing:
- *   - non SMC/AF-umbrella keys (incl. WYCKOFF / VOLUME_SPREAD_ANALYSIS) → never
- *   - SMC/AF key whose explicit racer/voter set EXCLUDES SMC → no. This closes the
- *     FE edge case where WYCKOFF is collapsed into strategy_key
- *     "SMART_MONEY_CONCEPTS" with afActiveRacers/afActiveVoters: ["WYCKOFF"].
- *   - otherwise (SMC present, or default all-racers) → yes
- *
- * @param {string} strategyKey  canonical strategy key
- * @param {object} [config]     merged job config (afActiveRacers/afActiveVoters/…)
- * @returns {boolean}
- */
-function smcAblationApplies(strategyKey, config = {}) {
-  if (strategyKey !== "SMART_MONEY_CONCEPTS" && strategyKey !== "ADAPTIVE_FUSION") return false;
-  const raw = config?.afActiveRacers || config?.afActiveVoters
-    || config?.selectedComponents || config?.activeStrategyComponents || null;
-  if (!Array.isArray(raw) || raw.length === 0) return true; // default: all racers → SMC active
-  return raw.some((c) => {
-    const u = String(c || "").toUpperCase();
-    return u === "SMC" || normalizeStrategyKey(u) === "SMART_MONEY_CONCEPTS";
-  });
-}
-
-/**
- * Run SMART_MONEY_CONCEPTS triple-timeframe backtest:
- * Each trade type (Scalping/Intraday/Swing) runs on its own candle set independently.
- * Results are merged and sorted by open time.
- *
- * @param {Object} opts
- * @param {{ Scalping: Array, Intraday: Array, Swing: Array }} opts.entryCandles - candles per type
- * @param {{ Scalping: Array, Intraday: Array, Swing: Array }} opts.htfCandles   - HTF candles per type
- * @param {string}  opts.strategyKey
- * @param {number}  opts.capital
- * @param {Object}  [opts.config]
- * @param {boolean} [opts.enableFees]
- * @param {boolean} [opts.enableSlippage]
- * @param {boolean} [opts.grokGate]     - post-hoc Grok Confirm Gate over produced trades
- * @param {string}  [opts.userId]
- * @param {string}  [opts.symbol]
- * @param {Function}[opts.grokConfirmFn]- injectable confirm fn (tests)
- * @param {Function}[opts.onGrokProgress]
- */
-async function runTripleTypeBacktest(opts = {}) {
-  const { strategyKey = "SMART_MONEY_CONCEPTS", capital: startCapital = 1000, enableFees = true, enableSlippage = false } = opts;
-
-  const validation = strategyRegistry.validate(strategyKey);
-  if (!validation.valid) throw new Error(`Invalid strategy "${strategyKey}": ${validation.error}`);
-  const strategy = validation.strategy;
-
-  const feeModel = resolveFeeModel({ ...opts, enableFees });
-  const base = resolveBacktestStrategyDefaults(strategyKey, opts.config);
-  const cfg = mergeBacktestCfg(base, opts.config, feeModel);
-  const requestedTpMode = getExplicitTpMode(opts.config);
-  const feeRate = feeModel.feeRate;
-  const slip    = enableSlippage ? (cfg.slippagePct ?? DEFAULT_SLIPPAGE) : 0;
-
-  // opts.typeOrder: Advance-config subset (e.g. ["Swing"]); risk weights normalize
-  // over the ACTIVE types only, so a single active type gets the full combined cap.
-  const typeOrder = Array.isArray(opts.typeOrder) && opts.typeOrder.length
-    ? opts.typeOrder
-    : ["Scalping", "Intraday", "Swing"];
-  const allTrades = [];
-  const perTypeStats = {};
-
-  // Capital is shared across types (concurrent risk).
-  // riskPerTrade = COMBINED cap across all concurrent components; v2.8 splits it
-  // by TYPE_RISK_WEIGHTS (Scalping 0.5 : Intraday 1 : Swing 2) instead of equally,
-  // so Swing runners get full size and Scalping chop gets the least. Live parity:
-  // BotEngine._handleMultiPositionSignal uses the SAME riskShareForType helper.
-  // FULL PARITY: keep cooldownAfterLoss / maxConsecLoss from strategy config
-  // (previously forced cooldown=0 and maxConsecLoss≥5 — broke 1:1 with live).
-  const baseTypeConfig = {
-    ...cfg,
-  };
-
-
-  // combined cap), normalized over the strategy's natural type set — running a
-  // SUBSET (Advance type filter) must not inflate the remaining legs' risk.
-  const riskTypeOrder = Array.isArray(opts.naturalTypeOrder) && opts.naturalTypeOrder.length
-    ? opts.naturalTypeOrder
-    : ["Scalping", "Intraday", "Swing"];
-  const TYPE_TF_HTF = {
-    Scalping: "1h",
-    Intraday: "1h",
-    Swing: "1w",
-  };
-  for (const tradeType of typeOrder) {
-    const legOverrides = cfg.typeOverrides?.[tradeType];
-    const effectiveTpMode = resolveEffectiveTpMode({
-      requestedTpMode,
-      legTpMode: legOverrides?.tpMode,
-      strategyTpMode: cfg.tpMode,
-    });
-    const typeConfig = {
-      ...baseTypeConfig,
-
-      // Lets the FE A/B new entry-engine flags on Scalping/Intraday while the
-      // proven Swing leg keeps EXACT baseline behaviour. Ladder risk stays
-      // authoritative (applied after the spread).
-      ...(legOverrides ?? {}),
-      // Explicit FE/API selection wins over the leg's strategy default.
-      tpMode: effectiveTpMode,
-      // Scope typeOverrides to the active leg only — prevents Intraday-only flags
-      // (e.g. smcPivotStructure) from leaking into Scalping-only runs.
-      typeOverrides: legOverrides ? { [tradeType]: legOverrides } : {},
-      enabledComponents: [tradeType],
-      smcEnabledComponents: [tradeType],
-      higherTf: legOverrides?.higherTf || TYPE_TF_HTF[tradeType] || cfg.higherTf,
-      // Per-leg riskMult / riskPerTrade (typeOverrides) — scale one leg without
-      // changing sibling shares from typeRiskWeights.
-      riskPerTrade: applyLegRiskShare(
-        riskShareForType(tradeType, riskTypeOrder, cfg.riskPerTrade ?? 0.01, cfg.typeRiskWeights),
-        legOverrides,
-      ),
-      tradeType,
-      activeComponents: [tradeType],
-      entryTf: tradeType === "Swing" ? "4h"
-        : tradeType === "Intraday" ? "15m"
-          : tradeType === "Scalping" ? "5m"
-            : cfg.entryTf,
-    };
-    const entryCandles = opts.entryCandles?.[tradeType];
-    const htfCandles   = opts.htfCandles?.[tradeType];
-
-    if (!entryCandles?.length || entryCandles.length < 60) {
-      perTypeStats[tradeType] = { skipped: true, reason: "Insufficient candles" };
-      continue;
-    }
-
-
-    // can report exactly which gate throttles trade frequency in this run.
-    if (typeof strategy.resetAblation === "function") {
-      strategy.resetAblation();
-    }
-
-
-    // the most liquid pair — 0.05% default overstates fills; Scalping can set 0.02%.
-    const typeSlip = enableSlippage
-      ? (typeConfig.slippagePct ?? cfg.slippagePct ?? DEFAULT_SLIPPAGE)
-      : 0;
-
-    const typeResult = await _runMultiPositionBacktest(
-      {
-        ...opts,
-        strategyKey,
-        config: typeConfig,
-        debug: false,
-        activeComponents: [tradeType],
-        abortSignal: opts.abortSignal,
-        onProgress: opts.onProgress
-          ? (pct, bar, total) => opts.onProgress(pct, bar, total, tradeType)
-          : undefined,
-      },
-      strategy,
-      typeConfig,
-      feeRate,
-      typeSlip,
-      entryCandles,
-      htfCandles || null,
-    );
-
-    // Tag each trade with its type (overwrite component field)
-    for (const t of typeResult.trades) {
-      allTrades.push({ ...t, component: tradeType, tradeType });
-    }
-    perTypeStats[tradeType] = {
-      trades: typeResult.trades.length,
-      wins: typeResult.trades.filter(t => t.result === "win").length,
-      entryBars: entryCandles.length,
-      htfBars: htfCandles?.length ?? 0,
-      // Execution-stage funnel — how PASSED (strategy-gate) signals turn into
-      // opened positions. Surfaces the blind spot between detectSignalMulti and
-      // positions.set (e.g. the ATR relative gate eating every signal on real data).
-      execAblation: typeResult.execAblation ?? null,
-    };
-
-
-    // exactly how many raw setups each gate removed → identifies the throttle
-    // without running an N-way ablation.
-    // Each AF component owns its OWN funnel counters. Resolve the ACTIVE racer
-    // (SMC / WYCKOFF / VSA) so WYCKOFF/VSA jobs now surface THEIR own funnel
-    // instead of SMC's (SMC's sequence still runs every bar as a side-effect, but
-    // we read+attribute the active racer's counters).
-    const ablKey = resolveAblationStrategyKey(strategyKey, typeConfig);
-    if (ablKey && typeof strategy.getAblation === "function") {
-      const a = strategy.getAblation(ablKey);
-      if (a || perTypeStats[tradeType].execAblation) {
-        const funnelText = formatStrategyFunnel(
-          ablKey,
-          a,
-          perTypeStats[tradeType].execAblation,
-          `${ablKey} filter funnel (${tradeType}, ${entryCandles.length} bars, ${allTrades.length} trades so far):`,
-        );
-        console.log(funnelText);
-        perTypeStats[tradeType].ablation = a;
-        perTypeStats[tradeType].ablationKey = ablKey;
-
-
-        // clean file instead of grepping the noisy shared PM2 log. Includes the
-        // running commit hash so we can confirm WHICH backend produced it (the
-        // prod-vs-staging confusion). Overwritten each run.
-        try {
-          const outPath = path.join(process.cwd(), "ablation.txt");
-          let commit = "unknown";
-          try {
-            commit = require("child_process")
-              .execSync("git rev-parse --short HEAD", { cwd: process.cwd() })
-              .toString().trim();
-          } catch { /* git not available — ignore */ }
-          const meta = opts.ablationMeta || {};
-          const header = [
-            `commit: ${commit}`,
-            `strategy: ${ablKey}`,
-            `tradeType: ${tradeType}`,
-            `symbol: ${opts.symbol ?? "?"}`,
-            `dataSource: ${opts.dataSource ?? "ui-backtest"}`,
-            meta.exchange ? `exchange: ${meta.exchange}` : (opts.exchangeType ? `exchange: ${opts.exchangeType}` : null),
-            meta.entryTf && meta.htfTf ? `timeframes: ${meta.entryTf}/${meta.htfTf}` : null,
-            meta.entryBars != null ? `entryBars: ${meta.entryBars}` : null,
-            meta.htfBars != null ? `htfBars: ${meta.htfBars}` : null,
-            meta.coverage != null ? `coverage: ${meta.coverage}%` : null,
-          ].filter(Boolean).join("\n");
-          fs.writeFileSync(
-            outPath,
-            `${header}\n\n${funnelText}\n`,
-            "utf8",
-          );
-        } catch (e) {
-          console.log("gagal tulis file ablation:", e.message);
-        }
-      }
-    }
-  }
-
-  // Sort all trades by openTime
-  allTrades.sort((a, b) => new Date(a.openTime || a.date) - new Date(b.openTime || b.date));
-
-  // ── GROK CONFIRM GATE (post-hoc, AF real engine) ──────────────────────────
-  // Send each produced entry to Grok; drop rejected trades, then recompute stats
-  // over the survivors. This is what makes the "Grok Confirm Gate (AI)" toggle
-  // actually affect Adaptive Fusion (previously bypassed).
-  let grokResult = null;
-  if (opts.grokGate) {
-    grokResult = await _applyGrokGate(allTrades, {
-      strategyKey,
-      symbol: opts.symbol,
-      userId: opts.userId,
-      grokConfirmFn: opts.grokConfirmFn,
-      onGrokProgress: opts.onGrokProgress,
-    });
-  }
-  let workingTrades = grokResult ? grokResult.trades : allTrades;
-
-  let ragResult = null;
-  if (opts.ragGate) {
-    ragResult = await _applyRagGate(workingTrades, {
-      strategyKey,
-      symbol: opts.symbol,
-      onRagProgress: opts.onRagProgress,
-    });
-    workingTrades = ragResult.trades;
-  }
-  const finalTrades = workingTrades;
-  const gateApplied = !!(opts.grokGate || opts.ragGate);
-  const reconciledPerTypeStats = gateApplied
-    ? _refreshPerTypeStatsFromTrades(perTypeStats, finalTrades, startCapital)
-    : perTypeStats;
-
-  const { equity, stats } = _computeTripleStats(finalTrades, startCapital);
-
-  return {
-    ok: true,
-    trades: finalTrades,
-    equity,
-    perTypeStats: reconciledPerTypeStats,
-    stats,
-    grokGate: !!opts.grokGate,
-    grokStats: grokResult?.stats ?? null,
-    grokLogs: grokResult?.logs ?? null,
-    ragGate: !!opts.ragGate,
-    ragStats: ragResult?.stats ?? null,
-    ragLogs: ragResult?.logs ?? null,
-    meta: {
-      strategyKey,
-      mode: "triple-timeframe",
-      perTypeStats: reconciledPerTypeStats,
-      grokGate: !!opts.grokGate,
-      grokStats: grokResult?.stats ?? null,
-      ragGate: !!opts.ragGate,
-      ragStats: ragResult?.stats ?? null,
-      exchange: feeModel.exchange,
-      exchangeLabel: feeModel.exchangeLabel,
-      feeSchedule: {
-        takerFeeRate: feeModel.takerFeeRate,
-        makerFeeRate: feeModel.makerFeeRate,
-        fundingRate8h: feeModel.fundingRate8h,
-      },
-    },
-  };
-}
-
 async function runRealBacktest(opts = {}) {
   assertComponentBacktest(opts);
   const {
     entryCandles = [],
     htfCandles = null,
-    strategyKey = "ADAPTIVE_FUSION",
-    capital: startCapital = 1000,
+    strategyKey = "MEAN_REVERSION",
     enableFees = true,
     enableSlippage = false,
   } = opts;
@@ -2617,13 +1174,6 @@ async function runRealBacktest(opts = {}) {
   const feeRate = feeModel.feeRate;
   const slip = enableSlippage ? (cfg.slippagePct ?? DEFAULT_SLIPPAGE) : 0;
 
-  // Multi-position mode (v3.0): ADAPTIVE_FUSION opens up to 3 concurrent positions
-  const multiPosMode = opts.useMultiPosition || strategyKey === "ADAPTIVE_FUSION";
-
-  if (multiPosMode) {
-    return await _runMultiPositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles);
-  }
-
   return await _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles);
 }
 
@@ -2636,7 +1186,7 @@ async function runRealBacktest(opts = {}) {
  * triple-TF resilience without AF's detectSignalMulti fusion logic).
  */
 async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles) {
-  const strategyKey = opts.strategyKey || "ADAPTIVE_FUSION";
+  const strategyKey = opts.strategyKey || "MEAN_REVERSION";
   const startCapital = opts.capital || 1000;
   const mdCombo = resolveMdCombination(cfg);
   const mdSelectedComponents = mdCombo.selectedComponents || cfg.selectedComponents;
@@ -2792,7 +1342,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   const atrRelMin = legAtrOv.atrRelMin ?? cfg.atrRelMin ?? 0.4;
   const atrRelMax = legAtrOv.atrRelMax ?? cfg.atrRelMax ?? 4.0;
   const cooldownMs = (cfg.cooldownAfterLoss ?? 0) * 60000;
-  const riskPerTrade = cfg.riskPerTrade ?? 0.01;
   const higherTf = cfg.higherTf ?? null;
 
   const warmup = Math.max(cfg.emaSlow ?? 21, cfg.atrPeriod ?? 14, 30) + 2;
@@ -3411,9 +1960,7 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
   const allTrades = [];
   const perTypeStats = {};
 
-  // Capital is shared across types (concurrent risk), mirroring runTripleTypeBacktest's
-  // documented model: riskPerTrade is the COMBINED cap across all concurrent types.
-
+  // All trade types share the risk cap for this strategy.
   const riskTypeOrder = resolveNaturalRiskTypeOrder(
     strategyKey,
     Array.isArray(opts.naturalTypeOrder) && opts.naturalTypeOrder.length
@@ -3500,9 +2047,6 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       ablationKey: typeResult.ablationKey ?? null,
     };
 
-    // Inline funnel log for every trade type — parity with runTripleTypeBacktest's
-    // AF site, so single-position strategies (TS/MD/BS) are diagnosable per
-    // strategy on Scalping / Intraday / Swing.
     if (typeResult.ablationKey
         && (typeResult.ablation || typeResult.execAblation)) {
       try {
@@ -3624,20 +2168,15 @@ function buildStats(trades, startCapital, endCapital) {
 module.exports = {
   htfStrengthAtIndex,
   runRealBacktest,
-  runTripleTypeBacktest,
   runMultiTypeBacktest,
   mergeTypeOverrides,
   mergeBacktestCfg,
   resolveEffectiveTpMode,
   resolveBacktestStrategyDefaults,
-  _isVsaOnlyJob,
-  _isWyckoffOnlyJob,
-  formatScalpingFunnel,
   formatStrategyFunnel,
   formatExecSection,
   resolveAblationStrategyKey,
   getAblationSchemaFor,
-  smcAblationApplies,
   resolveFeeModel,
   estimateFundingCost,
   _computeTripleStats,

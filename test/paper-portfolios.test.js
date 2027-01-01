@@ -12,8 +12,11 @@ const { DAY, HOUR } = require("../src/core/strategy-engine/ts/breakoutStorm");
 const { runBacktestJob } = require("../src/modules/backtest/services/runBacktestJob");
 
 const start = Date.UTC(2026, 0, 1);
-const profiles = [["TREND_SURGE", "P4-55", M5], ["BREAKOUT_STORM", "BS-R3-A", HOUR]];
-const retired = ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
+const profiles = [["AF_BOS_DISPLACEMENT", "AF-BOS-D1-H4-R1", HOUR],
+  ["TREND_SURGE", "P4-55", M5], ["BREAKOUT_STORM", "BS-R3-A", HOUR]];
+const retired = ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS", "AF_SMC",
+  "AF_WYCKOFF", "AF_VSA", "SMC", "VSA", "WYCKOFF_METHOD",
+  "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
   "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
   "TS_TF", "TS_MS", "TS_VP", "BS_BR", "BS_ICT", "BS_LS", "TM", "BR", "Dow Theory"];
 
@@ -27,8 +30,14 @@ test("retired keys cannot fall back to another engine or resume a saved backtest
     assert.ok(!strategyRegistry.get(key));
     assert.deepEqual(resolveDryRunStrategies([key], true, "BTCUSDT"), []);
   }
-  const opts = { strategyKey: "SMART_MONEY_CONCEPTS", sym: "BTCUSDT", parameters: { selectedComponents: ["BS_BR"] } };
-  await assert.rejects(runBacktestJob({}, "tester", opts), /dihapus/);
+  for (const parameters of [
+    { selectedComponents: ["BS_BR"] }, { selectedComponents: ["AF_SMC"] },
+    { afActiveRacers: ["VOLUME_SPREAD_ANALYSIS"] }, { typeOverrides: { Swing: { smcMinVotes: 3 } } },
+  ]) {
+    await assert.rejects(runBacktestJob({}, "tester", {
+      strategyKey: "ADAPTIVE_FUSION", sym: "BTCUSDT", parameters,
+    }), /dihapus/);
+  }
 });
 
 test("dry-run resolver never restores a global pool when no tier strategies are supplied", () => {
@@ -37,15 +46,41 @@ test("dry-run resolver never restores a global pool when no tier strategies are 
 });
 
 test("dry-run resolver keeps supplied tier strategies and removes BTC portfolios on other pairs", () => {
-  const tierPool = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
+  const tierPool = ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
   const all = resolveDryRunStrategies(tierPool, true, "BTCUSDT");
   assert.equal(new Set(all).size, 4);
   assert.deepEqual(resolveDryRunStrategies(tierPool, true, "ETHUSDT"),
-    all.filter(key => !profiles.some(([k]) => key === k)));
-  for (const key of ["TREND_SURGE", "TS", "BREAKOUT_STORM", "BS"]) {
+    ["MEAN_REVERSION"]);
+  for (const key of ["AF_BOS_DISPLACEMENT", "ADAPTIVE_FUSION", "AF", "TREND_SURGE", "TS", "BREAKOUT_STORM", "BS"]) {
     assert.throws(() => new AdaptiveStrategyEngine({ strategyKey: key, symbol: "ETHUSDT", dryRun: true }), /BTCUSDT/);
     assert.throws(() => new AdaptiveStrategyEngine({ strategyKey: key, symbol: "BTCUSDT", dryRun: false }), /dry-run/);
   }
+});
+
+test("Adaptive Fusion Foundry uses its fixed portfolio simulator in dry-run", async () => {
+  const store = memoryStore();
+  const engine = new AdaptiveStrategyEngine({ capital: 1000, exchangeType: "binance", dryRun: true,
+    symbol: "BTCUSDT", userId: "tester", botId: "foundry" });
+  assert.equal(engine.config.strategyKey, "AF_BOS_DISPLACEMENT");
+  assert.equal(engine.config.profileId, "AF-BOS-D1-H4-R1");
+  assert.equal(engine.client, null);
+  engine._log = () => {};
+  Object.assign(engine.portfolio, {
+    store,
+    load: async () => ({
+      daily: Array.from({ length: 110 }, (_, i) => bar(start - (110 - i) * DAY, 500 + i)),
+      fourHours: [],
+      spotHours: [bar(start, 510)],
+      perpHours: [],
+      funding: [],
+    }),
+  });
+  await engine.portfolio.start(start);
+  engine.sessionId = 1;
+  engine.state.running = true;
+  await engine.portfolio.tick(start + HOUR);
+  assert.equal(store.writes, 1);
+  assert.equal(store.snapshot.balance, 1000);
 });
 
 const bar = (timestamp, price) => ({ timestamp, open: price, high: price + 1, low: price - 1,
@@ -63,7 +98,12 @@ function fixture(bear = false) {
       return row;
     });
     if (step === M5) return { daily, bars, h4: past(4 * HOUR), m15: past(3 * M5) };
-    return { daily, spotHours: bars, perpHours: bars, funding: bear ? [
+    const fourHours = past(4 * HOUR);
+    fourHours[fourHours.length - 1] = {
+      ...bar(start - 4 * HOUR, bear ? price - 3 : price + 3), open: price,
+      ...(bear ? { high: price + 1 } : { low: price - 1 }),
+    };
+    return { daily, fourHours, spotHours: bars, perpHours: bars, funding: bear ? [
       { timestamp: start + HOUR, fundingRate: 0.001, markPrice: price },
     ] : [] };
   };
@@ -114,7 +154,7 @@ for (const [key, id, step] of profiles) {
     assert.equal(restart.state.openPositions.length, 0);
     assert.equal(store.closed.length, 1);
     const [trade] = store.closed;
-    assert.equal(trade.reason, step === M5 ? "SL" : "atr_stop");
+    assert.equal(trade.reason, key === "AF_BOS_DISPLACEMENT" ? "ATR/structure stop" : step === M5 ? "SL" : "atr_stop");
     assert.ok(trade.fee > 0 && trade.net < 0);
     assert.ok(Math.abs(trade.net - (trade.pnl - trade.fee - trade.funding)) < 1e-7);
     assert.equal(store.snapshot.cursor, start + 2 * step);
@@ -122,10 +162,11 @@ for (const [key, id, step] of profiles) {
   });
 
   test(id + " honors the group slot, a concurrent reservation, and stop during a market read", async () => {
-    for (const guard of ["group", "reservation", "stop"]) {
+    for (const guard of ["group", "account", "reservation", "stop"]) {
       const store = memoryStore();
       const bot = await create(key, store);
       if (guard === "group") bot.groupCoordinator = { canEnter: async () => ({ allowed: false }) };
+      if (guard === "account") bot._checkAccountOpenCap = async () => ({ allowed: false });
       if (guard === "reservation") {
         const save = store.save.bind(store);
         store.save = async (...args) => args[3].position ? null : save(...args);
@@ -139,9 +180,9 @@ for (const [key, id, step] of profiles) {
   });
 }
 
-test("R3-A short receives positive funding exactly once and charges both fees", async () => {
+for (const key of ["AF_BOS_DISPLACEMENT", "BREAKOUT_STORM"]) test(key + " short receives positive funding exactly once and charges both fees", async () => {
   const store = memoryStore();
-  const bot = await create("BREAKOUT_STORM", store, start, fixture(true));
+  const bot = await create(key, store, start, fixture(true));
   await bot.portfolio.tick(start + HOUR);
   assert.equal(bot.state.openPositions[0].side, "SHORT");
   await bot.portfolio.tick(start + 2 * HOUR);
@@ -149,4 +190,30 @@ test("R3-A short receives positive funding exactly once and charges both fees", 
   assert.ok(trade.funding < 0);
   assert.equal(trade.funding, -trade.size * 490 * 0.001);
   assert.ok(Math.abs(trade.net - (trade.pnl - trade.fee - trade.funding)) < 1e-7);
+});
+
+test("Foundry simulates a stop on the entry candle identically in backtest and dry-run", async () => {
+  const { simulate } = require("../src/core/strategy-engine/ts/adaptiveFusionBosDisplacement");
+  const strategyKey = "AF_BOS_DISPLACEMENT";
+  const inputs = await fixture()({ strategyKey }, start, start + HOUR);
+  inputs.spotHours[0].low = 420;
+  const simulated = simulate({
+    ...inputs, from: start, until: start + HOUR, capital: 1000, enableFees: true, enableSlippage: true,
+  });
+  assert.equal(simulated.trades.length, 1);
+  assert.equal(simulated.trades[0].reason, "ATR/structure stop");
+  assert.ok(simulated.trades[0].pnl < 0);
+  for (const allowed of [false, true]) {
+    const store = memoryStore();
+    const bot = await create(strategyKey, store, start, async () => inputs);
+    bot._checkAccountOpenCap = async () => ({ allowed });
+    await bot.portfolio.tick(start + HOUR);
+    assert.equal(store.closed.length, allowed ? 1 : 0);
+    assert.equal(store.snapshot.balance, allowed ? simulated.equity.at(-1).value : 1000);
+    if (allowed) {
+      assert.equal(store.closed[0].openTime, start);
+      assert.equal(store.closed[0].closeTime, start);
+      assert.equal(store.closed[0].net, simulated.trades[0].pnl);
+    }
+  }
 });

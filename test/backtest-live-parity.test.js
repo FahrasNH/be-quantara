@@ -1,7 +1,7 @@
 /**
  * Backtest ↔ live parity regressions (Sprint 12).
  * - Risk defaults align with BotEngine (maxConsecLoss=3, maxDailyLossPct=0.03)
- * - AF triple-type no longer zeroes cooldown / raises consec-loss cap
+ * - Component backtest no longer zeroes cooldown / raises consec-loss cap
  * - Funding cost helper accrues over hold time
  */
 const assert = require("assert");
@@ -26,23 +26,23 @@ const src = fs.readFileSync(svcPath, "utf8");
 
 console.log("\n═══ Backtest ↔ Live Parity ═══");
 
-test("AF triple path does not force cooldownAfterLoss: 0", () => {
+test("Component path does not force cooldownAfterLoss: 0", () => {
   assert.ok(!/cooldownAfterLoss:\s*0/.test(src), "must not hardcode cooldownAfterLoss: 0");
 });
 
-test("AF triple path does not raise maxConsecLoss to ≥5", () => {
+test("Component path does not raise maxConsecLoss to ≥5", () => {
   assert.ok(!/maxConsecLoss:\s*Math\.max\(cfg\.maxConsecLoss/.test(src),
-    "must not Math.max raise maxConsecLoss for AF triple");
+    "must not Math.max raise maxConsecLoss for components");
 });
 
 test("risk defaults use live-aligned maxConsecLoss ?? 3", () => {
   const matches = src.match(/maxConsecLoss\s*=\s*cfg\.maxConsecLoss\s*\?\?\s*3/g) || [];
-  assert.ok(matches.length >= 2, `expected ≥2 live-aligned defaults, got ${matches.length}`);
+  assert.ok(matches.length === 1, `expected one shared live-aligned default, got ${matches.length}`);
 });
 
 test("risk defaults use live-aligned maxDailyLossPct ?? 0.03", () => {
   const matches = src.match(/maxDailyLossPct\s*=\s*cfg\.maxDailyLossPct\s*\?\?\s*0\.03/g) || [];
-  assert.ok(matches.length >= 2, `expected ≥2 live-aligned defaults, got ${matches.length}`);
+  assert.ok(matches.length === 1, `expected one shared live-aligned default, got ${matches.length}`);
 });
 
 test("funding accrual helper is present", () => {

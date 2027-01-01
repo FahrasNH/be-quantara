@@ -8,9 +8,6 @@
 const { STRATEGY_SUPPORTED_TYPES } = require("../../../src/shared/constants/strategySupportedTypes");
 
 const DATASET_EXPAND_STRATEGIES = [
-  { key: "SMART_MONEY_CONCEPTS", slug: "smart-money-concepts", umbrella: "AF" },
-  { key: "WYCKOFF", slug: "wyckoff", umbrella: "AF" },
-  { key: "VOLUME_SPREAD_ANALYSIS", slug: "volume-spread-analysis", umbrella: "AF" },
   { key: "MEAN_REVERSION", slug: "mean-reversion", umbrella: "MD" },
   { key: "SUPPLY_AND_DEMAND", slug: "supply-and-demand", umbrella: "MD" },
   { key: "STATISTICAL_ARBITRAGE", slug: "statistical-arbitrage", umbrella: "MD" },
@@ -26,10 +23,6 @@ const TRADE_TYPE_FILE = {
   Swing: "swing",
 };
 
-function isAfStrategy(strategyKey) {
-  return DATASET_EXPAND_STRATEGIES.find((s) => s.key === strategyKey)?.umbrella === "AF";
-}
-
 function naturalTypeOrder(strategyKey) {
   return STRATEGY_SUPPORTED_TYPES[strategyKey] || TRADE_TYPES;
 }
@@ -40,6 +33,5 @@ module.exports = {
   KEY_BY_SLUG,
   TRADE_TYPES,
   TRADE_TYPE_FILE,
-  isAfStrategy,
   naturalTypeOrder,
 };

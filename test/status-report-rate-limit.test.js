@@ -36,17 +36,17 @@ function fakeEngine(strategyKey, state) {
 test("coordinator emits ONE aggregated status report via the leader (not N)", () => {
   const c = new MultiStrategyCoordinator({
     userId: "u1", symbol: "ZECUSDT",
-    strategies: ["ADAPTIVE_FUSION", "WYCKOFF"],
+    strategies: ["STRATEGY_A", "STRATEGY_B"],
     totalCapital: 210, engineFactory: () => ({}), dryRun: false,
   });
-  const leader = fakeEngine("ADAPTIVE_FUSION", {
+  const leader = fakeEngine("STRATEGY_A", {
     capital: 105, trades: [{ pnl: 5 }, { pnl: -2 }], openPositions: [{ side: "LONG" }],
   });
-  const second = fakeEngine("WYCKOFF", {
+  const second = fakeEngine("STRATEGY_B", {
     capital: 105, trades: [{ pnl: 3 }], openPositions: [],
   });
-  c.engines.set("ADAPTIVE_FUSION", leader);
-  c.engines.set("WYCKOFF", second);
+  c.engines.set("STRATEGY_A", leader);
+  c.engines.set("STRATEGY_B", second);
 
   c._emitUnifiedStatus();
 
@@ -68,10 +68,10 @@ test("coordinator emits ONE aggregated status report via the leader (not N)", ()
 test("unified status is emitted as one multi-line block (one log card, not 4 logs)", () => {
   const c = new MultiStrategyCoordinator({
     userId: "u1", symbol: "ETHUSDT",
-    strategies: ["ADAPTIVE_FUSION"], totalCapital: 105, engineFactory: () => ({}), dryRun: false,
+    strategies: ["STRATEGY_A"], totalCapital: 105, engineFactory: () => ({}), dryRun: false,
   });
-  const leader = fakeEngine("ADAPTIVE_FUSION", { capital: 105, trades: [], openPositions: [] });
-  c.engines.set("ADAPTIVE_FUSION", leader);
+  const leader = fakeEngine("STRATEGY_A", { capital: 105, trades: [], openPositions: [] });
+  c.engines.set("STRATEGY_A", leader);
 
   c._emitUnifiedStatus();
 

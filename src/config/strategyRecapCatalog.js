@@ -7,44 +7,21 @@
  */
 
 const LIVE_RECAP_KEYS = [
-  "SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
+  "AF_BOS_DISPLACEMENT",
   "TREND_SURGE",
   "MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
   "BREAKOUT_STORM",
 ];
 
 const STRATEGY_RECAP_CATALOG = {
-  SMART_MONEY_CONCEPTS: {
-    pdfName: "Smart Money Concepts — SMC",
-    concept:
-      "Liquidity sweeps, BOS/CHoCH, displacement, order blocks, fair value gaps, premium/discount.",
-    indicators: "Market structure, swing H/L, session H/L, volume, OI (partial), CVD (partial).",
-    pdfTradeType: "Scalping, Intraday, Swing",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
-  },
-  WYCKOFF: {
-    pdfName: "Wyckoff Method",
-    concept:
-      "Accumulation, markup, distribution, markdown; spring and upthrust detection in trading ranges.",
-    indicators: "Price, volume, range width, effort vs result (volume confirmation).",
-    pdfTradeType: "Intraday, Swing",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
-  },
-  VOLUME_SPREAD_ANALYSIS: {
-    pdfName: "Volume Spread Analysis — VSA",
-    concept: "Volume relative to spread and close — effort vs result conviction.",
-    indicators: "Volume, candle spread, relative volume ratio.",
-    pdfTradeType: "Intraday, Swing",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
+  AF_BOS_DISPLACEMENT: {
+    pdfName: "Adaptive Fusion — BOS + Displacement",
+    concept: "Daily EMA20/100 bias, 4h two-bar break of structure + displacement, 1h execution.",
+    indicators: "EMA20/100 1d, Wilder ATR14 4h, 10-day structure exit, historical Binance funding for shorts.",
+    pdfTradeType: "Swing",
+    runtimeTradeTypes: ["Swing"],
+    recapStatus: "dry-run-only",
+    recapNotes: "AF-BOS-D1-H4-R1 · BTCUSDT portfolio profile. Enabled for Backtest and Dry Run; unavailable for live orders.",
   },
   TREND_SURGE: {
     pdfName: "Trend Surge",

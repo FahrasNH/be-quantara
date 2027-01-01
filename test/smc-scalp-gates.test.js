@@ -13,7 +13,6 @@ const {
   SMC_ML_CSV_COLUMNS,
 } = require("#core/strategy-engine/af/smcEntry.js");
 const { applyRegimeGate } = require("#core/signal-engine/dailyRegimeGate.js");
-const SmartMoneyConceptsStrategy = require("../src/core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
 const { TRADE_EXPORT_COLUMNS } = require("#shared/csv/tradeExportCsv.js");
 
 test("GATE-SESSION: blocks Sydney and Tokyo hours when noTradeSessions set", () => {
@@ -131,29 +130,6 @@ test("GATE-FLAGS: resolveIntradayGateFlags reads typeOverrides", () => {
   assert.equal(flags.maxHoldHours, 6);
 });
 
-test("INTRADAY-SSOT: strategyDefaults Intraday has Sprint 22 gates + geometry", () => {
-  const { STRATEGIES } = require("#config/strategyDefaults.js");
-  const ov = STRATEGIES.SMART_MONEY_CONCEPTS.typeOverrides.Intraday;
-  assert.equal(ov.smcMinConfidenceIntraday, 60);
-  assert.equal(ov.smcPivotStructure, true);
-  assert.equal(ov.smcBlockAllInChop, true);
-  assert.equal(ov.regimeMappingStrict, true);
-  assert.equal(ov.structureConfirmValidate, true);
-  assert.equal(ov.smcSessionFilter, false);
-  assert.equal(ov.noTradeSessions, undefined);
-  assert.equal(ov.slAtrMult, 1.8);
-  assert.equal(ov.tpAtrMult, 3.6);
-  assert.equal(ov.smcSweepVolMult, undefined);
-});
-
-test("SWING-SSOT: strategyDefaults Swing has explicit geometry", () => {
-  const { STRATEGIES } = require("#config/strategyDefaults.js");
-  const ov = STRATEGIES.SMART_MONEY_CONCEPTS.typeOverrides.Swing;
-  assert.equal(ov.slAtrMult, 1.2);
-  assert.equal(ov.tpAtrMult, 3.6);
-  assert.equal(ov.smcRequireObRetest, true);
-});
-
 test("GATE-CHOP-LONG: blocks LONG in CHOP, allows SHORT", () => {
   const long = applySmcSideRegimeGate({ signal: "LONG", dailyRegime: "CHOP", enabled: true });
   assert.equal(long.allow, false);
@@ -215,65 +191,6 @@ test("GATE-FLAGS: resolveScalpingGateFlags reads typeOverrides", () => {
   assert.equal(flags.maxHoldHours, 6);
 });
 
-test("SCALP-SSOT: strategyDefaults Scalping has RR 2.0 + gates on (TIME_STOP OFF)", () => {
-  const { STRATEGIES } = require("#config/strategyDefaults.js");
-  const ov = STRATEGIES.SMART_MONEY_CONCEPTS.typeOverrides.Scalping;
-  assert.equal(ov.slAtrMult, 1.5);
-  assert.equal(ov.tpAtrMult, 3.0);
-  assert.equal(ov.maxHoldHours, undefined);
-  assert.equal(ov.smcSessionFilter, false);
-  assert.equal(ov.smcBlockLongInChop, true);
-  assert.equal(ov.smcRequireObRetest, true);
-  assert.equal(ov.validateEntryTFStructure, true);
-  assert.equal(ov.smcMinConfidenceScalping, 50);
-  assert.equal(ov.smcRejectionEntry, true);
-  assert.equal(ov.smcSweepVolMult, 1.2);
-  assert.equal(ov.noTradeSessions, undefined);
-  assert.equal(ov.atrMinMult, 0.287);
-
-  const smc = new SmartMoneyConceptsStrategy();
-  assert.equal(smc.SUB_STRATEGIES.Scalping.slMultiplier, 1.5);
-  assert.equal(smc.SUB_STRATEGIES.Scalping.tpMultiplier, 3.0);
-  const cfg = smc.calculateRiskConfig(100, 1, "LONG", "Scalping");
-  assert.equal(cfg.riskReward, 2.0);
-
-  // typeOverrides path used by backtest / BotEngine
-  const ovCfg = smc.calculateRiskConfig(100, 1, "LONG", "Scalping", {
-    slMultiplier: ov.slAtrMult,
-    tpMultiplier: ov.tpAtrMult,
-  });
-  assert.equal(ovCfg.riskReward, 2.0);
-});
-
-test("CONF-META: _scoreSequence returns components for CSV forensics", () => {
-  const smc = new SmartMoneyConceptsStrategy();
-  const n = 40;
-  const closes = Array.from({ length: n }, (_, i) => 100 + i * 0.01);
-  const highs = closes.map((c) => c + 0.5);
-  const lows = closes.map((c) => c - 0.5);
-  const volumes = closes.map(() => 200);
-  const ind = {
-    closes, highs, lows, volumes,
-    volSMA: closes.map(() => 100),
-  };
-  const scored = smc._scoreSequence(ind, n - 1, {
-    isLong: true,
-    fvg: { size: 0.002, midpoint: 100.2, bottom: 100, top: 100.4 },
-    dispIdx: n - 5,
-    chochIdx: n - 10,
-    sweepIdx: n - 15,
-    config: { smcScoreAtrNorm: true },
-    obConfluence: true,
-  });
-  assert.equal(typeof scored.score, "number");
-  assert.ok(scored.components);
-  assert.ok("sweepStrength" in scored.components);
-  assert.ok("fvgSize" in scored.components);
-  assert.ok("displacementPct" in scored.components);
-  assert.ok("htfAlignment" in scored.components);
-  assert.equal(scored.components.obConfluence, true);
-});
-
 test("CSV-COLS: Sprint 13 ML columns live in SMC_ML_CSV_COLUMNS, not TRADE_EXPORT_COLUMNS", () => {
   const keys = new Set(TRADE_EXPORT_COLUMNS.map(([k]) => k));
   assert.ok(keys.has("entryReasons"), "CORE must include entryReasons");
@@ -319,72 +236,4 @@ test("FEATURES: buildSmcEntryFeatures returns expected keys", () => {
   assert.equal(feats.sweepAgeBars, 7);
   assert.equal(feats.sweepToChochBars, 2);
   assert.equal(feats.chochToEntryBars, 5);
-});
-
-test("SESSION in detectSignalMulti: Scalping null at 03 UTC when Asia filter on", () => {
-  const smc = new SmartMoneyConceptsStrategy();
-  // Force a sequence signal via stub
-  const orig = smc._detectSMCSequence.bind(smc);
-  smc._detectSMCSequence = () => ({
-    signal: "LONG",
-    meta: {
-      score: 90,
-      sweepIdx: 1, chochIdx: 2, dispIdx: 3,
-      fvg: { size: 0.01, top: 1, bottom: 0, midpoint: 0.5 },
-      obConfluence: true,
-      confidenceComponents: { sweepStrength: 2, fvgSize: 0.01, displacementPct: 1, htfAlignment: 0 },
-      _isBreakoutBar: false,
-      _brokeThroughFvg: false,
-    },
-  });
-
-  const ind = {
-    closes: Array(40).fill(100),
-    highs: Array(40).fill(101),
-    lows: Array(40).fill(99),
-    volumes: Array(40).fill(100),
-    volSMA: Array(40).fill(100),
-    emaFast: Array(40).fill(100),
-    emaSlow: Array(40).fill(100),
-    atr: Array(40).fill(1),
-  };
-
-  const blocked = smc.detectSignalMulti(ind, 39, {
-    smcUseSequenceEngine: true,
-    smcMinConfidenceA: 50,
-    smcMinConfidenceALong: 50,
-    smcMinConfidenceAShort: 50,
-    scalpingChochValidate: false,
-    smcSessionFilter: true,
-    noTradeSessions: ["Sydney", "Tokyo"],
-    candleTimestamp: Date.UTC(2026, 6, 13, 3, 5, 0),
-    htfTrend: "BULLISH",
-  });
-  assert.equal(blocked.Scalping, null);
-
-  const open = smc.detectSignalMulti(ind, 39, {
-    smcUseSequenceEngine: true,
-    smcMinConfidenceA: 50,
-    smcMinConfidenceALong: 50,
-    smcMinConfidenceAShort: 50,
-    scalpingChochValidate: false,
-    smcSessionFilter: true,
-    noTradeSessions: ["Sydney", "Tokyo"],
-    candleTimestamp: Date.UTC(2026, 6, 13, 14, 5, 0),
-    htfTrend: "BULLISH",
-  });
-  assert.equal(open.Scalping, "LONG");
-  assert.ok(open.meta.confidenceComponents || open.meta.sequenceMeta?.confidenceComponents);
-  assert.ok(open.meta.marketCond); // always populated (NORMAL|VOLATILE|STRONG_TREND|DEAD_MARKET)
-
-  smc._detectSMCSequence = orig;
-});
-
-test("RR: Scalping typeOverrides yield Planned RR 2.0", () => {
-  const smc = new SmartMoneyConceptsStrategy();
-  const cfg = smc.calculateRiskConfig(100, 1, "LONG", "Scalping", {
-    slMultiplier: 2.2,
-    tpMultiplier: 4.4,
-  });
-  assert.equal(cfg.riskReward, 2);
 });

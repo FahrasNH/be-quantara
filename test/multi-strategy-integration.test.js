@@ -57,7 +57,7 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
 
     const coord = new MultiStrategyCoordinator({
       userId: "u1", symbol: "BTCUSDT",
-      strategies: ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION"],
+      strategies: ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION"],
       totalCapital: 90, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
 
@@ -66,9 +66,9 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
     t("AC-06: group margin reserved saat start (= 90)", ac.committedMargin() === 90);
 
     // AF LONG → boleh
-    t("AF LONG → diizinkan", engines.ADAPTIVE_FUSION.tryEnter("LONG").ok === true);
+    t("AF LONG → diizinkan", engines.STRATEGY_A.tryEnter("LONG").ok === true);
     // TM LONG (searah) → DITOLAK (race-to-confirm: max 1 posisi/simbol)
-    t("TM LONG (searah) → DITOLAK (max 1/simbol)", engines.WYCKOFF.tryEnter("LONG").ok === false);
+    t("TM LONG (searah) → DITOLAK (max 1/simbol)", engines.STRATEGY_B.tryEnter("LONG").ok === false);
     // MR SHORT (berlawanan) → DITOLAK (AC-05 / max 1)
     const mr = engines.MEAN_REVERSION.tryEnter("SHORT");
     t("AC-05: MR SHORT ditolak (grup sudah LONG)", mr.ok === false);
@@ -90,12 +90,12 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
     const { factory, engines } = makeReservingEngineFactory(ac);
     const coord = new MultiStrategyCoordinator({
       userId: "u2", symbol: "SOLUSDT",
-      strategies: ["ADAPTIVE_FUSION"], totalCapital: 50, engineFactory: factory,
+      strategies: ["STRATEGY_A"], totalCapital: 50, engineFactory: factory,
       accountCoordinator: ac, dryRun: false,
     });
     await coord.start();
     t("FOUNDRY: 1 engine spawned", Object.keys(engines).length === 1);
-    t("AF LONG → diizinkan", engines.ADAPTIVE_FUSION.tryEnter("LONG").ok === true);
+    t("AF LONG → diizinkan", engines.STRATEGY_A.tryEnter("LONG").ok === true);
     await coord.stop();
     t("FOUNDRY stop bersih", ac.committedMargin() === 0);
   }
@@ -106,13 +106,13 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
     const { factory, engines } = makeReservingEngineFactory(ac);
     const coord = new MultiStrategyCoordinator({
       userId: "u3", symbol: "ETHUSDT",
-      strategies: ["ADAPTIVE_FUSION", "WYCKOFF"], totalCapital: 40,
+      strategies: ["STRATEGY_A", "STRATEGY_B"], totalCapital: 40,
       engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
     await coord.start();
-    t("AF SHORT → boleh", engines.ADAPTIVE_FUSION.tryEnter("SHORT").ok === true);
-    t("TM SHORT → DITOLAK (sudah ada posisi AF)", engines.WYCKOFF.tryEnter("SHORT").ok === false);
-    t("canEnter: 1 open → entry ke-2 ditolak", (await coord.canEnter("WYCKOFF", "SHORT")).allowed === false);
+    t("AF SHORT → boleh", engines.STRATEGY_A.tryEnter("SHORT").ok === true);
+    t("TM SHORT → DITOLAK (sudah ada posisi AF)", engines.STRATEGY_B.tryEnter("SHORT").ok === false);
+    t("canEnter: 1 open → entry ke-2 ditolak", (await coord.canEnter("STRATEGY_B", "SHORT")).allowed === false);
     await coord.stop();
   }
 

@@ -548,7 +548,7 @@ module.exports = function createBotsRouter(helpers) {
         }
       } else {
         const strategyKey = ingressNormalizeStrategyKey(
-          explicitStrategyKey || "SMART_MONEY_CONCEPTS",
+          explicitStrategyKey || "AF_BOS_DISPLACEMENT",
           { source: "bots-afs.create", mode: isLive ? "live" : "dry" },
         );
         const problem = strategyProblem(strategyKey, !isLive, symbol);
@@ -670,12 +670,13 @@ module.exports = function createBotsRouter(helpers) {
       const mode = effectiveDryRun ? "dry" : "live";
       const legacyMonitorOnly = !isAllowedSymbol(symbol);
 
-      if (!requestedStrategy && !bot?.strategyGroup?.length && isRetiredStrategy(bot?.strategyKey)) {
+      const savedKey = ingressNormalizeStrategyKey(bot?.strategyKey, { source: "bots-afs.start", mode });
+      if (!requestedStrategy && !bot?.strategyGroup?.length && isRetiredStrategy(savedKey)) {
         return res.status(409).json({ ok: false, code: "STRATEGY_RETIRED",
           message: "Strategi bot ini sudah dihapus. Pilih strategi aktif sebelum memulai." });
       }
-      const savedSingle = !bot?.strategyGroup?.length && isPortfolioStrategy(bot?.strategyKey);
-      const explicitStrategyKey = requestedStrategy || (savedSingle ? bot.strategyKey : null);
+      const savedSingle = !bot?.strategyGroup?.length && isPortfolioStrategy(savedKey);
+      const explicitStrategyKey = requestedStrategy || (savedSingle ? savedKey : null);
       // ── Tentukan jalur eksekusi: multi-strategy (otomatis dari tier) vs legacy ──
       // Multi aktif bila flag ON DAN FE tidak memilih strategi manual. Ini
       // berlaku untuk dry-run dan live.
@@ -693,7 +694,7 @@ module.exports = function createBotsRouter(helpers) {
         }
       } else {
         // Legacy: entitlement check untuk strategi tunggal yang dipilih.
-        const strategyKey = ingressNormalizeStrategyKey(explicitStrategyKey || "SMART_MONEY_CONCEPTS", {
+        const strategyKey = ingressNormalizeStrategyKey(explicitStrategyKey || "AF_BOS_DISPLACEMENT", {
           source: "bots-afs.start",
           mode: effectiveDryRun ? "dry" : "live",
         });
@@ -1717,8 +1718,17 @@ module.exports = function createBotsRouter(helpers) {
   router.get("/strategies/info/:key", (req, res) => {
     const { key } = req.params;
     const { STRATEGIES } = require("#config/strategyDefaults.js");
+    const canonical = ingressNormalizeStrategyKey(key);
 
-    const strategyConfig = STRATEGIES[key];
+    if (isRetiredStrategy(canonical)) {
+      return res.status(404).json({
+        ok: false,
+        statusCode: 404,
+        message: "Strategy not found",
+      });
+    }
+
+    const strategyConfig = STRATEGIES[canonical];
 
     if (!strategyConfig) {
       return res.status(404).json({
@@ -1743,16 +1753,10 @@ module.exports = function createBotsRouter(helpers) {
       riskConfig,
     };
 
-    // Race-pool components for AF (Gen2). Legacy A/B/C PDF presets are unrelated.
-    const { normalizeStrategyKey, TIER_COMPONENT_MAP } = require("../../../config/strategies");
-    const canonical = normalizeStrategyKey(key);
-    if (canonical === "SMART_MONEY_CONCEPTS" || key === "ADAPTIVE_FUSION") {
-      response.components = (TIER_COMPONENT_MAP.FOUNDRY?.active || []).map((ck) => ({
-        key: ck,
-        name: STRATEGIES[ck]?.label || ck,
-      }));
-      response.canonicalKey = "SMART_MONEY_CONCEPTS";
-      if (key !== "SMART_MONEY_CONCEPTS") response.deprecatedAliasOf = "SMART_MONEY_CONCEPTS";
+    if (canonical === "AF_BOS_DISPLACEMENT") {
+      response.profileId = strategyConfig.profileId;
+      response.canonicalKey = canonical;
+      if (key.toUpperCase() === "ADAPTIVE_FUSION") response.migratedFrom = key;
     }
 
     res.json({

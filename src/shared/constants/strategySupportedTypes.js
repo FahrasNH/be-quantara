@@ -11,9 +11,7 @@
 const ALL_THREE_TYPES = ["Scalping", "Intraday", "Swing"];
 
 const STRATEGY_SUPPORTED_TYPES = {
-  SMART_MONEY_CONCEPTS: ALL_THREE_TYPES,
-  WYCKOFF: ALL_THREE_TYPES,
-  VOLUME_SPREAD_ANALYSIS: ALL_THREE_TYPES,
+  AF_BOS_DISPLACEMENT: ["Swing"],
   TREND_SURGE: ["Intraday", "Swing"],
   MEAN_REVERSION: ALL_THREE_TYPES,
   SUPPLY_AND_DEMAND: ALL_THREE_TYPES,
@@ -23,7 +21,7 @@ const STRATEGY_SUPPORTED_TYPES = {
 
 /**
  * Validate that typeOrder only contains supported types for the strategy.
- * @param {string} strategyKey - e.g. "SMART_MONEY_CONCEPTS"
+ * @param {string} strategyKey - e.g. "AF_BOS_DISPLACEMENT"
  * @param {Array<string>} typeOrder - e.g. ["Scalping", "Swing"]
  * @returns {Object} { valid: boolean, error?: string }
  */

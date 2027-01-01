@@ -7,13 +7,13 @@
 // Tier hierarchy: FOUNDRY < FORGE < MINT < VAULT
 // ─────────────────────────────────────────────
 
-const { normalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
+const { ingressNormalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
 
 const TIER_CONFIG = {
   FOUNDRY: {
     label: "Foundry",
     price: 9,
-    strategies: ["SMART_MONEY_CONCEPTS"],
+    strategies: ["AF_BOS_DISPLACEMENT"],
     maxPositions: 1,
     // Multi-Strategy per Coin: equal-weight capital + race-to-confirm
     // (max 1 open position per symbol; strategies compete for the slot).
@@ -35,7 +35,7 @@ const TIER_CONFIG = {
   FORGE: {
     label: "Forge",
     price: 24,
-    strategies: ["SMART_MONEY_CONCEPTS", "TREND_SURGE"],
+    strategies: ["AF_BOS_DISPLACEMENT", "TREND_SURGE"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
@@ -52,7 +52,7 @@ const TIER_CONFIG = {
   MINT: {
     label: "Mint",
     price: 54,
-    strategies: ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION"],
+    strategies: ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
@@ -68,7 +68,7 @@ const TIER_CONFIG = {
   VAULT: {
     label: "Vault",
     price: 99,
-    strategies: ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"],
+    strategies: ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"],
     maxPositions: 1,
     // equal: true → 25% per strategi. dynamic (AI optimizer) menyusul di Fase 3.
     // Race-to-confirm: max 1 open position per symbol regardless of strategy count.
@@ -107,7 +107,7 @@ function canUseStrategy(tier, strategyKey) {
   const config = getTierConfig(tier);
   if (!config) return { allowed: false };
 
-  const normalized = normalizeStrategyKey(String(strategyKey || "").toUpperCase());
+  const normalized = ingressNormalizeStrategyKey(strategyKey);
 
   if (config.strategies.includes(normalized)) {
     return { allowed: true };

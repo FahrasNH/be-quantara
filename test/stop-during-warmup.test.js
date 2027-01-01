@@ -67,7 +67,7 @@ console.log("\n🛑 Stop-during-warm-up regression\n");
 
     const c = new MultiStrategyCoordinator({
       userId: "u1", symbol: "ETHUSDT",
-      strategies: ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"],
+      strategies: ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"],
       totalCapital: 1000, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
 
@@ -111,7 +111,7 @@ console.log("\n🛑 Stop-during-warm-up regression\n");
     ac.setAccountEquity(1000);
     const c = new MultiStrategyCoordinator({
       userId: "u2", symbol: "BTCUSDT",
-      strategies: ["ADAPTIVE_FUSION", "WYCKOFF"],
+      strategies: ["STRATEGY_A", "STRATEGY_B"],
       totalCapital: 1000, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
     await c.start();

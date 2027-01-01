@@ -199,6 +199,9 @@ function buildPerformanceSummaryCsv(data) {
  * Keys must match trade object fields populated by strategy enrichment.
  */
 const ML_FIELD_SETS = Object.freeze({
+  AF_BOS_DISPLACEMENT: Object.freeze([
+    "profileId", "instrument", "dailyRegime", "riskBudget", "atr", "barsHeld",
+  ]),
   TREND_SURGE: Object.freeze(["profileId", "portfolioLeg", "instrument", "regime", "decisionTime", "orderType"]),
   BREAKOUT_STORM: Object.freeze(["profileId", "instrument", "regime", "volumeRatio"]),
   SMART_MONEY_CONCEPTS: Object.freeze([
@@ -267,6 +270,7 @@ const ML_FIELD_SETS = Object.freeze({
 
 /** Short labels for strategy-specific XLSX sheet names (e.g. SMC_specific). */
 const ML_STRATEGY_SHORT_LABELS = Object.freeze({
+  AF_BOS_DISPLACEMENT: "AF",
   TREND_SURGE: "TS",
   BREAKOUT_STORM: "BS",
   SMART_MONEY_CONCEPTS: "SMC",

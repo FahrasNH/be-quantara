@@ -19,7 +19,7 @@ const {
   resetGen1DeprecationStats,
 } = require("./strategyKeyNormalizer");
 
-// AF and MD run independent components. TS and BS are fixed BTC portfolios.
+// Adaptive Fusion, Trend Surge, and Breakout Storm use fixed BTC portfolio profiles.
 
 // ─── Umbrella identifiers ────────────────────────────────────────────────────
 
@@ -33,13 +33,8 @@ const UMBRELLA_STRATEGIES = {
 // ─── Active component strategy keys ──────────────────────────────────────────
 
 const COMPONENT_STRATEGIES = {
-  // ADAPTIVE_FUSION — FOUNDRY Tier (3 independent racers: SMC + Wyckoff + VSA)
-  SMART_MONEY_CONCEPTS:     "SMART_MONEY_CONCEPTS",     // Smart Money Concepts     ✅ LIVE (racer)
-  WYCKOFF: "WYCKOFF", // Wyckoff Spring/Upthrust  ✅ LIVE (racer)
-  VOLUME_SPREAD_ANALYSIS:     "VOLUME_SPREAD_ANALYSIS",     // Volume Spread Analysis   ✅ LIVE (racer)
-  AF_LS:      "AF_LS",      // Liquidity Sweep          ⏳ Sprint 9+
-  AF_OBR:     "AF_OBR",     // Order Block Retest       ⏳ Sprint 9+
-
+  // FOUNDRY — one portfolio strategy, backed by the BOS/displacement profile.
+  AF_BOS_DISPLACEMENT: "AF_BOS_DISPLACEMENT",
   TREND_SURGE: "TREND_SURGE",
 
   // MEAN_DRIFT — MINT Tier (Sprint 10: race-to-confirm)
@@ -66,11 +61,10 @@ const EXPERIMENTAL_STRATEGIES = {
 
 const TIER_COMPONENT_MAP = {
   FOUNDRY: {
-    active: ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"],
+    active: ["AF_BOS_DISPLACEMENT"],
     umbrella: "ADAPTIVE_FUSION",
     abbrev: "AF",
-    // Sprint 12: umbrella is a tier access bag; components race independently.
-    combination: { mode: "race", participants: ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"] },
+    combination: { mode: "single", participants: ["AF_BOS_DISPLACEMENT"] },
   },
   FORGE: {
     active: ["TREND_SURGE"],
@@ -134,11 +128,9 @@ function isActiveComponent(key) {
   return LIVE_COMPONENT_KEYS.includes(key) || key === "GROK_AI_TRADING";
 }
 
-/** Display metadata for live engines + race components (UI / filter catalog). */
+/** Display metadata for active engines + components (UI / filter catalog). */
 const STRATEGY_CATALOG_BASE = {
-  SMART_MONEY_CONCEPTS:     { label: "Smart Money Concepts",     umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "engine",    status: "production", tier: "FOUNDRY" },
-  WYCKOFF: { label: "Wyckoff Method",           umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "component", status: "production", tier: "FOUNDRY" },
-  VOLUME_SPREAD_ANALYSIS:     { label: "Volume Spread Analysis",   umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "component", status: "production", tier: "FOUNDRY" },
+  AF_BOS_DISPLACEMENT: { label: "Adaptive Fusion", umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "engine", status: "dry-run-only", tier: "FOUNDRY" },
   TREND_SURGE: { label: "Trend Surge", umbrella: "Trend Surge", umbrellaAbbrev: "TS", role: "engine", status: "dry-run-only", tier: "FORGE" },
   MEAN_REVERSION:      { label: "Mean Reversion",              umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "engine",    status: "production", tier: "MINT" },
   SUPPLY_AND_DEMAND:      { label: "Supply and Demand",           umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "component", status: "production", tier: "MINT" },
@@ -184,7 +176,7 @@ const EXPERIMENTAL_STRATEGY_CATALOG = Object.freeze([
   },
 ]);
 
-const CANONICAL_ENGINE_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
+const CANONICAL_ENGINE_KEYS = ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
 const LIVE_COMPONENT_KEYS = [...LIVE_RECAP_KEYS];
 
 /**

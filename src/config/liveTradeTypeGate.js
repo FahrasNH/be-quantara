@@ -23,28 +23,24 @@
  */
 
 // Types that may trade REAL money by default (all strategies).
-const { isPortfolioStrategy, isRetiredStrategy } = require("./strategyKeyNormalizer");
+const { ingressNormalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("./strategyKeyNormalizer");
 const DEFAULT_LIVE_ELIGIBLE_TYPES = ["Intraday", "Swing"];
 
 // Optional per-strategy overrides (keyed by any strategy/engine key). Empty =
 // use the default set. Populate when a specific strategy validates a leg.
 // An explicit [] means dry-run only (no real-money legs) for that strategy.
-const PER_STRATEGY_LIVE_ELIGIBLE_TYPES = {
-  // Sprint 22: Intraday PF<1 on BNB pre-fix — all SMC legs dry-run until walk-forward re-validates
-  SMART_MONEY_CONCEPTS: [],
-  // Sprint 23: VSA Intraday walk-forward BLOCK 0/3 (−89% NET post Fix #4) — dry-run only
-  VOLUME_SPREAD_ANALYSIS: [],
-};
+const PER_STRATEGY_LIVE_ELIGIBLE_TYPES = {};
 
 /**
- * @param {string} strategyKey - e.g. "SMART_MONEY_CONCEPTS" / "MEAN_REVERSION"
+ * @param {string} strategyKey - e.g. "AF_BOS_DISPLACEMENT" / "MEAN_REVERSION"
  * @param {string} type - "Scalping" | "Intraday" | "Swing"
  * @returns {boolean} true if this (strategy, type) leg may trade real money.
  */
 function isTypeLiveEligible(strategyKey, type) {
-  if (!type || isPortfolioStrategy(strategyKey) || isRetiredStrategy(strategyKey)) return false;
+  const key = ingressNormalizeStrategyKey(strategyKey);
+  if (!type || isPortfolioStrategy(key) || isRetiredStrategy(key)) return false;
   const eligible =
-    PER_STRATEGY_LIVE_ELIGIBLE_TYPES[strategyKey] || DEFAULT_LIVE_ELIGIBLE_TYPES;
+    PER_STRATEGY_LIVE_ELIGIBLE_TYPES[key] || DEFAULT_LIVE_ELIGIBLE_TYPES;
   return eligible.includes(type);
 }
 

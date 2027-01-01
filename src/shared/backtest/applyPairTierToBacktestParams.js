@@ -10,12 +10,11 @@
  * @param {object} parametersIn
  * @param {object|null} classification - PairClassifier.classify() result
  *   (or API `{ tier, paramOverrides }` shape)
- * @param {string} [strategyKey]
  * @returns {{ parameters: object, applied: object|null }}
  */
 "use strict";
 
-function applyPairTierToBacktestParams(parametersIn = {}, classification = null, strategyKey = "") {
+function applyPairTierToBacktestParams(parametersIn = {}, classification = null) {
   const parameters = { ...(parametersIn || {}) };
   const ov = classification?.paramOverrides;
   if (!ov) return { parameters, applied: null };
@@ -31,15 +30,6 @@ function applyPairTierToBacktestParams(parametersIn = {}, classification = null,
   if (ov.positionSizeAdjustment != null && ov.positionSizeAdjustment !== 1.0) {
     parameters.riskPerTrade = (parameters.riskPerTrade ?? 0.01) * ov.positionSizeAdjustment;
     applied.positionSizeAdjustment = ov.positionSizeAdjustment;
-  }
-
-  if (ov.votingThresholdOverride != null) {
-    const key = String(strategyKey || "").toUpperCase();
-    if (key === "SMART_MONEY_CONCEPTS" || key === "ADAPTIVE_FUSION"
-        || key === "WYCKOFF" || key === "VOLUME_SPREAD_ANALYSIS") {
-      parameters.votingThreshold = ov.votingThresholdOverride;
-      applied.votingThreshold = ov.votingThresholdOverride;
-    }
   }
 
   if (ov.maxTradesPerDay != null) {

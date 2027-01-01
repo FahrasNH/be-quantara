@@ -20,7 +20,8 @@
 
 /** Ingress alias → Gen2 canonical full-word engine or component key. */
 const STRATEGY_MIGRATION_MAP = Object.freeze({
-  // Umbrella → primary engine
+  // Historical umbrella key stays mapped to its retired engine for saved data.
+  // Runtime resolution migrates this alias to the current Foundry profile.
   ADAPTIVE_FUSION: "SMART_MONEY_CONCEPTS",
   TS: "TREND_SURGE",
   MEAN_DRIFT: "MEAN_REVERSION",
@@ -148,7 +149,11 @@ function normalizeStrategyKey(key, opts = {}) {
 
 /** Ingress boundary helper — always logs deprecated alias with caller context. */
 function ingressNormalizeStrategyKey(key, context = {}) {
-  return normalizeStrategyKey(key, { ...context, ingress: true });
+  const raw = typeof key === "string" ? key.trim().toUpperCase() : key;
+  // Only the umbrella name denotes the current product. Historical records
+  // still use normalizeStrategyKey to retain their original attribution.
+  if (raw === "ADAPTIVE_FUSION" || raw === "AF") return "AF_BOS_DISPLACEMENT";
+  return normalizeStrategyKey(raw, { ...context, ingress: true });
 }
 
 function isLegacyAlias(key) {
@@ -208,6 +213,7 @@ const STRATEGY_ABBREV = Object.freeze({
   GROK_AI_TRADING: "GA",
   GROK_NEWS_TRADING: "GN",
   ADAPTIVE_FUSION: "AF",
+  AF_BOS_DISPLACEMENT: "AF",
   TREND_SURGE: "TS",
   MEAN_DRIFT: "MD",
   BREAKOUT_STORM: "BS",
@@ -215,7 +221,7 @@ const STRATEGY_ABBREV = Object.freeze({
 
 /** Abbrev → engine (resolved via normalizeStrategyKey for legacy SAC/TM/MR/BR). */
 const ABBREV_TO_ENGINE = Object.freeze({
-  AF: "SMART_MONEY_CONCEPTS",
+  AF: "AF_BOS_DISPLACEMENT",
   TS: "TREND_SURGE",
   MD: "MEAN_REVERSION",
   BS: "BREAKOUT_STORM",
@@ -235,6 +241,7 @@ function abbrevToEngine(abbrev) {
 }
 
 const RETIRED_STRATEGIES = new Set([
+  "SMART_MONEY_CONCEPTS", "WYCKOFF", "WYCKOFF_METHOD", "VOLUME_SPREAD_ANALYSIS", "SMC", "VSA",
   "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
   "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
   "BREAKOUT_TRADING", "ICT", "AMT", "VOLUME_PROFILE", "DOW_THEORY", "MS", "VP",
@@ -245,12 +252,21 @@ function isRetiredStrategy(key) {
   return RETIRED_STRATEGIES.has(normalizeStrategyKey(String(key || "").trim().toUpperCase().replace(/[ -]+/g, "_")));
 }
 
+// Reject old voter-only presets even when the client omits the engine key.
+function hasRetiredStrategyParams(params) {
+  if (!params || typeof params !== "object") return false;
+  return Object.keys(params).some(k => /^(smc|sac|wyckoff|vsa|afActive|afCombination|afMinVotes)/i.test(k))
+    || (Array.isArray(params.selectedComponents) && params.selectedComponents.some(isRetiredStrategy))
+    || Object.values(params.typeOverrides ?? {}).some(hasRetiredStrategyParams);
+}
+
 function isPortfolioStrategy(key) {
   const canonical = normalizeStrategyKey(String(key || "").trim().toUpperCase());
-  return canonical === "TREND_SURGE" || canonical === "BREAKOUT_STORM";
+  return canonical === "TREND_SURGE" || canonical === "BREAKOUT_STORM" || canonical === "AF_BOS_DISPLACEMENT";
 }
 
 module.exports = {
+  hasRetiredStrategyParams,
   isRetiredStrategy,
   isPortfolioStrategy,
   STRATEGY_MIGRATION_MAP,

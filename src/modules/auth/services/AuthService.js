@@ -49,7 +49,7 @@ class AuthService {
     await prisma.userStrategy.create({
       data: {
         userId: user.id,
-        strategyKey: 'ADAPTIVE_FUSION',
+        strategyKey: 'AF_BOS_DISPLACEMENT',
       },
     });
 

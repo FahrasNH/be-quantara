@@ -20,7 +20,7 @@ const FORBIDDEN_PATTERNS = [
 
 /** Documented exceptions: implementation class names / historical test fixtures. */
 const ALLOWLIST = new Set([
-  path.join(SRC_ROOT, "core/strategy-engine/implementations/SmartMoneyConceptsStrategy.js"),
+  path.join(SRC_ROOT, "core/strategy-engine/implementations/AdaptiveFusionBosDisplacementStrategy.js"),
   path.join(SRC_ROOT, "core/strategy-engine/implementations/TrendFollowingStrategy.js"),
   path.join(SRC_ROOT, "core/strategy-engine/implementations/MeanReversionStrategy.js"),
   path.join(SRC_ROOT, "core/strategy-engine/implementations/BreakoutTradingStrategy.js"),

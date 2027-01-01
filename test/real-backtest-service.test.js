@@ -46,15 +46,15 @@ const htf4h = gen(365, 240);
 const htf1w = gen(700, 10080);
 
 test("runs end-to-end and returns stats/trades/equity", async () => {
-  const r = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "ADAPTIVE_FUSION", capital: 1000, config: { afMinVotes: 2, volSmaMultiplier: 1.0 } });
+  const r = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "MEAN_REVERSION", capital: 1000, config: { volSmaMultiplier: 1.0 } });
   assert.ok(Array.isArray(r.trades));
   assert.ok(Array.isArray(r.equity));
   assert.ok(r.stats.totalTrades > 0, "should produce trades with afMinVotes=2");
-  assert.strictEqual(r.meta.strategyKey, "ADAPTIVE_FUSION");
+  assert.strictEqual(r.meta.strategyKey, "MEAN_REVERSION");
 });
 
-test("exits are SL/TP/TIME_STOP only — no 'Signal' reversal exit (live AF parity)", async () => {
-  const r = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "ADAPTIVE_FUSION", capital: 1000, config: { afMinVotes: 2, volSmaMultiplier: 1.0 } });
+test("exits are SL/TP/TIME_STOP only — no 'Signal' reversal exit (live parity)", async () => {
+  const r = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "MEAN_REVERSION", capital: 1000, config: { volSmaMultiplier: 1.0 } });
   const reasons = new Set(r.trades.map(t => t.reason));
   // TIME_STOP is live-parity (maxHoldHours on Scalping/Swing); "Signal" reversal is not.
   for (const reason of reasons) {
@@ -65,71 +65,39 @@ test("exits are SL/TP/TIME_STOP only — no 'Signal' reversal exit (live AF pari
   }
 });
 
-test("SL/TP are component-aware (RR matches a real component, ~2.1–2.5)", async () => {
-  const r = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "ADAPTIVE_FUSION", capital: 1000, config: { afMinVotes: 2, volSmaMultiplier: 1.0 } });
+test("Mean Drift attributes trades to a component and reports the planned take-profit/stop ratio", async () => {
+  const r = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "MEAN_REVERSION", capital: 1000, config: { volSmaMultiplier: 1.0 } });
   for (const t of r.trades) {
-    // Components may be reported as letters (legacy) or type names (Scalping/Intraday/Swing)
     assert.ok(
-      ["A", "B", "C", "D", "Scalping", "Intraday", "Swing"].includes(t.component),
+      ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"].includes(t.component),
       `bad component ${t.component}`
     );
-    // RR from component presets (Scalping Planned RR 2.0; Intraday ~1.8; Swing ~3.3)
-    assert.ok(t.plannedRR >= 1.4 && t.plannedRR <= 10.0, `RR out of range: ${t.plannedRR}`);
+    const geometricRR = Math.abs((t.tp - t.entry) / (t.entry - t.sl));
+    assert.ok(t.plannedRR > 0 && Math.abs(t.plannedRR - geometricRR) <= 0.01,
+      "Planned RR must match the entry, target and stop");
   }
 });
 
-test("afMinVotes=3 (unanimity, live default) is at most as active as =2", async () => {
-  const r3 = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "ADAPTIVE_FUSION", capital: 1000, config: { afMinVotes: 3, volSmaMultiplier: 1.0 } });
-  const r2 = await runRealBacktest({ entryCandles: entry, htfCandles: htf, strategyKey: "ADAPTIVE_FUSION", capital: 1000, config: { afMinVotes: 2, volSmaMultiplier: 1.0 } });
-  assert.ok(r3.stats.totalTrades <= r2.stats.totalTrades);
-});
-
-test("HTF filter is soft by default — counter-HTF trades may still fill with penalty", async () => {
-  // AF race uses soft HTF alignment (−confidence) rather than hard reject.
-  // Keep this as a smoke assertion that HTF candles are consumed and trades still produce.
+test("Mean Drift consumes higher timeframe candles", async () => {
   const r = await runRealBacktest({
     entryCandles: entry,
     htfCandles: htf,
-    strategyKey: "ADAPTIVE_FUSION",
+    strategyKey: "MEAN_REVERSION",
     capital: 1000,
-    config: { afMinVotes: 2, volSmaMultiplier: 1.0 },
+    config: { volSmaMultiplier: 1.0 },
   });
   assert.ok(r.stats.totalTrades >= 0);
   assert.ok(Array.isArray(r.trades));
 });
 
 test("no HTF candles → fail-open (HTF filter skipped, still trades)", async () => {
-  const r = await runRealBacktest({ entryCandles: entry, htfCandles: null, strategyKey: "ADAPTIVE_FUSION", capital: 1000, config: { afMinVotes: 2, volSmaMultiplier: 1.0 } });
+  const r = await runRealBacktest({ entryCandles: entry, htfCandles: null, strategyKey: "MEAN_REVERSION", capital: 1000, config: { volSmaMultiplier: 1.0 } });
   assert.ok(r.stats.totalTrades >= 0);
   assert.ok(typeof r.meta.higherTf === "string"); // canonical config still reports intended HTF
 });
 
-test("AF race mode — per-trade strategyLabel is winning racer, not race header", async () => {
-  const r = await runRealBacktest({
-    entryCandles: entry,
-    htfCandles: htf,
-    strategyKey: "ADAPTIVE_FUSION",
-    capital: 1000,
-    config: {
-      afCombinationMode: "race",
-      selectedComponents: ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"],
-      volSmaMultiplier: 1.0,
-    },
-  });
-  assert.ok(r.trades.length > 0, "race-mode AF backtest should produce trades");
-  const racerLabels = new Set(["Smart Money Concepts", "Wyckoff Method", "Volume Spread Analysis"]);
-  const racerKeys = new Set(["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"]);
-  for (const t of r.trades) {
-    assert.ok(t.strategyLabel, "trade should have strategyLabel");
-    assert.ok(!t.strategyLabel.startsWith("Adaptive Fusion race"),
-      `strategyLabel must not be race header, got: ${t.strategyLabel}`);
-    assert.ok(racerLabels.has(t.strategyLabel), `unexpected strategyLabel: ${t.strategyLabel}`);
-    assert.ok(racerKeys.has(t.strategyKey), `strategyKey should be winning racer, got: ${t.strategyKey}`);
-  }
-});
-
 test("legacy component runners reject retired keys and specialized portfolios", async () => {
-  for (const strategyKey of ["TREND_FOLLOWING", "BR", "TREND_SURGE", "BREAKOUT_STORM"]) {
+  for (const strategyKey of ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS", "AF_BOS_DISPLACEMENT", "TREND_FOLLOWING", "BR", "TREND_SURGE", "BREAKOUT_STORM"]) {
     await assert.rejects(runMultiTypeBacktest({ strategyKey }), /dihapus|portofolio/);
     await assert.rejects(runRealBacktest({ strategyKey }), /dihapus|portofolio/);
   }

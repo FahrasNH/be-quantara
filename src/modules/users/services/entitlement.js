@@ -9,10 +9,9 @@ const { canUseStrategy, getTierConfig, migrateLegacyTier } = require("../../../c
 // Sumber kebenaran strategi yang belum boleh live (single source of truth).
 const { DRY_RUN_ONLY_STRATEGIES } = require("../../../shared/middleware/strategyGuard");
 const {
-  normalizeStrategyKey,
   getComponentPoolUpToTier,
 } = require("../../../config/strategies");
-const { isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
+const { isRetiredStrategy, ingressNormalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
 const { DRY_RUN_COMPONENT_STRATEGIES } = require("../../../config/dryRunNewsStrategy");
 
 // PrismaClient bersama (satu instance untuk seluruh proses) — lihat prismaClient.js
@@ -25,7 +24,7 @@ const prisma = require("../../../infrastructure/db/prismaClient");
  * @returns {boolean}
  */
 function isStrategyLiveReady(strategyKey) {
-  const key = normalizeStrategyKey(String(strategyKey || "").toUpperCase());
+  const key = ingressNormalizeStrategyKey(strategyKey);
   return !isRetiredStrategy(key) && !DRY_RUN_ONLY_STRATEGIES.has(key);
 }
 

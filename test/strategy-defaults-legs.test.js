@@ -6,22 +6,17 @@
 const assert = require("node:assert/strict");
 const {
   STRATEGIES,
-  AF_COMPONENT_BASE,
   MD_COMPONENT_BASE,
   SCALP_GEOMETRY,
 } = require("../src/config/strategyDefaults");
 const { normalizeStrategyKey, normalizeTradeTypeKey } = require("../src/config/strategyKeyNormalizer");
 
 const MULTI_LEG_KEYS = [
-  "SMART_MONEY_CONCEPTS",
   "MEAN_REVERSION",
-  "WYCKOFF",
-  "VOLUME_SPREAD_ANALYSIS",
   "SUPPLY_AND_DEMAND",
   "STATISTICAL_ARBITRAGE",
 ];
 
-const NON_SMC_KEYS = MULTI_LEG_KEYS.filter((k) => k !== "SMART_MONEY_CONCEPTS");
 
 const MR_PARENT_ONLY = [
   "bbStdDevA", "bbStdDevB", "rsiOversoldA", "rsiOverboughtA",
@@ -33,7 +28,6 @@ const MR_PARENT_ONLY = [
 
 const PARENT_ONLY_ALL_TIERS = MR_PARENT_ONLY;
 
-const AF_COMPONENTS = ["WYCKOFF", "VOLUME_SPREAD_ANALYSIS"];
 const MD_COMPONENTS = ["SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"];
 
 // Per-leg exit mode is valid on typeOverrides (e.g. Wyckoff Scalping BE-trail).
@@ -59,10 +53,8 @@ assert.ok(!STRATEGIES.DAY_TRADING, "DAY_TRADING preset removed");
 assert.ok(!STRATEGIES.SWING_TRADING, "SWING_TRADING preset removed");
 
 // ── Tier COMPONENT_BASE blocks exist ─────────────────────────────────────────
-assert.ok(AF_COMPONENT_BASE.emaFast === 9, "AF_COMPONENT_BASE has shared geometry");
 assert.ok(MD_COMPONENT_BASE.emaFast === 9, "MD_COMPONENT_BASE has shared geometry");
 assert.ok(!("mdAdxGateEnabled" in MD_COMPONENT_BASE), "MD_COMPONENT_BASE excludes MR parent knobs");
-assert.ok(!("smcMinVotes" in AF_COMPONENT_BASE), "AF_COMPONENT_BASE excludes smc* knobs");
 
 for (const key of MULTI_LEG_KEYS) {
   const cfg = STRATEGIES[key];
@@ -80,7 +72,7 @@ for (const key of MULTI_LEG_KEYS) {
   assert.equal(swing.maxHoldHours, undefined, `${key} Swing TIME_STOP OFF`);
 }
 
-for (const key of NON_SMC_KEYS) {
+for (const key of MULTI_LEG_KEYS) {
   const cfg = STRATEGIES[key];
   for (const prop of Object.keys(cfg)) {
     assert.ok(!prop.startsWith("smc"), `${key} must not have top-level ${prop}`);
@@ -94,14 +86,11 @@ for (const key of NON_SMC_KEYS) {
 }
 
 // ── Components must NOT inherit parent-specific knobs ────────────────────────
-for (const key of AF_COMPONENTS.concat(MD_COMPONENTS)) {
+for (const key of MD_COMPONENTS) {
   assertNoKeys(STRATEGIES[key], PARENT_ONLY_ALL_TIERS, key);
 }
 
 // ── Component-specific knobs present (not just tier base) ────────────────────
-assert.equal(STRATEGIES.WYCKOFF.entryModel, "balanced");
-assert.equal(STRATEGIES.WYCKOFF.springLookback, 20);
-assert.equal(STRATEGIES.VOLUME_SPREAD_ANALYSIS.wideSpreadMult, 1.3);
 assert.equal(STRATEGIES.SUPPLY_AND_DEMAND.mdSdConfluenceAtrMult, 0.75);
 assert.equal(STRATEGIES.STATISTICAL_ARBITRAGE.mdSaEntryZ, 2.0);
 assert.equal(STRATEGIES.STATISTICAL_ARBITRAGE.mdSaEntryZMax, 2.5);
@@ -111,27 +100,8 @@ assert.equal(STRATEGIES.STATISTICAL_ARBITRAGE.mdSaRequireTransitionRegime, true)
 // ── Parents retain their specific knobs ──────────────────────────────────────
 assert.equal(STRATEGIES.MEAN_REVERSION.mdAdxGateEnabled, true);
 
-const smc = STRATEGIES.SMART_MONEY_CONCEPTS;
-assert.equal(smc.enabledComponents?.join(","), "Scalping,Intraday,Swing");
-assert.equal(smc.typeOverrides.Scalping.smcMinConfidenceA, 50);
-assert.equal(smc.typeOverrides.Scalping.smcSweepVolMult, 1.2);
-assert.equal(smc.typeOverrides.Intraday.smcMinConfidenceB, 60);
-assert.equal(smc.typeOverrides.Intraday.smcMinConfidenceIntraday, 60);
-assert.equal(smc.typeOverrides.Intraday.smcPivotStructure, true);
-assert.equal(smc.typeOverrides.Intraday.smcBlockAllInChop, true);
-assert.equal(smc.typeOverrides.Intraday.smcSessionFilter, false);
-assert.equal(smc.typeOverrides.Intraday.noTradeSessions, undefined);
-assert.equal(smc.typeOverrides.Scalping.smcSessionFilter, false);
-assert.equal(smc.typeOverrides.Scalping.noTradeSessions, undefined);
-assert.equal(smc.typeOverrides.Intraday.slAtrMult, 1.8);
-assert.equal(smc.typeOverrides.Intraday.tpAtrMult, 3.6);
-assert.equal(smc.typeOverrides.Swing.slAtrMult, 1.2);
-assert.equal(smc.typeOverrides.Swing.tpAtrMult, 3.6);
-assert.equal(smc.typeOverrides.Intraday.smcSweepVolMult, undefined);
-assert.equal(smc.typeOverrides.Swing.smcSweepVolMult, undefined);
-assert.ok(smc.smcUseSequenceEngine === true);
 
-const UMBRELLA_KEYS = ["ADAPTIVE_FUSION", "MEAN_DRIFT"];
+const UMBRELLA_KEYS = ["MEAN_DRIFT"];
 for (const key of UMBRELLA_KEYS) {
   const cfg = STRATEGIES[key];
   assert.ok(cfg, `${key} umbrella must exist`);
@@ -142,7 +112,9 @@ for (const key of UMBRELLA_KEYS) {
     assert.ok(!["emaFast", "atrPeriod", "riskReward"].includes(prop), `${key} umbrella must not have shared geometry ${prop}`);
   }
 }
-assert.ok(!STRATEGIES.ADAPTIVE_FUSION.smcUseSequenceEngine, "ADAPTIVE_FUSION umbrella has no smc*");
+assert.equal(STRATEGIES.AF_BOS_DISPLACEMENT.profileId, "AF-BOS-D1-H4-R1");
+assert.equal(STRATEGIES.AF_BOS_DISPLACEMENT.dryRunOnly, true);
+assert.equal(STRATEGIES.AF_BOS_DISPLACEMENT.smcUseSequenceEngine, undefined);
 
 assert.equal(normalizeStrategyKey("DAY_TRADING"), "TREND_FOLLOWING");
 assert.equal(normalizeStrategyKey("AGGRESSIVE_SCALPING"), "SMART_MONEY_CONCEPTS");
@@ -150,8 +122,8 @@ assert.equal(normalizeTradeTypeKey("B"), "Intraday");
 assert.equal(normalizeTradeTypeKey("A"), "Scalping");
 
 console.log("  ✓ PDF presets removed; per-leg typeOverrides on all multi-leg strategies");
-console.log("  ✓ Scalping RR 2.0 on all 6 multi-leg strategies (TIME_STOP OFF)");
-console.log("  ✓ Intraday + Swing TIME_STOP OFF on all 6 multi-leg strategies");
-console.log("  ✓ smc* isolated to SMART_MONEY_CONCEPTS");
+console.log("  ✓ Scalping RR 2.0 on all multi-leg strategies (TIME_STOP OFF)");
+console.log("  ✓ Intraday + Swing TIME_STOP OFF on all multi-leg strategies");
+console.log("  ✓ active defaults exclude retired settings");
 console.log("  ✓ tier COMPONENT_BASE blocks; components exclude parent-only knobs");
 console.log("\nAll strategy-defaults-legs tests passed.\n");

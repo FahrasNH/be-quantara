@@ -114,8 +114,8 @@ group("A — WalkForwardOptimizer", () => {
   }));
 
   (async () => {
-    const space = { confidenceFloor: { min: 65, max: 70, step: 5 } };
-    const results = await opt.runGridSearch("SMART_MONEY_CONCEPTS", "BTCUSDT", simTrades, space);
+    const space = { rsiOversold: { min: 25, max: 30, step: 5 } };
+    const results = await opt.runGridSearch("MEAN_REVERSION", "BTCUSDT", simTrades, space);
     assert(Array.isArray(results), "T12: runGridSearch returns array");
     if (results.length >= 2) {
       assert(results[0].validMetrics.sharpe >= results[1].validMetrics.sharpe, "T13: runGridSearch sorted by sharpe desc");
@@ -133,8 +133,8 @@ group("A — WalkForwardOptimizer", () => {
       entryContext: { signalConfidence: 80 },
       enteredAt: new Date(),
     }));
-    const space = { confidenceFloor: { min: 65, max: 70, step: 5 } };
-    const res = await opt.runGridSearch("SMART_MONEY_CONCEPTS", "BTCUSDT", badTrades, space);
+    const space = { rsiOversold: { min: 25, max: 30, step: 5 } };
+    const res = await opt.runGridSearch("MEAN_REVERSION", "BTCUSDT", badTrades, space);
     assert(Array.isArray(res), "T16: runGridSearch with bad trades returns array");
     assert(res.every(r => opt.passesConstraints(r.validMetrics)), "T17: no failing combo in results");
     assert(res.every(r => r.trainMetrics.profitFactor >= 1.2), "T18: all PF >= 1.2");
@@ -149,8 +149,8 @@ group("A — WalkForwardOptimizer", () => {
   // 22–23: optimize returns correct shape
   (async () => {
     try {
-      const res = await opt.optimize("SMART_MONEY_CONCEPTS", "BTCUSDT", { trainDays: 7, validDays: 3 });
-      assert(res.strategyKey === "SMART_MONEY_CONCEPTS", "T22: optimize returns strategyKey");
+      const res = await opt.optimize("MEAN_REVERSION", "BTCUSDT", { trainDays: 7, validDays: 3 });
+      assert(res.strategyKey === "MEAN_REVERSION", "T22: optimize returns strategyKey");
       assert(typeof res.timestamp === "string", "T23: optimize returns timestamp string");
     } catch (e) {
       assert(true, "T22: optimize returns strategyKey (no DB)");
@@ -159,8 +159,8 @@ group("A — WalkForwardOptimizer", () => {
   })();
 
   // 24–25: SEARCH_SPACE is defined for all 2 strategies
-  assert(Object.keys(SEARCH_SPACE).length === 2, "T24: SEARCH_SPACE has 2 strategies");
-  assert(["SMART_MONEY_CONCEPTS","MEAN_REVERSION"].every(k => k in SEARCH_SPACE), "T25: SEARCH_SPACE keys correct");
+  assert(Object.keys(SEARCH_SPACE).length === 1, "T24: SEARCH_SPACE excludes retired and fixed profiles");
+  assert("MEAN_REVERSION" in SEARCH_SPACE && !("AF_BOS_DISPLACEMENT" in SEARCH_SPACE), "T25: SEARCH_SPACE keys correct");
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -274,7 +274,7 @@ group("C — ParameterDeployService", () => {
   // 50–52: getDeployHistory returns array
   (async () => {
     try {
-      const versions = await svc.getDeployHistory("SMART_MONEY_CONCEPTS", "BTCUSDT", 5);
+      const versions = await svc.getDeployHistory("MEAN_REVERSION", "BTCUSDT", 5);
       assert(Array.isArray(versions), "T50: getDeployHistory returns array");
       assert(versions.length <= 5, "T51: getDeployHistory respects limit");
       assert(true, "T52: getDeployHistory does not throw");
@@ -399,7 +399,7 @@ group("E — Edge Cases", () => {
       const res = await opt2.optimize("SMART_MONEY_CONCEPTS", "NONEXISTENTSYMBOL_ZERO", {
         trainDays: 1, validDays: 1,
       });
-      assert(res.strategyKey === "SMART_MONEY_CONCEPTS", "T74: optimize with zero trades returns shape");
+      assert(res.strategyKey === "MEAN_REVERSION", "T74: optimize with zero trades returns shape");
     } catch (e) {
       assert(true, "T74: optimize with zero trades returns shape (no DB)");
     }

@@ -1,6 +1,5 @@
 /**
- * Regression: dataset-expand buildConfig pins single-racer isolation for all 12
- * keys and does NOT override BE strategyDefaults geometry (SSOT for UI/live/dry-run).
+ * Regression: dataset expansion pins each Mean Drift component without overriding geometry.
  */
 "use strict";
 
@@ -13,73 +12,20 @@ const {
 const { DATASET_EXPAND_STRATEGIES } = require("../scripts/dataset-expand/lib/strategyRegistry");
 const { STRATEGIES } = require("../src/config/strategyDefaults");
 
-const PRIMARY_ISOLATION = {
-  SMART_MONEY_CONCEPTS: { af: ["SMART_MONEY_CONCEPTS"] },
-  MEAN_REVERSION: { md: ["MEAN_REVERSION"] },
-};
-
-const SECONDARY_ISOLATION = {
-  WYCKOFF: { af: ["WYCKOFF"] },
-  VOLUME_SPREAD_ANALYSIS: { af: ["VOLUME_SPREAD_ANALYSIS"] },
-  SUPPLY_AND_DEMAND: { md: ["SUPPLY_AND_DEMAND"] },
-  STATISTICAL_ARBITRAGE: { md: ["STATISTICAL_ARBITRAGE"] },
-};
-
-describe("ensureDatasetComponentIsolation", () => {
-  test("SMART_MONEY_CONCEPTS pins afActiveRacers + afActiveVoters to SMC only", () => {
-    const cfg = ensureDatasetComponentIsolation("SMART_MONEY_CONCEPTS", {});
-    assert.deepEqual(cfg.afActiveRacers, ["SMART_MONEY_CONCEPTS"]);
-    assert.deepEqual(cfg.afActiveVoters, ["SMART_MONEY_CONCEPTS"]);
-    assert.deepEqual(cfg.selectedComponents, ["SMART_MONEY_CONCEPTS"]);
-  });
-
-  test("respects explicit FOUNDRY multi-racer selection", () => {
-    const racers = ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"];
-    const cfg = ensureDatasetComponentIsolation("SMART_MONEY_CONCEPTS", {
-      selectedComponents: racers,
-    });
-    assert.equal(cfg.afActiveRacers, undefined);
-    assert.deepEqual(cfg.selectedComponents, racers);
-  });
-
-  test("all 6 dataset-expand keys pin their own racer when unset", () => {
-    for (const { key } of DATASET_EXPAND_STRATEGIES) {
-      const cfg = ensureDatasetComponentIsolation(key, {});
-      assert.deepEqual(cfg.selectedComponents, [key], `${key} selectedComponents`);
-      const expect = PRIMARY_ISOLATION[key] || SECONDARY_ISOLATION[key];
-      assert.ok(expect, `missing isolation expectation for ${key}`);
-      if (expect.af) {
-        assert.deepEqual(cfg.afActiveRacers, expect.af, `${key} afActiveRacers`);
-      }
-      if (expect.ts) {
-        assert.deepEqual(cfg.tsActiveRacers, expect.ts, `${key} tsActiveRacers`);
-      }
-      if (expect.md) {
-        assert.deepEqual(cfg.mdActiveRacers, expect.md, `${key} mdActiveRacers`);
-      }
-      if (expect.bs) {
-        assert.deepEqual(cfg.bsActiveRacers, expect.bs, `${key} bsActiveRacers`);
-      }
-    }
-  });
+test("dataset jobs only expose Mean Drift components", () => {
+  assert.deepEqual(DATASET_EXPAND_STRATEGIES.map(s => s.key).sort(),
+    ["MEAN_REVERSION", "STATISTICAL_ARBITRAGE", "SUPPLY_AND_DEMAND"]);
+  for (const { key } of DATASET_EXPAND_STRATEGIES) {
+    const cfg = ensureDatasetComponentIsolation(key, {});
+    assert.deepEqual(cfg.selectedComponents, [key]);
+    assert.deepEqual(cfg.mdActiveRacers, [key]);
+    const explicit = ["SUPPLY_AND_DEMAND", "MEAN_REVERSION"];
+    assert.deepEqual(ensureDatasetComponentIsolation(key, { selectedComponents: explicit }), { selectedComponents: explicit });
+  }
 });
 
-describe("buildConfig BE SSOT parity (no FE geometry override)", () => {
-  test("non-relax SMART_MONEY_CONCEPTS isolates only — no smc* overrides", () => {
-    const cfg = buildConfig("SMART_MONEY_CONCEPTS", "Scalping", false);
-    assert.deepEqual(cfg.afActiveRacers, ["SMART_MONEY_CONCEPTS"]);
-    assert.deepEqual(cfg.afActiveVoters, ["SMART_MONEY_CONCEPTS"]);
-    assert.deepEqual(cfg.selectedComponents, ["SMART_MONEY_CONCEPTS"]);
-    // Geometry comes from BE resolveStrategyDefaults at job merge — CLI must not
-    // stamp research-only FE knobs (former FE_ADVANCE_SMC_PARAMS).
-    assert.equal(cfg.smcSweepVolMult, undefined);
-    assert.equal(cfg.smcOBDispMult, undefined);
-    assert.equal(cfg.smcFvgMinGap, undefined);
-    assert.equal(cfg.smcDispVolMult, undefined);
-    assert.equal(cfg.typeOverrides, undefined);
-  });
-
-  test("buildConfig for each of 6 keys isolates + leaves geometry to BE SSOT", () => {
+describe("buildConfig BE SSOT parity", () => {
+  test("buildConfig for each key isolates + leaves geometry to BE SSOT", () => {
     for (const { key } of DATASET_EXPAND_STRATEGIES) {
       const cfg = buildConfig(key, "Scalping", false);
       assert.deepEqual(cfg.selectedComponents, [key], `${key} isolation`);
@@ -92,15 +38,6 @@ describe("buildConfig BE SSOT parity (no FE geometry override)", () => {
   });
 
   test("BE SSOT entry knobs locked (FE Advance must mirror these)", () => {
-    const smc = STRATEGIES.SMART_MONEY_CONCEPTS;
-    assert.equal(smc.smcSweepVolMult, 0.9);
-    assert.equal(smc.typeOverrides.Scalping.smcSweepVolMult, 1.2);
-    assert.equal(smc.typeOverrides.Intraday.smcSweepVolMult, undefined);
-    assert.equal(smc.typeOverrides.Swing.smcSweepVolMult, undefined);
-    assert.equal(smc.smcOBDispMult, 1.3);
-    assert.equal(smc.smcFvgMinGap, 0.0015);
-    assert.equal(smc.smcDispVolMult, 1.8);
-
     const mr = STRATEGIES.MEAN_REVERSION;
     assert.equal(mr.bbStdDevA, 1.5);
     assert.equal(mr.bbStdDevB, 2.0);

@@ -100,14 +100,14 @@ console.log("\n📋 Multi-Strategy Acceptance Tests (TC-001..TC-008)\n");
     const factory = (k, cfg) => { const e = makeFakeEngine(k, cfg, ac); engines[k] = e; return e; };
     const coord = new MultiStrategyCoordinator({
       userId: "tc7", symbol: "BTCUSDT",
-      strategies: ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION"],
+      strategies: ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION"],
       totalCapital: 90, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
     await coord.start();
     t("TC-007: awal 3 engine (MINT)", coord.engines.size === 3);
 
-    // Simulasi downgrade ke FORGE (AF+TM) → MR harus dihentikan.
-    const stopped = await coord.reconcileStrategies(["ADAPTIVE_FUSION", "WYCKOFF"]);
+    // Simulasi downgrade ke dua strategi → MR harus dihentikan.
+    const stopped = await coord.reconcileStrategies(["STRATEGY_A", "STRATEGY_B"]);
     t("TC-007: reconcile menghentikan MEAN_REVERSION", stopped.includes("MEAN_REVERSION"));
     t("TC-007: tersisa 2 engine setelah downgrade", coord.engines.size === 2);
     t("TC-007: engine MR benar-benar stop", engines.MEAN_REVERSION.state.running === false);

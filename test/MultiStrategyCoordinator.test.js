@@ -43,7 +43,7 @@ console.log("\n🎛️  MultiStrategyCoordinator Unit Tests\n");
 
   const c = new MultiStrategyCoordinator({
     userId: "u1", symbol: "ETHUSDT",
-    strategies: ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"],
+    strategies: ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"],
     totalCapital: 1000, engineFactory: factory, accountCoordinator: ac, dryRun: false,
   });
 
@@ -75,18 +75,18 @@ function runConflictTests() {
     const factory = (key, cfg) => { const e = makeFakeEngine(key, cfg); engines[key] = e; return e; };
     const c = new MultiStrategyCoordinator({
       userId: "u2", symbol: "BTCUSDT",
-      strategies: ["AF", "WYCKOFF"], totalCapital: 100, engineFactory: factory, dryRun: false,
+      strategies: ["STRATEGY_A", "STRATEGY_B"], totalCapital: 100, engineFactory: factory, dryRun: false,
     });
 
     c.start().then(() => {
-      engines.AF.pending = { direction: "LONG" };
-      engines.WYCKOFF.pending = { direction: "SHORT" };
+      engines.STRATEGY_A.pending = { direction: "LONG" };
+      engines.STRATEGY_B.pending = { direction: "SHORT" };
       const decision = c.evaluate();
 
       t("AC-05: LONG+SHORT → execute 0", decision.execute.length === 0);
       t("AC-05: conflict flagged", decision.conflict === true);
       t("AC-05: kedua engine diberi tahu TIDAK boleh entry",
-        engines.AF.lastDecision === false && engines.WYCKOFF.lastDecision === false);
+        engines.STRATEGY_A.lastDecision === false && engines.STRATEGY_B.lastDecision === false);
       t("getState().signals merefleksikan keputusan terakhir",
         c.getState().signals && c.getState().signals.conflict === true);
 
@@ -102,12 +102,12 @@ function runAllLongTest() {
     const factory = (key, cfg) => { const e = makeFakeEngine(key, cfg); engines[key] = e; return e; };
     const c = new MultiStrategyCoordinator({
       userId: "u3", symbol: "SOLUSDT",
-      strategies: ["AF", "WYCKOFF", "MR"], totalCapital: 90, engineFactory: factory, dryRun: false,
+      strategies: ["STRATEGY_A", "STRATEGY_B", "MR"], totalCapital: 90, engineFactory: factory, dryRun: false,
     });
 
     c.start().then(() => {
-      engines.AF.pending = { direction: "LONG", slPrice: 10, tpPrice: 12 };
-      engines.WYCKOFF.pending = { direction: "LONG" };
+      engines.STRATEGY_A.pending = { direction: "LONG", slPrice: 10, tpPrice: 12 };
+      engines.STRATEGY_B.pending = { direction: "LONG" };
       engines.MR.pending = { direction: "LONG" };
       const decision = c.evaluate();
 
@@ -116,7 +116,7 @@ function runAllLongTest() {
       t("TC-002: semua engine diberi izin entry",
         Object.values(engines).every((e) => e.lastDecision === true));
       t("collectSignals meneruskan slPrice/tpPrice",
-        c.collectSignals().find((s) => s.strategyKey === "AF").slPrice === 10);
+        c.collectSignals().find((s) => s.strategyKey === "STRATEGY_A").slPrice === 10);
 
       runStateAggTest();
     });
@@ -130,25 +130,25 @@ function runStateAggTest() {
     const factory = (key, cfg) => { const e = makeFakeEngine(key, cfg); engines[key] = e; return e; };
     const c = new MultiStrategyCoordinator({
       userId: "u4", symbol: "ETHUSDT",
-      strategies: ["AF", "WYCKOFF"], totalCapital: 200, engineFactory: factory, dryRun: false,
+      strategies: ["STRATEGY_A", "STRATEGY_B"], totalCapital: 200, engineFactory: factory, dryRun: false,
     });
 
     c.start().then(() => {
-      engines.AF.state.openPositions = [{ id: "p1", side: "LONG", entry: 100 }];
-      engines.AF.state.trades = [{ id: "t1", pnl: 25 }];
-      engines.WYCKOFF.state.trades = [{ id: "t2", pnl: -10 }];
+      engines.STRATEGY_A.state.openPositions = [{ id: "p1", side: "LONG", entry: 100 }];
+      engines.STRATEGY_A.state.trades = [{ id: "t1", pnl: 25 }];
+      engines.STRATEGY_B.state.trades = [{ id: "t2", pnl: -10 }];
 
       const st = c.getState();
       t("agregasi openPositions lintas-engine (1)", st.openPositions.length === 1);
-      t("openPosition diberi tag strategyKey", st.openPositions[0].strategyKey === "AF");
+      t("openPosition diberi tag strategyKey", st.openPositions[0].strategyKey === "STRATEGY_A");
       t("agregasi closedTrades lintas-engine (2)", st.closedTrades === 2);
       t("agregasi totalPnL = 15 (25-10)", st.totalPnL === 15);
       t("engines summary berisi 2 entri", st.engines.length === 2);
       t("multiStrategy flag = true", st.multiStrategy === true);
 
-      engines.AF.state.lastTick = "2026-06-26T10:00:00.000Z";
-      engines.AF.state.lastPrice = 3500;
-      engines.AF.sessionId = "sess-leader";
+      engines.STRATEGY_A.state.lastTick = "2026-06-26T10:00:00.000Z";
+      engines.STRATEGY_A.state.lastPrice = 3500;
+      engines.STRATEGY_A.sessionId = "sess-leader";
       const st2 = c.getState();
       t("getState lastTick dari leader", st2.lastTick === "2026-06-26T10:00:00.000Z");
       t("getState lastPrice dari leader", st2.lastPrice === 3500);
@@ -219,11 +219,14 @@ function runCanEnterTests() {
 function runGuardTests() {
   // ── Guard konstruktor + dry-run policy ───────────────────────────────────
   {
-    const dryDefault = new MultiStrategyCoordinator({
-      userId: "x", symbol: "BTCUSDT", strategies: [], totalCapital: 10,
-      dryRun: true, engineFactory: () => ({}),
-    });
-    t("dry-run tanpa daftar strategi → 8 active strategies", dryDefault.strategies.length === 8);
+    let dryRejected = false;
+    try {
+      new MultiStrategyCoordinator({
+        userId: "x", symbol: "BTCUSDT", strategies: [], totalCapital: 10,
+        dryRun: true, engineFactory: () => ({}),
+      });
+    } catch { dryRejected = true; }
+    t("dry-run tidak menambah strategi di luar tier kosong", dryRejected);
 
     let threw = false;
     try {
@@ -235,7 +238,7 @@ function runGuardTests() {
     let threw2 = false;
     try {
       // eslint-disable-next-line no-new
-      new MultiStrategyCoordinator({ userId: "x", symbol: "BTCUSDT", strategies: ["AF"], totalCapital: 10 });
+      new MultiStrategyCoordinator({ userId: "x", symbol: "BTCUSDT", strategies: ["STRATEGY_A"], totalCapital: 10 });
     } catch { threw2 = true; }
     t("tanpa engineFactory → throw", threw2);
   }

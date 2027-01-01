@@ -39,7 +39,6 @@ const {
   buildSmcEntryFeatures,
   SMC_ML_CSV_COLUMNS,
 } = require("../src/core/strategy-engine/af/smcEntry");
-const SmartMoneyConceptsStrategy = require("../src/core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
 
 const ctx = {
   backtestId: "bt-meta",
@@ -170,12 +169,7 @@ describe("Archived Breakout Retest metadata", () => {
   });
 });
 
-describe("SMART_MONEY_CONCEPTS metadata verify (already implemented)", () => {
-  test("getLastSequenceMeta returns null before first detect", () => {
-    const smc = new SmartMoneyConceptsStrategy();
-    expect(smc.getLastSequenceMeta()).toBeNull();
-  });
-
+describe("Archived SMC metadata", () => {
   test("buildSmcEntryFeatures returns 12 SMART_MONEY_CONCEPTS ML keys (+ shared funding/vol)", () => {
     const n = 30;
     const closes = Array.from({ length: n }, (_, i) => 100 + Math.sin(i / 3));

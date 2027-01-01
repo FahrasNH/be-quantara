@@ -48,7 +48,8 @@ t("isMeanReversionKey + GROK_CONFIRM_STRATEGIES", () => {
   assert.strictEqual(isMeanReversionKey("MEAN_REVERSION"), true);
   assert.strictEqual(isMeanReversionKey("mr"), true);
   assert.strictEqual(isMeanReversionKey("WYCKOFF"), false);
-  assert.ok(GROK_CONFIRM_STRATEGIES.has("ADAPTIVE_FUSION"));
+  assert.ok(!GROK_CONFIRM_STRATEGIES.has("ADAPTIVE_FUSION"));
+  assert.ok(!GROK_CONFIRM_STRATEGIES.has("AF_BOS_DISPLACEMENT"));
 });
 
 t("evaluateSlTpHit: LONG wick TP / SL / tie → SL wins", () => {
@@ -90,21 +91,21 @@ t("estimateRoundTripFee: taker vs maker entry", () => {
 
 t("filterOrphanTradesForEngine: leader vs member ownership", () => {
   const rows = [
-    { id: 1, indicators: JSON.stringify({ strategy: "SMART_MONEY_CONCEPTS" }) },
+    { id: 1, indicators: JSON.stringify({ strategy: "SUPPLY_AND_DEMAND" }) },
     { id: 2, indicators: null },
-    { id: 3, indicators: JSON.stringify({ strategy: "WYCKOFF" }) },
+    { id: 3, indicators: JSON.stringify({ strategy: "MEAN_REVERSION" }) },
   ];
   const leader = filterOrphanTradesForEngine(rows, {
-    groupKey: "g1", strategyKey: "SMART_MONEY_CONCEPTS", isGroupLeader: true,
+    groupKey: "g1", strategyKey: "SUPPLY_AND_DEMAND", isGroupLeader: true,
   });
   assert.deepStrictEqual(leader.map((r) => r.id), [1, 2]);
 
   const member = filterOrphanTradesForEngine(rows, {
-    groupKey: "g1", strategyKey: "WYCKOFF", isGroupLeader: false,
+    groupKey: "g1", strategyKey: "MEAN_REVERSION", isGroupLeader: false,
   });
   assert.deepStrictEqual(member.map((r) => r.id), [3]);
 
-  const noGroup = filterOrphanTradesForEngine(rows, { strategyKey: "SMART_MONEY_CONCEPTS" });
+  const noGroup = filterOrphanTradesForEngine(rows, { strategyKey: "SUPPLY_AND_DEMAND" });
   assert.strictEqual(noGroup.length, 3);
 });
 

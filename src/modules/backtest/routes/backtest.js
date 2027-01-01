@@ -12,7 +12,7 @@ const ReportGeneratorService = require("../../analytics/services/ReportGenerator
 const OptimizationAnalysisService = require("../../analytics/services/OptimizationAnalysisService");
 const { simulateTrade, applyTradingCosts } = require("../../../../scripts/lib/simulator");
 const { STRATEGIES, resolveStrategyDefaults } = require("#config/strategyDefaults.js");
-const { isPortfolioStrategy, isRetiredStrategy, normalizeStrategyKey, ingressNormalizeStrategyKey, STRATEGY_ABBREV } = require("../../../config/strategyKeyNormalizer");
+const { isPortfolioStrategy, isRetiredStrategy, hasRetiredStrategyParams, ingressNormalizeStrategyKey, STRATEGY_ABBREV } = require("../../../config/strategyKeyNormalizer");
 const GrokConfirmService = require("../../research/services/GrokConfirmService");
 const GrokConfirmBatchProcessor = require("../../research/services/GrokConfirmBatchProcessor");
 const GrokBacktestJobService = require("../../research/services/GrokBacktestJobService");
@@ -21,7 +21,7 @@ const cfg = require("../../../config/env");
 const { symbolNotAllowedError } = require("../../../shared/constants/allowedSymbols");
 
 // Gen2 canonical engines for picker/list APIs (legacy aliases accepted at ingress via normalize).
-const USER_STRATEGY_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
+const USER_STRATEGY_KEYS = ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
 const GROK_CONFIRM_MAX_SIGNALS = 500;
 
 function rejectDisallowedSymbol(res, symbol) {
@@ -92,6 +92,20 @@ function validateGrokConfirmPayload(body) {
     tpRejectAction,
   };
 }
+function presetProblem(strategyKey, parameters) {
+  if (isRetiredStrategy(strategyKey) || isRetiredStrategy(parameters?.strategyKey)
+      || isRetiredStrategy(parameters?.strategy) || isRetiredStrategy(parameters?.baseStrategy)
+      || hasRetiredStrategyParams(parameters)) {
+    return "Strategi sudah dihapus. Pilih profil yang tersedia.";
+  }
+  const key = ingressNormalizeStrategyKey(strategyKey);
+  if (key === "AF_BOS_DISPLACEMENT") {
+    const { validateResearchRequest } = require("../services/adaptiveFusionBosDisplacementBacktest");
+    return validateResearchRequest({ strategyKey: key, sym: "BTCUSDT", parameters });
+  }
+  return null;
+}
+
 function buildStrategyList() {
   return USER_STRATEGY_KEYS.map(key => {
     const s = STRATEGIES[key];
@@ -104,7 +118,7 @@ function buildStrategyList() {
       description: s.description,
       type: "builtin",
       interval: s.interval,
-      defaults: {
+      defaults: key === "AF_BOS_DISPLACEMENT" ? { capital: 1000, profileId: s.profileId } : {
         emaFast: s.emaFast,
         emaSlow: s.emaSlow,
         rsiPeriod: s.rsiPeriod,
@@ -118,7 +132,6 @@ function buildStrategyList() {
         rsiOversold: s.rsiOversold,
         rsiOverbought: s.rsiOverbought,
         rangeLookback: s.sidewaysRangeLookback || 20,
-        afMinVotes: s.afMinVotes || 3,
       },
     };
   });
@@ -147,7 +160,7 @@ function normalizeMetrics(stats) {
 
 /** Phase 3 — simplified server-side backtest using shared simulator.js */
 function runSimpleServerBacktest(candles, strategyKey, parameters = {}, options = {}) {
-  const canonical = normalizeStrategyKey(strategyKey) || "MEAN_REVERSION";
+  const canonical = ingressNormalizeStrategyKey(strategyKey) || "MEAN_REVERSION";
   const strat = STRATEGIES[canonical] || STRATEGIES.MEAN_REVERSION;
   const atrMult = (parameters.atrMult ?? strat.atrMultiplier ?? 1.4) * (parameters.slMultiplier ?? 1);
   const riskReward = parameters.riskReward ?? strat.riskReward ?? 2;
@@ -213,15 +226,17 @@ module.exports = function createBacktestRouter(context) {
     const builtins = buildStrategyList();
     let presets = [];
     if (req.userId) {
-      presets = (await BacktestHistoryService.getPresets(req.userId)).map(p => ({
-        id: `preset-${p.id}`,
-        key: p.strategyKey,
-        name: p.name,
-        label: p.name,
-        type: "custom",
-        parameters: p.parameters,
-        presetId: p.id,
-      }));
+      presets = (await BacktestHistoryService.getPresets(req.userId))
+        .filter(p => !presetProblem(p.strategyKey, p.parameters))
+        .map(p => ({
+          id: `preset-${p.id}`,
+          key: p.strategyKey,
+          name: p.name,
+          label: p.name,
+          type: "custom",
+          parameters: p.parameters,
+          presetId: p.id,
+        }));
     }
     res.json({ ok: true, strategies: [...builtins, ...presets] });
   }));
@@ -231,7 +246,7 @@ module.exports = function createBacktestRouter(context) {
    * Parse JSON parameter import
    */
   router.post("/strategies/import", asyncHandler(async (req, res) => {
-    const { json, yaml, name, strategyKey = "ADAPTIVE_FUSION" } = req.body;
+    const { json, yaml, name, strategyKey = "AF_BOS_DISPLACEMENT" } = req.body;
     let parsed;
     if (json) {
       try {
@@ -248,6 +263,8 @@ module.exports = function createBacktestRouter(context) {
     } else {
       return res.status(400).json({ ok: false, error: "json atau yaml diperlukan" });
     }
+    const problem = presetProblem(strategyKey, parsed);
+    if (problem) return res.status(400).json({ ok: false, error: problem });
     const suggestedName = name || `Import ${strategyKey} ${new Date().toISOString().slice(0, 10)}`;
     res.json({
       ok: true,
@@ -273,6 +290,8 @@ module.exports = function createBacktestRouter(context) {
     if (!name || !strategyKey || !parameters) {
       return res.status(400).json({ ok: false, error: "name, strategyKey, parameters diperlukan" });
     }
+    const problem = presetProblem(strategyKey, parameters);
+    if (problem) return res.status(400).json({ ok: false, error: problem });
     const preset = await BacktestHistoryService.savePreset(req.userId, name, strategyKey, parameters);
     res.json({ ok: true, preset });
   }));
@@ -821,7 +840,7 @@ module.exports = function createBacktestRouter(context) {
     if (!Array.isArray(candles) || candles.length < 50) {
       return res.status(400).json({ ok: false, error: "Minimal 50 candles diperlukan" });
     }
-    if (isRetiredStrategy(strategyKey) || isPortfolioStrategy(strategyKey)) {
+    if (isRetiredStrategy(strategyKey) || isPortfolioStrategy(ingressNormalizeStrategyKey(strategyKey)) || hasRetiredStrategyParams(parameters)) {
       return res.status(400).json({ ok: false, error: "Strategi tidak tersedia di simulator sederhana." });
     }
     const normalized = candles.map(c => ({
@@ -877,9 +896,8 @@ module.exports = function createBacktestRouter(context) {
     } = req.body;
 
     const sym = (pair || symbol || "").toUpperCase();
-    const strategyKey = normalizeStrategyKey(String(strategyKeyRaw || "ADAPTIVE_FUSION").trim().toUpperCase());
-    const isResearchOnlyProfile = strategyKey === "AF_BOS_DISPLACEMENT";
-    if (isRetiredStrategy(strategyKey) || parameters?.selectedComponents?.some?.(isRetiredStrategy) || (!STRATEGIES[strategyKey] && !isResearchOnlyProfile)) {
+    const strategyKey = ingressNormalizeStrategyKey(strategyKeyRaw || "AF_BOS_DISPLACEMENT");
+    if (isRetiredStrategy(strategyKey) || hasRetiredStrategyParams(parameters) || !STRATEGIES[strategyKey]) {
       return res.status(400).json({ ok: false, error: "Strategi tidak tersedia." });
     }
     if (isPortfolioStrategy(strategyKey) && sym !== "BTCUSDT") {
@@ -888,14 +906,22 @@ module.exports = function createBacktestRouter(context) {
     if (!sym) return res.status(400).json({ ok: false, error: "symbol/pair is required" });
     if (rejectDisallowedSymbol(res, sym)) return;
 
+    if (strategyKey === "AF_BOS_DISPLACEMENT") {
+      const { validateResearchRequest } = require("../services/adaptiveFusionBosDisplacementBacktest");
+      const problem = validateResearchRequest({
+        sym, strategyKey, capital, parameters, entryTfOverride, htfTfOverride, grokGate, ragGate,
+      });
+      if (problem) return res.status(400).json({ ok: false, error: problem });
+    }
+
     // Validate tpMode if provided
     const tpMode = parameters?.tpMode;
     if (tpMode && !["fixed", "partial", "auto"].includes(tpMode)) {
       return res.status(400).json({ ok: false, error: `Invalid tpMode: ${tpMode}. Allowed: fixed, partial, auto` });
     }
 
-    const strategyCfg = isResearchOnlyProfile ? null : resolveStrategyDefaults(strategyKey);
-    if (!strategyCfg && !["SMART_MONEY_CONCEPTS"].includes(strategyKey) && !isResearchOnlyProfile) {
+    const strategyCfg = resolveStrategyDefaults(strategyKey);
+    if (!strategyCfg) {
       return res.status(400).json({ ok: false, error: `Unknown strategy: ${strategyKey}` });
     }
 
@@ -906,12 +932,12 @@ module.exports = function createBacktestRouter(context) {
     // Pass only JSON-safe strategyCfg fields (IPC structured clone).
     const jobId = BacktestJobService.createJob(req.userId, {
       sym, strategyKey,
-      strategyCfg: strategyCfg ? {
+      strategyCfg: {
         label: strategyCfg.label,
         interval: strategyCfg.interval,
         higherTf: strategyCfg.higherTf,
         name: strategyCfg.name,
-      } : null,
+      },
       periodId, customStart, customEnd,
       capital, enableFees, enableSlippage,
       parameters, entryTfOverride, htfTfOverride, debugMode, grokGate, ragGate,

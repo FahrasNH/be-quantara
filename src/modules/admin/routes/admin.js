@@ -804,7 +804,7 @@ module.exports = function createAdminRouter(helpers = {}) {
         data: {
           email, username, password: hashed, role,
           emailVerifiedAt: new Date(),
-          strategies: { create: { strategyKey: "ADAPTIVE_FUSION" } },
+          strategies: { create: { strategyKey: "AF_BOS_DISPLACEMENT" } },
         },
         select: { id: true, username: true, email: true, role: true },
       });

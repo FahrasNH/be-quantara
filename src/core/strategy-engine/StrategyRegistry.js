@@ -1,12 +1,7 @@
 /**
  * StrategyRegistry.js — Factory Pattern for Strategy Management
  *
- * v2.1 — Umbrella architecture (race-to-confirm pools).
- * Canonical engine keys : SMART_MONEY_CONCEPTS · TREND_SURGE · MEAN_REVERSION · BREAKOUT_STORM
- * Component aliases     : WYCKOFF / VOLUME_SPREAD_ANALYSIS → AF umbrella instance
- *                         TREND_SURGE → standalone portfolio (P4-55)
- *                         SUPPLY_AND_DEMAND / STATISTICAL_ARBITRAGE → MD umbrella instance
- * Legacy ingress aliases normalize via strategyKeyNormalizer ACL → SMART_MONEY_CONCEPTS / TREND_SURGE / MEAN_REVERSION / BREAKOUT_STORM.
+ * Fixed BTC portfolios and the Mean Drift component pool.
  *
  * GROK_AI_TRADING — experimental VAULT bonus (LLM entry engine). Registered
  * but NOT part of any tier race pool. Prefer GrokConfirm overlay in production.
@@ -17,14 +12,14 @@
  * work while the DB migration is applied in the background.
  */
 
-const AdaptiveFusionUmbrella = require("./umbrellas/AdaptiveFusionUmbrella");
+const AdaptiveFusionBosDisplacementStrategy = require("./implementations/AdaptiveFusionBosDisplacementStrategy");
 const TrendSurgeStrategy     = require("./implementations/TrendSurgeStrategy");
 const MeanDriftUmbrella      = require("./umbrellas/MeanDriftUmbrella");
 const BreakoutStormStrategy  = require("./implementations/BreakoutStormStrategy");
 const GrokAiTradingStrategy  = require("./implementations/GrokAiTradingStrategy");
 const GrokNewsTradingStrategy = require("./implementations/GrokNewsTradingStrategy");
 
-const { normalizeStrategyKey } = require("../../config/strategies");
+const { ingressNormalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
 
 class StrategyRegistry {
   constructor() {
@@ -36,14 +31,14 @@ class StrategyRegistry {
 
   _registerBuiltInStrategies() {
     // ── Primary (umbrella engine) keys ────────────────────────────────────
-    const af = new AdaptiveFusionUmbrella();
+    const afBos = new AdaptiveFusionBosDisplacementStrategy();
     const ts = new TrendSurgeStrategy();
     const md = new MeanDriftUmbrella();
     const bs = new BreakoutStormStrategy();
     const ga = new GrokAiTradingStrategy();
     const gn = new GrokNewsTradingStrategy();
 
-    this.register("SMART_MONEY_CONCEPTS",          af);
+    this.register("AF_BOS_DISPLACEMENT", afBos);
     this.register("TREND_SURGE", ts);
     this.register("MEAN_REVERSION",           md);
     this.register("BREAKOUT_STORM", bs);
@@ -53,12 +48,10 @@ class StrategyRegistry {
     this.register("GROK_NEWS_TRADING", gn);
 
     // ── Component keys → same umbrella instances (race pools) ─────────────
-    this.strategies.set("WYCKOFF", af);
-    this.strategies.set("VOLUME_SPREAD_ANALYSIS",     af);
     this.strategies.set("SUPPLY_AND_DEMAND",      md);
     this.strategies.set("STATISTICAL_ARBITRAGE",      md);
 
-    this.defaultKey = "SMART_MONEY_CONCEPTS";
+    this.defaultKey = "AF_BOS_DISPLACEMENT";
   }
 
   /**
@@ -88,7 +81,7 @@ class StrategyRegistry {
     let instance = this.strategies.get(key);
     if (!instance) {
       // Try normalized key (legacy → new)
-      const normalized = normalizeStrategyKey(key);
+      const normalized = ingressNormalizeStrategyKey(key);
       instance = this.strategies.get(normalized) || null;
     }
     return instance;

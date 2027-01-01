@@ -16,7 +16,7 @@ const { STRATEGIES } = require("../src/config/strategyDefaults");
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
-test("research profile validates fixed BTC-only backtests and rejects manual gates/parameters", () => {
+test("Adaptive Fusion validates its fixed BTC-only profile and rejects manual gates/parameters", () => {
   assert.equal(validateResearchRequest({ strategyKey: "OTHER" }), null);
   assert.equal(validateResearchRequest({ strategyKey: KEY, sym: "BTCUSDT", capital: 1000, parameters: { profileId: PROFILE_ID } }), null);
   assert.match(validateResearchRequest({ strategyKey: KEY, sym: "ETHUSDT", capital: 1000 }), /BTCUSDT/);
@@ -24,10 +24,15 @@ test("research profile validates fixed BTC-only backtests and rejects manual gat
   assert.match(validateResearchRequest({ strategyKey: KEY, sym: "BTCUSDT", capital: 1000, grokGate: true }), /aturan tetap/);
 });
 
-test("research profile stays out of the live registry and dry-run tier pool", () => {
-  assert.equal(strategyRegistry.get(KEY), null);
-  assert.ok(!TIER_COMPONENT_MAP.FOUNDRY.active.includes(KEY));
-  assert.equal(STRATEGIES[KEY], undefined);
+test("Adaptive Fusion is the single Foundry strategy and is available through the portfolio registry", () => {
+  assert.ok(strategyRegistry.get(KEY));
+  assert.deepEqual(TIER_COMPONENT_MAP.FOUNDRY.active, [KEY]);
+  assert.equal(STRATEGIES[KEY].profileId, PROFILE_ID);
+  assert.equal(strategyRegistry.get(KEY).config.dryRunOnly, true);
+  const activeValues = strategyRegistry.getUIChoices().map(choice => choice.value);
+  assert.ok(activeValues.includes(KEY));
+  assert.ok(!activeValues.some(k => ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"].includes(k)));
+  assert.deepEqual(TIER_COMPONENT_MAP.FOUNDRY.active.filter(k => ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"].includes(k)), []);
 });
 
 test("Wilder ATR uses completed bars and prior ATR for displacement confirmation", () => {

@@ -1,6 +1,5 @@
 "use strict";
 
-const { applyDryRunStrategyRelaxations } = require("../../../config/dryRunStrategyRelaxations");
 const { resolveRuntimeStrategyKey } = require("../../../config/dryRunNewsStrategy");
 
 /**
@@ -84,9 +83,9 @@ function mergeBotStartOverrides({ dbConfigOverrides, strategyKey, explicit = {} 
   const requestedStrategyKey = merged.strategyKey ?? merged.strategy ?? strategyKey;
   merged.strategyKey = merged.dryRun !== undefined
     ? resolveRuntimeStrategyKey(requestedStrategyKey, merged.dryRun)
-    : String(requestedStrategyKey || "SMART_MONEY_CONCEPTS").toUpperCase();
+    : String(requestedStrategyKey || "AF_BOS_DISPLACEMENT").toUpperCase();
 
-  return applyDryRunStrategyRelaxations(merged);
+  return merged;
 }
 
 module.exports = {

@@ -16,8 +16,8 @@ const t = (name, cond) => {
 
 // SL/TP "config" per strategi (meniru atrMultiplier/RR berbeda tiap strategi).
 const STRAT_CFG = {
-  ADAPTIVE_FUSION: { slMult: 1.5, rr: 2.0 },
-  WYCKOFF:  { slMult: 1.2, rr: 1.92 },
+  STRATEGY_A: { slMult: 1.5, rr: 2.0 },
+  STRATEGY_B:  { slMult: 1.2, rr: 1.92 },
   MEAN_REVERSION:  { slMult: 2.0, rr: 3.0 },
   SUPPLY_AND_DEMAND: { slMult: 1.0, rr: 2.0 },
 };
@@ -69,21 +69,21 @@ console.log("\n🎬 Multi-Strategy Integration Scenarios (1-3)\n");
   {
     const { engines, coord } = buildCoord(
       "vault1", "ETHUSDT",
-      ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"], 100
+      ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"], 100
     );
     await coord.start();
     t("S1: 4 engine berjalan (VAULT)", coord.engines.size === 4);
 
-    const res = engines.WYCKOFF.fire("LONG", 100, 2);
+    const res = engines.STRATEGY_B.fire("LONG", 100, 2);
     t("S1: TM entry berhasil", res.ok === true);
-    t("S1: firedByStrategy = WYCKOFF", res.attribution.firedByStrategy === "WYCKOFF");
+    t("S1: firedByStrategy = STRATEGY_B", res.attribution.firedByStrategy === "STRATEGY_B");
     // TM config: slMult 1.2 → slPrice 100-2.4=97.6 ; tpMult = 1.2*1.92=2.304 → tp 100+4.608=104.608
     t("S1: SL pakai config TM (97.6)", res.attribution.slPrice === 97.6);
     t("S1: slMultiplier = 1.2 (TM, bukan default)", res.attribution.slMultiplier === 1.2);
 
     const st = coord.getState();
     t("S1: hanya 1 posisi terbuka (TM)", st.openPositions.length === 1);
-    t("S1: posisi ter-atribusi ke TM", st.openPositions[0].firedByStrategy === "WYCKOFF");
+    t("S1: posisi ter-atribusi ke TM", st.openPositions[0].firedByStrategy === "STRATEGY_B");
     await coord.stop();
   }
 
@@ -91,20 +91,20 @@ console.log("\n🎬 Multi-Strategy Integration Scenarios (1-3)\n");
   {
     const { engines, coord } = buildCoord(
       "mint1", "BTCUSDT",
-      ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION"], 90
+      ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION"], 90
     );
     await coord.start();
     t("S2: 3 engine berjalan (MINT)", coord.engines.size === 3);
 
-    const af = engines.ADAPTIVE_FUSION.fire("LONG");
+    const af = engines.STRATEGY_A.fire("LONG");
     t("S2: AF LONG masuk lebih dulu", af.ok === true);
-    const tm = engines.WYCKOFF.fire("SHORT");
+    const tm = engines.STRATEGY_B.fire("SHORT");
     t("S2: TM SHORT DITOLAK (conflict direction lock)", tm.ok === false);
 
     // resolveConflicts batch juga menandai konflik (skip-all semantik).
     const decision = coord.resolveConflicts([
-      { strategyKey: "ADAPTIVE_FUSION", direction: "LONG" },
-      { strategyKey: "WYCKOFF", direction: "SHORT" },
+      { strategyKey: "STRATEGY_A", direction: "LONG" },
+      { strategyKey: "STRATEGY_B", direction: "SHORT" },
     ]);
     t("S2: resolver menandai conflict", decision.conflict === true);
     await coord.stop();
@@ -112,12 +112,12 @@ console.log("\n🎬 Multi-Strategy Integration Scenarios (1-3)\n");
 
   // ── Scenario 3: FOUNDRY, SOL — 1 engine → entry normal ────────────────────
   {
-    const { engines, coord } = buildCoord("foundry1", "SOLUSDT", ["ADAPTIVE_FUSION"], 50);
+    const { engines, coord } = buildCoord("foundry1", "SOLUSDT", ["STRATEGY_A"], 50);
     await coord.start();
     t("S3: 1 engine (FOUNDRY)", coord.engines.size === 1);
-    const res = engines.ADAPTIVE_FUSION.fire("LONG");
+    const res = engines.STRATEGY_A.fire("LONG");
     t("S3: AF entry normal", res.ok === true);
-    t("S3: firedByStrategy = ADAPTIVE_FUSION", res.attribution.firedByStrategy === "ADAPTIVE_FUSION");
+    t("S3: firedByStrategy = STRATEGY_A", res.attribution.firedByStrategy === "STRATEGY_A");
     await coord.stop();
   }
 

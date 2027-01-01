@@ -62,10 +62,9 @@ async function main() {
     assert.deepStrictEqual(keys, "TREND_SURGE");
   });
 
-  await test("umbrella ADAPTIVE_FUSION fans out to AF components", () => {
+  await test("Adaptive Fusion resolves to a single Foundry strategy", () => {
     const keys = _resolveRagStrategyFilterKeys({}, { strategyKey: "ADAPTIVE_FUSION" });
-    assert.ok(Array.isArray(keys));
-    assert.deepStrictEqual(keys, ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"]);
+    assert.equal(keys, "AF_BOS_DISPLACEMENT");
   });
 
   await test("umbrella MEAN_DRIFT fans out to MD components", () => {

@@ -3,7 +3,6 @@
 const { describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 const { normalizeSmcParams } = require("../src/core/strategy-engine/af/smcParamCompat");
-const SmartMoneyConceptsStrategy = require("../src/core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
 
 describe("smcParamCompat", () => {
   test("copies sac* → smc* when smc absent", () => {
@@ -29,25 +28,4 @@ describe("smcParamCompat", () => {
     assert.equal(out.smcMinConfidenceA, 70);
   });
 
-  test("legacy sac keys still drive detectSignalMulti", () => {
-    const smc = new SmartMoneyConceptsStrategy();
-    const indicators = {
-      closes: Array(30).fill(100),
-      highs: Array(30).fill(101),
-      lows: Array(30).fill(99),
-      volumes: Array(30).fill(1000),
-      volSMA: Array(30).fill(800),
-      opens: Array(30).fill(100),
-      emaFast: Array(30).fill(100),
-      emaSlow: Array(30).fill(100),
-    };
-    const r = smc.detectSignalMulti(indicators, 29, {
-      sacUseSequenceEngine: false,
-      sacMinConfidenceA: 0,
-      sacMinConfidenceB: 0,
-      sacMinConfidenceC: 0,
-      htfTrend: "BULLISH",
-    });
-    assert.ok(r.meta);
-  });
 });

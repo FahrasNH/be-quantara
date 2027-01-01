@@ -17,19 +17,17 @@ const path = require("path");
 /** be-bot-trading/ — stable regardless of shell cwd */
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 require("dotenv").config({ path: path.join(REPO_ROOT, ".env") });
-const { runTripleTypeBacktest, runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("../../../src/server/services/RealStrategyBacktestService");
+const { runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("../../../src/server/services/RealStrategyBacktestService");
 const { toCsv, TRADE_EXPORT_COLUMNS } = require("#shared/csv/tradeExportCsv.js");
-const { SMC_ML_CSV_COLUMNS } = require("../../../src/core/strategy-engine/af/smcEntry");
 const {
   applyStrategyJobDefaults,
   TYPE_TF,
   TYPE_MAX_PERIOD,
   TYPE_MAX_BARS,
-  AF_SMC_KEYS,
   getEffectivePeriod,
 } = require("../../../src/modules/backtest/services/runBacktestJob");
 const { resolveFeeSchedule } = require("../../../src/shared/constants/exchangeFeeSchedules");
-const { isAfStrategy, naturalTypeOrder, SLUG_BY_KEY } = require("./strategyRegistry");
+const { naturalTypeOrder, SLUG_BY_KEY } = require("./strategyRegistry");
 const { runViaApi, loginForToken } = require("./viaApi");
 
 const CORE_CSV_KEYS = [
@@ -106,11 +104,8 @@ function defaultDaysForType(tradeType) {
   return cap ? parseInt(cap, 10) : 365;
 }
 
-function mlDatasetColumns(strategyKey) {
+function mlDatasetColumns() {
   const core = TRADE_EXPORT_COLUMNS.filter(([k]) => CORE_CSV_KEYS.includes(k));
-  if (isAfStrategy(strategyKey)) {
-    return [...core, ...SMC_ML_CSV_COLUMNS];
-  }
   return core;
 }
 
@@ -293,62 +288,13 @@ async function loadCandles(symbol, tf, opts, role) {
   return { candles: res.candles || [], meta: res };
 }
 
-function applyRelaxOverrides(legOverride, tradeType) {
-  // Research-only denser samples — NOT for live promotion.
-  if (tradeType === "Scalping") {
-    legOverride.smcMinConfidenceALong = 70;
-    legOverride.smcMinConfidenceAShort = 65;
-    legOverride.smcSessionFilter = false;
-  } else if (tradeType === "Intraday") {
-    legOverride.smcMinConfidenceB = 55;
-  } else if (tradeType === "Swing") {
-    legOverride.smcMinConfidenceC = 55;
-    legOverride.smcFundingGuard = false;
-  }
-}
-
-/**
- * Pin dataset-expand jobs to the folder's component — not the full umbrella race.
- *
- * AdaptiveFusionUmbrella / TrendSurge / … treat empty afActiveRacers as
- * "all racers" (FOUNDRY/FORGE default). applyStrategyJobDefaults already
- * isolates secondary keys (WYCKOFF, VSA, …) but primary
- * engine keys (SMART_MONEY_CONCEPTS, MEAN_REVERSION, …) were left open —
- * so `smart-money-concepts/scalping.js` silently raced VSA+Wyckoff and
- * produced ~116 trades (mostly VSA) while UI SMC-only showed ~25.
- *
- * FE Advance parity: selecting only "Smart Money Concepts" sends
- * selectedComponents: ["SMART_MONEY_CONCEPTS"] (+ afActiveVoters).
- * Secondary keys are also pinned here so buildConfig is self-contained
- * even if applyStrategyJobDefaults changes.
- */
+/** Pin component datasets to the named Mean Drift engine. */
 function ensureDatasetComponentIsolation(strategyKey, paramsIn = {}) {
   const params = { ...paramsIn };
-  const hasAf = params.afActiveRacers || params.afActiveVoters
-    || (Array.isArray(params.selectedComponents) && params.selectedComponents.length);
-  const hasMd = params.mdActiveRacers;
-
-  if (strategyKey === "SMART_MONEY_CONCEPTS" && !hasAf) {
-    params.afActiveRacers = ["SMART_MONEY_CONCEPTS"];
-    params.afActiveVoters = ["SMART_MONEY_CONCEPTS"];
-    params.selectedComponents = ["SMART_MONEY_CONCEPTS"];
-  } else if (strategyKey === "WYCKOFF" && !hasAf) {
-    params.afActiveRacers = ["WYCKOFF"];
-    params.afActiveVoters = ["WYCKOFF"];
-    params.selectedComponents = ["WYCKOFF"];
-  } else if (strategyKey === "VOLUME_SPREAD_ANALYSIS" && !hasAf) {
-    params.afActiveRacers = ["VOLUME_SPREAD_ANALYSIS"];
-    params.afActiveVoters = ["VOLUME_SPREAD_ANALYSIS"];
-    params.selectedComponents = ["VOLUME_SPREAD_ANALYSIS"];
-  } else if (strategyKey === "MEAN_REVERSION" && !hasMd && !hasAf) {
-    params.mdActiveRacers = ["MEAN_REVERSION"];
-    params.selectedComponents = ["MEAN_REVERSION"];
-  } else if (strategyKey === "SUPPLY_AND_DEMAND" && !hasMd && !hasAf) {
-    params.mdActiveRacers = ["SUPPLY_AND_DEMAND"];
-    params.selectedComponents = ["SUPPLY_AND_DEMAND"];
-  } else if (strategyKey === "STATISTICAL_ARBITRAGE" && !hasMd && !hasAf) {
-    params.mdActiveRacers = ["STATISTICAL_ARBITRAGE"];
-    params.selectedComponents = ["STATISTICAL_ARBITRAGE"];
+  if (["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"].includes(strategyKey)
+      && !params.mdActiveRacers && !params.selectedComponents?.length) {
+    params.mdActiveRacers = [strategyKey];
+    params.selectedComponents = [strategyKey];
   }
   return params;
 }
@@ -376,9 +322,6 @@ function buildConfig(strategyKey, tradeType, relax) {
   const defaults = resolveStrategyDefaults(strategyKey);
   const baseOv = defaults.typeOverrides || {};
   const legOverride = { ...(baseOv[tradeType] || {}) };
-  if (isAfStrategy(strategyKey)) {
-    applyRelaxOverrides(legOverride, tradeType);
-  }
   params = {
     ...params,
     typeOverrides: {
@@ -387,9 +330,6 @@ function buildConfig(strategyKey, tradeType, relax) {
       Swing: { ...(baseOv.Swing || {}) },
       [tradeType]: legOverride,
     },
-    ...(tradeType === "Swing" && isAfStrategy(strategyKey)
-      ? { smcMinConfidenceC: 55, smcFundingGuard: false }
-      : {}),
   };
   return params;
 }
@@ -464,13 +404,6 @@ function mapTradeRow(t, symbol, idx, strategyKey, tradeType) {
   };
 }
 
-async function runBacktestEngine(opts, strategyKey, typeOrder) {
-  if (AF_SMC_KEYS.has(strategyKey)) {
-    return runTripleTypeBacktest({ ...opts, typeOrder });
-  }
-  return runMultiTypeBacktest({ ...opts }, typeOrder);
-}
-
 async function runSymbolViaApi(symbol, strategyKey, tradeType, cfg, opts) {
   const tfs = TYPE_TF[tradeType];
   logPhase(`\n══ ${symbol} · ${strategyKey} · ${tradeType} (${tfs.entry}/${tfs.trend}) · via-api ══`);
@@ -491,10 +424,7 @@ async function runSymbolViaApi(symbol, strategyKey, tradeType, cfg, opts) {
   const trades = result.trades || [];
   console.log(`  trades=${trades.length} WR=${result.stats?.winRate} PF=${result.stats?.profitFactor}`);
 
-  // Persist per-strategy ablation funnel from server job. Resolve the ACTIVE
-  // racer/voter for this job (SMC / WYCKOFF / VSA / TF / MS / AMT / MR / SD / SA /
-  // BR / ICT / LS) and render THAT strategy's own indicator funnel — so 0/low-trade
-  // runs are diagnosable per strategy, not only for SMC.
+  // Record the active component’s filter counters.
   const ablation = result.perTypeStats?.[tradeType]?.ablation;
   const execAblation = result.perTypeStats?.[tradeType]?.execAblation;
   const ablKey = resolveAblationStrategyKey(strategyKey, cfg);
@@ -569,7 +499,7 @@ async function runSymbol(symbol, strategyKey, tradeType, cfg, opts) {
   const feeSchedule = resolveFeeSchedule(opts.exchange);
   const onProgress = makeProgressLogger("backtest");
   logPhase("  running backtest…");
-  const result = await runBacktestEngine({
+  const result = await runMultiTypeBacktest({
     strategyKey,
     capital: opts.capital,
     enableFees: true,
@@ -595,7 +525,7 @@ async function runSymbol(symbol, strategyKey, tradeType, cfg, opts) {
       coverage: entryRes.meta?.coverage,
     },
     onProgress: (pct) => onProgress(pct),
-  }, strategyKey, [tradeType]);
+  }, [tradeType]);
 
   const trades = result.trades || [];
   console.log(`  trades=${trades.length} WR=${result.stats?.winRate} PF=${result.stats?.profitFactor}`);
@@ -638,7 +568,7 @@ async function main({ strategyKey, tradeType, argv = process.argv.slice(2) }) {
   const tfs = TYPE_TF[tradeType];
   const outDir = opts.out || defaultOutDir(strategyKey, tradeType);
   const cfg = buildConfig(strategyKey, tradeType, opts.relax);
-  const columns = mlDatasetColumns(strategyKey);
+  const columns = mlDatasetColumns();
 
   logPhase(
     `ready · ${strategyKey} · ${tradeType} (${tfs.entry}/${tfs.trend}) · `
@@ -702,15 +632,14 @@ async function main({ strategyKey, tradeType, argv = process.argv.slice(2) }) {
       trendTf: tfs.trend,
       dailyTf: "1d",
       periodDays: opts.days,
-      engine: AF_SMC_KEYS.has(strategyKey) ? "runTripleTypeBacktest" : "runMultiTypeBacktest",
+      engine: "runMultiTypeBacktest",
       typeTfSsot: "runBacktestJob.TYPE_TF",
       dataParity: opts.viaApi
         ? "via-api: POST /api/v1/backtest/run-real (identical to FE Advance UI)."
         : "local HistoricalKlinesService (needs exchange network + optional DB).",
       notes: [
         "Default: --via-api against DATASET_EXPAND_API_URL (1:1 UI). Use --local only when this machine can reach the exchange.",
-        "Pins afActiveRacers/afActiveVoters/selectedComponents to the folder strategy (SMC-only, not full AF race).",
-        "SMC via-api also sends FE Advance factory geometry (smcSweepVolMult 1.3, …) — bare BE SSOT is looser and over-fires vs UI.",
+        "Pins mdActiveRacers and selectedComponents to the folder strategy.",
         "Match UI with the same --days (UI often 90d / period 3m) + Binance + capital $1000.",
         "Pass --relax for AF research-only denser samples (lower conf floors / session off).",
         "Default --days respects TYPE_MAX_PERIOD cap per entry TF; capital default $1000 (UI parity).",

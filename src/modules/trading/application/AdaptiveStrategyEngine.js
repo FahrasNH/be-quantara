@@ -35,7 +35,7 @@ const {
 class AdaptiveStrategyEngine extends BotEngine {
   constructor(config = {}) {
     const strategyKey = resolveRuntimeStrategyKey(
-      config.strategyKey || "ADAPTIVE_FUSION",
+      config.strategyKey || "AF_BOS_DISPLACEMENT",
       isDryRunMode(config.dryRun),
     );
 

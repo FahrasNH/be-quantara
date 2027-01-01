@@ -10,10 +10,10 @@
 
 const { getAllDryRunComponentPool } = require("./strategies");
 
-const { normalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("./strategyKeyNormalizer");
+const { ingressNormalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("./strategyKeyNormalizer");
 
 const DRY_RUN_NEWS_STRATEGY_KEY = "GROK_NEWS_TRADING";
-const DRY_RUN_DEFAULT_STRATEGY_KEY = "SMART_MONEY_CONCEPTS";
+const DRY_RUN_DEFAULT_STRATEGY_KEY = "AF_BOS_DISPLACEMENT";
 const DRY_RUN_COMPONENT_STRATEGIES = Object.freeze(getAllDryRunComponentPool());
 
 function isDryRunMode(value) {
@@ -27,7 +27,7 @@ function forSymbol(strategies, symbol) {
 
 function resolveRuntimeStrategyKey(strategyKey, dryRun, symbol) {
   const raw = String(strategyKey || DRY_RUN_DEFAULT_STRATEGY_KEY).trim().toUpperCase();
-  const requested = normalizeStrategyKey(raw);
+  const requested = ingressNormalizeStrategyKey(raw);
   if (isRetiredStrategy(requested)) throw new Error("Strategi sudah dihapus: " + raw);
   if (isPortfolioStrategy(requested)) {
     if (!isDryRunMode(dryRun)) throw new Error(requested + " hanya tersedia untuk dry-run.");
@@ -38,7 +38,7 @@ function resolveRuntimeStrategyKey(strategyKey, dryRun, symbol) {
     return raw;
   }
   if (isDryRunNewsStrategy(requested) || DRY_RUN_COMPONENT_STRATEGIES.includes(requested)) return requested;
-  return DRY_RUN_DEFAULT_STRATEGY_KEY;
+  throw new Error("Strategi dry-run tidak dikenal: " + raw);
 }
 
 function resolveDryRunStrategies(strategies, dryRun, symbol) {
@@ -46,9 +46,8 @@ function resolveDryRunStrategies(strategies, dryRun, symbol) {
   if (!isDryRunMode(dryRun)) {
     return list.map(key => resolveRuntimeStrategyKey(key, false, symbol));
   }
-  const selected = list.map(key => normalizeStrategyKey(String(key).trim().toUpperCase()));
+  const selected = list.map(key => ingressNormalizeStrategyKey(key));
   const valid = selected.filter(key => DRY_RUN_COMPONENT_STRATEGIES.includes(key));
-  if (selected.some(isRetiredStrategy) && !valid.length) return [];
   return forSymbol([...new Set(valid)], symbol);
 }
 

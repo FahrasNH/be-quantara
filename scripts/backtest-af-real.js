@@ -1,17 +1,9 @@
 #!/usr/bin/env node
 /**
- * backtest-af-real.js — Run the REAL (1:1) server-side backtest from the CLI.
- *
- * Uses RealStrategyBacktestService, which replays candles through the same
- * strategy + HTF + risk-gate code as live (AdaptiveStrategyEngine).
- *
- * Usage:
- *   # quick smoke test with synthetic regime-cycling candles:
+ * Default to the fixed Foundry portfolio. Supply --strategy for component backtests.
  *   node scripts/backtest-af-real.js --source mock --days 120
- *
- *   # real candles from DB cache (requires DATABASE_URL + cached klines):
- *   node scripts/backtest-af-real.js --source db --symbol BNBUSDT \
- *        --entry 15m --htf 1h --start 2024-03-17 --end 2026-06-28 --user <userId>
+ *   node scripts/backtest-af-real.js --source db --start 2024-03-17 --end 2026-06-28 --user <userId>
+ *   node scripts/backtest-af-real.js --strategy MEAN_REVERSION --symbol BNBUSDT --entry 15m --htf 1h
  */
 
 require("dotenv").config();
@@ -24,12 +16,14 @@ const get = (flag, def) => {
 };
 
 const SOURCE = get("--source", "mock");
-const SYMBOL = get("--symbol", "BNBUSDT");
+const { ingressNormalizeStrategyKey } = require("../src/config/strategyKeyNormalizer");
+const STRAT = ingressNormalizeStrategyKey(get("--strategy", "AF_BOS_DISPLACEMENT"));
+const FOUNDRY = STRAT === "AF_BOS_DISPLACEMENT";
+const SYMBOL = get("--symbol", FOUNDRY ? "BTCUSDT" : "BNBUSDT");
 const ENTRY_TF = get("--entry", "15m");
 const HTF = get("--htf", "1h");
 const DAYS = parseInt(get("--days", "120"), 10);
 const CAPITAL = parseFloat(get("--capital", "1000"));
-const STRAT = get("--strategy", "ADAPTIVE_FUSION");
 
 const TF_MIN = { "1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440 };
 
@@ -80,20 +74,45 @@ async function loadCandles(tf) {
   return res.candles;
 }
 
-async function main() {
-  console.log(`\n${"═".repeat(64)}`);
-  console.log(`  REAL Backtest (1:1 w/ live)  ·  ${STRAT}`);
-  console.log(`  ${SYMBOL}  ·  entry ${ENTRY_TF} + HTF ${HTF}  ·  source=${SOURCE}`);
-  console.log(`${"═".repeat(64)}`);
+async function runFoundry() {
+  const { simulate, runAdaptiveFusionBosDisplacementJob, validateResearchRequest } =
+    require("../src/modules/backtest/services/adaptiveFusionBosDisplacementBacktest");
+  const opts = {
+    strategyKey: STRAT, sym: SYMBOL, capital: CAPITAL, enableFees: true, enableSlippage: true,
+    entryTfOverride: get("--entry"), htfTfOverride: get("--htf"),
+    customStart: get("--start"), customEnd: get("--end"),
+  };
+  const problem = validateResearchRequest(opts);
+  if (problem) throw new Error(problem);
+  if (SOURCE !== "mock") {
+    if (SOURCE !== "db" || !opts.customStart || !opts.customEnd) {
+      throw new Error("Use --source mock or --source db with --start and --end.");
+    }
+    return runAdaptiveFusionBosDisplacementJob({ done() {} }, get("--user"), { ...opts, periodId: "custom" });
+  }
+  const { aggregateCandles } = require("../src/core/strategy-engine/ts/trendFollowingMtf");
+  const { HOUR, DAY } = require("../src/core/strategy-engine/ts/adaptiveFusionBosDisplacement");
+  if (!(DAYS > 0)) throw new Error("--days must be positive");
+  const hours = genMock(SYMBOL, DAYS + 120, 60);
+  return simulate({
+    ...opts, daily: aggregateCandles(hours, DAY), fourHours: aggregateCandles(hours, 4 * HOUR),
+    spotHours: hours, perpHours: hours, funding: [],
+    from: hours[0].timestamp + 120 * DAY, until: hours.at(-1).timestamp + HOUR,
+  });
+}
 
+async function runComponent() {
   const entryCandles = await loadCandles(ENTRY_TF);
   const htfCandles = HTF && HTF !== "none" ? await loadCandles(HTF) : null;
-  console.log(`📊 entry bars: ${entryCandles.length}  |  HTF bars: ${htfCandles?.length ?? 0}\n`);
-
-  const { trades, stats, meta } = await runRealBacktest({
+  return runRealBacktest({
     entryCandles, htfCandles, strategyKey: STRAT, capital: CAPITAL,
     enableFees: true, enableSlippage: false,
   });
+}
+
+async function main() {
+  console.log([STRAT, SYMBOL, SOURCE, FOUNDRY ? "1d/4h/1h" : ENTRY_TF + "/" + HTF].join(" · "));
+  const { trades, stats, meta } = await (FOUNDRY ? runFoundry() : runComponent());
 
   console.log("📋 RESULTS");
   console.log(`─${"─".repeat(50)}`);
@@ -111,11 +130,11 @@ async function main() {
     const w = t.filter(x => x.pnl > 0).length;
     return `${d}: ${t.length} (${t.length ? (w / t.length * 100).toFixed(0) : 0}% WR)`;
   });
-  const byReason = ["TP", "SL"].map(r => `${r}: ${trades.filter(t => t.reason === r).length}`);
+  const byReason = [...new Set(trades.map(t => t.reason))].map(r => `${r}: ${trades.filter(t => t.reason === r).length}`);
   console.log(`  By Direction  : ${byDir.join("  |  ")}`);
   console.log(`  By Exit       : ${byReason.join("  |  ")}`);
   console.log(`─${"─".repeat(50)}\n`);
-  console.log(JSON.stringify({ meta }, null, 0));
+  if (meta) console.log(JSON.stringify({ meta }, null, 0));
 }
 
 main().catch(e => { console.error("Backtest error:", e); process.exit(1); });

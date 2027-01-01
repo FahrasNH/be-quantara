@@ -30,7 +30,7 @@
 'use strict';
 
 const https = require("https");
-const { normalizeStrategyKey, isRetiredStrategy } = require("../../config/strategyKeyNormalizer");
+const { ingressNormalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("../../config/strategyKeyNormalizer");
 
 // ─── Pair Tier Constants ──────────────────────────────────────────────────────
 // v2.3 spec (PAIR_VOLATILITY.md): tier SEMI_VOLATILE baru ditambahkan sebagai
@@ -62,29 +62,27 @@ const LIQUID_PAIRS = new Set([
 const VOLATILE_PAIRS = new Set([]);
 
 // ─── Strategy Recommendations per Pair Tier ───────────────────────────────────
-// Trend Surge is added only for BTCUSDT in classify().
+// The fixed Adaptive Fusion and Trend Surge profiles are only available on BTCUSDT.
 const STRATEGIES_BY_PAIR_TIER = Object.freeze({
   LIQUID: {
-    recommended: ['ADAPTIVE_FUSION', 'MEAN_REVERSION'],
+    recommended: ['MEAN_REVERSION'],
     cautious:    ['BREAKOUT_STORM'],
     blocked:     [],
   },
   STABLE: {
-    recommended: ['ADAPTIVE_FUSION', 'MEAN_REVERSION'],
+    recommended: ['MEAN_REVERSION'],
     cautious:    ['BREAKOUT_STORM'],
     blocked:     [],
   },
   SEMI_VOLATILE: {
-    // AF diblokir karena
-    // voting-nya rentan over-trading di pair transisi. BREAKOUT_STORM masih hati-hati.
     recommended: ['MEAN_REVERSION'],
     cautious:    ['BREAKOUT_STORM'],
-    blocked:     ['ADAPTIVE_FUSION'],
+    blocked:     [],
   },
   VOLATILE: {
     recommended: ['MEAN_REVERSION'],
     cautious:    [],
-    blocked:     ['ADAPTIVE_FUSION', 'BREAKOUT_STORM'],
+    blocked:     ['BREAKOUT_STORM'],
   },
 });
 
@@ -830,9 +828,9 @@ class PairClassifier {
       riskLevel:            RISK_LEVEL[tier],
       confidence:           this.computeConfidence(classResult),
       dataPath:             path,
-      recommendedStrategies: sym === "BTCUSDT" ? [...strategies.recommended, "TREND_SURGE"] : strategies.recommended,
+      recommendedStrategies: sym === "BTCUSDT" ? ["AF_BOS_DISPLACEMENT", ...strategies.recommended, "TREND_SURGE"] : strategies.recommended,
       cautiousStrategies:    sym === "BTCUSDT" ? strategies.cautious : [],
-      blockedStrategies:     strategies.blocked,
+      blockedStrategies:     sym === "BTCUSDT" ? strategies.blocked : [...strategies.blocked, "AF_BOS_DISPLACEMENT"],
       paramOverrides,
     };
     if (typeof score === 'number') result.hybridScore = score;
@@ -848,9 +846,9 @@ class PairClassifier {
   isStrategyBlocked(symbol, strategyKey, metrics = null) {
     const tier = this.determineTier(symbol, metrics);
     const upper = String(strategyKey || "").toUpperCase();
-    const canonical = normalizeStrategyKey(upper);
+    const canonical = ingressNormalizeStrategyKey(upper);
     if (isRetiredStrategy(canonical)) return true;
-    if (canonical === "TREND_SURGE" || canonical === "BREAKOUT_STORM") return String(symbol).toUpperCase().replace(/[^A-Z0-9]/g, "") !== "BTCUSDT";
+    if (isPortfolioStrategy(canonical)) return String(symbol).toUpperCase().replace(/[^A-Z0-9]/g, "") !== "BTCUSDT";
     const blocked = this.getStrategiesForTier(tier).blocked;
     return blocked.includes(canonical) || blocked.includes(upper);
   }

@@ -28,19 +28,21 @@ async function loadPortfolioCandles(config, from, until, book, signal) {
     return { daily, h4, m15, bars };
   }
 
+  const isFoundry = config.strategyKey === "AF_BOS_DISPLACEMENT";
+  const fourHours = isFoundry ? await read("4h", from - 120 * DAY) : null;
   const contract = history.createBinancePerpetualSource();
   const spotHours = await read("1h", from);
   const perpHours = await readClosed(contract, "1h", from, until, signal);
   // Funding precedes entries. Query a full settlement window for an
   // existing short, then keep only events in the unprocessed interval.
   let funding = [];
-  if (book?.position?.side === -1) {
+  if (book?.position?.side === -1 || (isFoundry && book?.position?.side === "SHORT")) {
     const start = from - 8 * HOUR;
     const marks = await readClosed(contract, "1h", start, until, signal);
     funding = (await readFundingHistory(contract.exchange, start, until, marks, { abortController: { signal } }))
       .filter(event => event.timestamp >= from);
   }
-  return { daily, spotHours, perpHours, funding };
+  return { daily, ...(isFoundry && { fourHours }), spotHours, perpHours, funding };
 }
 
 module.exports = { loadPortfolioCandles };

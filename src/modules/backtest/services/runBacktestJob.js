@@ -10,9 +10,9 @@
 "use strict";
 
 const HistoricalKlinesService = require("./HistoricalKlinesService");
-const { runRealBacktest, runTripleTypeBacktest, runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("./RealStrategyBacktestService");
+const { runRealBacktest, runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("./RealStrategyBacktestService");
 const { STRATEGY_SUPPORTED_TYPES, validateTypeOrderForStrategy, expandAllTypes } = require("../../../shared/constants/strategySupportedTypes");
-const { normalizeStrategyKey, isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
+const { ingressNormalizeStrategyKey, isRetiredStrategy, hasRetiredStrategyParams } = require("../../../config/strategyKeyNormalizer");
 const {
   normalizeExchangeType,
   resolveFeeSchedule,
@@ -24,11 +24,6 @@ const {
 const {
   resolveNaturalRiskTypeOrder,
 } = require("../../../config/tradeTypeAvailability");
-
-const AF_SMC_KEYS = new Set([
-  "SMART_MONEY_CONCEPTS", "ADAPTIVE_FUSION",
-  "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
-]);
 
 // Trade-type → timeframe ladder (Sprint 14 factory reset).
 const TYPE_TF = {
@@ -184,74 +179,10 @@ function enforceTotalEntryBarCap(entryCandles, dataInfo, job) {
   return after;
 }
 
-/**
- * @param {object} job - { progress, done, fail, abortController, status, aborted }
- * @param {string} userId
- * @param {object} opts
- */
-/** Normalize FE/BE AF component aliases to canonical racer keys. */
-function _normalizeAfRacerKeys(raw) {
-  if (!Array.isArray(raw) || !raw.length) return [];
-  const out = new Set();
-  for (const c of raw) {
-    const k = normalizeStrategyKey(String(c || "").toUpperCase());
-    if (k === "SMART_MONEY_CONCEPTS" || String(c || "").toUpperCase() === "SMC") {
-      out.add("SMART_MONEY_CONCEPTS");
-    } else if (k === "WYCKOFF" || k === "WYCKOFF") {
-      out.add("WYCKOFF");
-    } else if (k === "VOLUME_SPREAD_ANALYSIS" || k === "VSA") {
-      out.add("VOLUME_SPREAD_ANALYSIS");
-    }
-  }
-  return [...out];
-}
-
-/**
- * True when the job is a Wyckoff-only AF run — either strategyKey is WYCKOFF, or
- * FE collapsed WYCKOFF → SMART_MONEY_CONCEPTS engine with only the Wyckoff racer selected.
- */
-function _isWyckoffOnlyJob(strategyKey, parameters) {
-  if (strategyKey === "WYCKOFF") return true;
-  if (!AF_SMC_KEYS.has(strategyKey)) return false;
-  const active = _normalizeAfRacerKeys(
-    parameters.afActiveRacers || parameters.afActiveVoters || parameters.selectedComponents,
-  );
-  return active.length === 1 && active[0] === "WYCKOFF";
-}
-
-/** True when only the SMC racer is active under an AF/SMC engine key. */
-function _isSmcOnlyJob(strategyKey, parameters) {
-  if (!AF_SMC_KEYS.has(strategyKey)) return false;
-  const active = _normalizeAfRacerKeys(
-    parameters.afActiveRacers || parameters.afActiveVoters || parameters.selectedComponents,
-  );
-  return active.length === 1 && active[0] === "SMART_MONEY_CONCEPTS";
-}
-
 /** Apply per-strategy defaults before a backtest job runs (exported for tests). */
 function applyStrategyJobDefaults(strategyKey, parametersIn = {}) {
   const parameters = { ...(parametersIn || {}) };
-  if (strategyKey === "WYCKOFF" || strategyKey === "VOLUME_SPREAD_ANALYSIS") {
-    if (!parameters.afActiveRacers && !parameters.afActiveVoters) {
-      parameters.afActiveRacers = [strategyKey];
-      if (!Array.isArray(parameters.selectedComponents) || !parameters.selectedComponents.length) {
-        parameters.selectedComponents = [strategyKey];
-      }
-    }
-  }
-  // Standalone Wyckoff defaults to balanced (frequency ~50–100/yr + HTF align).
-  // moderate / aggressive / conservative remain via explicit override.
-  if (_isWyckoffOnlyJob(strategyKey, parameters)
-      && parameters.entryModel == null
-      && !(parameters.wyckoff && "entryModel" in parameters.wyckoff)) {
-    parameters.entryModel = "balanced";
-    parameters.wyckoff = { ...(parameters.wyckoff || {}), entryModel: "balanced" };
-  }
-  // SMC-only AF run — skip Wyckoff/VSA race overhead (still 1:1 for SMC signals).
-  if (_isSmcOnlyJob(strategyKey, parameters) && parameters.afCombinationMode == null) {
-    parameters.afCombinationMode = "smc_only";
-  }
-
+  if (isRetiredStrategy(strategyKey)) throw new Error("Strategi sudah dihapus.");
   if (strategyKey === "SUPPLY_AND_DEMAND" || strategyKey === "STATISTICAL_ARBITRAGE") {
     if (!parameters.mdActiveRacers
         && (!Array.isArray(parameters.selectedComponents) || !parameters.selectedComponents.length)) {
@@ -314,8 +245,8 @@ async function runBacktestJob(job, userId, opts) {
     exchangeType: exchangeTypeIn,
   } = opts;
 
-  const strategyKey = normalizeStrategyKey(String(rawKey || "").toUpperCase());
-  if (isRetiredStrategy(strategyKey) || parametersIn?.selectedComponents?.some?.(isRetiredStrategy)) {
+  const strategyKey = ingressNormalizeStrategyKey(rawKey);
+  if (isRetiredStrategy(strategyKey) || hasRetiredStrategyParams(parametersIn)) {
     throw new Error("Strategi sudah dihapus. Pilih profil yang tersedia.");
   }
   // Advance: public OHLCV from chosen venue + that venue's fee schedule.
@@ -341,8 +272,7 @@ async function runBacktestJob(job, userId, opts) {
     return runBreakoutStormJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
   }
 
-  // Research-only Adaptive Fusion candidate. This key is intentionally not
-  // registered in StrategyRegistry or any live/dry-run tier map.
+  // Foundry shares a deterministic simulator with paper mode.
   if (strategyKey === "AF_BOS_DISPLACEMENT") {
     const { runAdaptiveFusionBosDisplacementJob, validateResearchRequest } = require("./adaptiveFusionBosDisplacementBacktest");
     const problem = validateResearchRequest({ ...opts, strategyKey });
@@ -377,7 +307,6 @@ async function runBacktestJob(job, userId, opts) {
     };
   }
 
-  const isAF = AF_SMC_KEYS.has(strategyKey);
   const multiTypeOrder = MULTI_TYPE_STRATEGY_MAP[strategyKey] || null;
 
   const VALID_TYPES = new Set(["Scalping", "Intraday", "Swing"]);
@@ -391,13 +320,13 @@ async function runBacktestJob(job, userId, opts) {
     return filtered.length ? filtered : order;
   };
 
-  if ((isAF || multiTypeOrder) && !entryTfOverride) {
+  if (multiTypeOrder && !entryTfOverride) {
     const entryCandles = {};
     const htfCandles = {};
     const dataInfo = {};
     let candleExchange = null;
 
-    let typeOrder = isAF ? Object.keys(TYPE_TF) : multiTypeOrder;
+    let typeOrder = multiTypeOrder;
     const supportedForStrategy = STRATEGY_SUPPORTED_TYPES[strategyKey] || [];
     typeOrder = typeOrder.filter((t) => supportedForStrategy.includes(t));
     typeOrder = expandAllTypes(strategyKey, typeOrder);
@@ -465,7 +394,7 @@ async function runBacktestJob(job, userId, opts) {
     enforceTotalEntryBarCap(entryCandles, dataInfo, job);
     assertHeapHeadroom(job);
 
-    job.progress({ phase: "compute", message: isAF ? "Running triple-TF simulation…" : "Running multi-TF simulation…", pct: 0 });
+    job.progress({ phase: "compute", message: "Running multi-TF simulation…", pct: 0 });
 
     const typeTotal = typeOrder.length;
     let typesDone = 0;
@@ -484,7 +413,7 @@ async function runBacktestJob(job, userId, opts) {
     }
 
     const btcEntryCandles = {};
-    if (normalizeStrategyKey(strategyKey) === "STATISTICAL_ARBITRAGE" && sym.toUpperCase() !== "BTCUSDT") {
+    if (strategyKey === "STATISTICAL_ARBITRAGE" && sym.toUpperCase() !== "BTCUSDT") {
       for (const type of typeOrder) {
         const tfs = TYPE_TF[type];
         btcEntryCandles[type] = await fetchSaBenchmarkEntryCandles(
@@ -502,7 +431,7 @@ async function runBacktestJob(job, userId, opts) {
       naturalTypeOrder: resolveNaturalRiskTypeOrder(
         strategyKey,
         STRATEGY_SUPPORTED_TYPES[strategyKey]
-          || (isAF ? ["Scalping", "Swing"] : multiTypeOrder),
+          || multiTypeOrder,
       ),
       strategyKey,
       capital: Number(capital) || 1000,
@@ -530,9 +459,7 @@ async function runBacktestJob(job, userId, opts) {
       },
     };
 
-    const result = isAF
-      ? await runTripleTypeBacktest({ ...computeOpts, typeOrder })
-      : await runMultiTypeBacktest(computeOpts, typeOrder);
+    const result = await runMultiTypeBacktest(computeOpts, typeOrder);
 
     // Every strategy owns its OWN indicator funnel. Emit the resolved active
     // racer's funnel for EACH trade type that has strategy/execution ablation data.
@@ -575,10 +502,10 @@ async function runBacktestJob(job, userId, opts) {
 
     job.done({
       ok: true,
-      engine: isAF ? "real-1to1-triple-tf" : "real-1to1-multi-tf",
+      engine: "real-1to1-multi-tf",
       strategyKey,
       symbol: sym,
-      mode: isAF ? `SMC Sequence — ${modeLabel}` : `Multi-TF — ${modeLabel}`,
+      mode: `Multi-TF — ${modeLabel}`,
       dataInfo,
       typeWarnings,
       computeTimeMs: Date.now() - startMs,
@@ -673,7 +600,7 @@ async function runBacktestJob(job, userId, opts) {
   job.progress({ phase: "compute", message: "Running backtest simulation…", pct: 0 });
 
   let btcEntryCandles = null;
-  if (normalizeStrategyKey(strategyKey) === "STATISTICAL_ARBITRAGE" && sym.toUpperCase() !== "BTCUSDT") {
+  if (strategyKey === "STATISTICAL_ARBITRAGE" && sym.toUpperCase() !== "BTCUSDT") {
     btcEntryCandles = await fetchSaBenchmarkEntryCandles(
       userId, entryTf, fetchOpts, abortSignal, job,
     );
@@ -734,7 +661,6 @@ module.exports = {
   TYPE_MAX_PERIOD,
   TYPE_MAX_BARS,
   MULTI_TYPE_STRATEGY_MAP,
-  AF_SMC_KEYS,
   MAX_TOTAL_ENTRY_BARS,
   MAX_HEAP_USED_MB,
 };

@@ -17,7 +17,7 @@
 
 'use strict';
 
-const { normalizeStrategyKey } = require('../../config/strategyKeyNormalizer');
+const { ingressNormalizeStrategyKey } = require('../../config/strategyKeyNormalizer');
 
 /**
  * Analisis kondisi market dan rekomendasikan strategi terbaik.
@@ -36,7 +36,7 @@ function analyzeStrategyFit(marketData, currentStrategy) {
 
   const signals = [];
   const scores  = {
-    SMART_MONEY_CONCEPTS:  0,
+    AF_BOS_DISPLACEMENT:  0,
     TREND_SURGE:   0,
     MEAN_REVERSION:   0,
     BREAKOUT_STORM:   0,
@@ -47,18 +47,14 @@ function analyzeStrategyFit(marketData, currentStrategy) {
   const emaStrong     = Math.abs(ema9 - ema21) / ema21 > 0.003; // spread > 0.3%
   const rsiOverbought = rsi > 70;
   const rsiOversold   = rsi < 30;
-  const rsiNeutral    = rsi >= 45 && rsi <= 55;
   const highVolume    = volume > avgVolume * 1.2;
   const lowVolume     = volume < avgVolume * 0.8;
   const highATR       = atr > atrBaseline * 1.5;
   const ranging       = !emaStrong; // RSI extreme di EMA-flat market = ideal MR setup
 
-  // === SMART_MONEY_CONCEPTS score ===
-  // Bekerja baik di mixed/uncertain conditions — voting system menyaringnya
-  scores.SMART_MONEY_CONCEPTS += rsiNeutral  ? 10 : 0;
-  scores.SMART_MONEY_CONCEPTS += !highATR    ? 8  : 0;
-  scores.SMART_MONEY_CONCEPTS += highVolume  ? 5  : 0;
-  scores.SMART_MONEY_CONCEPTS += emaStrong   ? 7  : 0;
+  // The market snapshot lacks the daily EMA and 4h displacement history.
+  // Keep the fixed profile unscored instead of using the retired voting model.
+  if (String(marketData.symbol || "").toUpperCase() !== "BTCUSDT") delete scores.AF_BOS_DISPLACEMENT;
 
   // === TREND_SURGE score ===
   // Perlu trend kuat + volume support
@@ -104,7 +100,7 @@ function analyzeStrategyFit(marketData, currentStrategy) {
     .filter(([, s]) => s > 0)
     .sort(([, a], [, b]) => b - a);
 
-  const recommended = eligible[0]?.[0] ?? 'SMART_MONEY_CONCEPTS'; // AF sebagai default safe
+  const recommended = eligible[0]?.[0] ?? null;
   const confidence  = eligible[0]?.[1] > 20 ? 'high' : eligible[0]?.[1] > 10 ? 'medium' : 'low';
 
   const regime = ranging ? 'ranging'
@@ -112,7 +108,7 @@ function analyzeStrategyFit(marketData, currentStrategy) {
     : emaStrong && !emaBullish ? 'trending_bear'
     : 'uncertain';
 
-  const current = normalizeStrategyKey(String(currentStrategy || '').toUpperCase());
+  const current = ingressNormalizeStrategyKey(String(currentStrategy || '').toUpperCase());
 
   return {
     ok: true,

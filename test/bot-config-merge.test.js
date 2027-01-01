@@ -11,12 +11,12 @@ describe("botConfigMerge", () => {
   test("extractStrategyConfigOverrides reads nested strategy params", () => {
     const out = extractStrategyConfigOverrides(
       {
-        SMART_MONEY_CONCEPTS: { smcMinConfidenceA: 70, atrMinMult: 0.2 },
+        SUPPLY_AND_DEMAND: { rsiShortMax: 70, atrMinMult: 0.2 },
         MEAN_REVERSION: { rsiLongMin: 20 },
       },
-      "SMART_MONEY_CONCEPTS",
+      "SUPPLY_AND_DEMAND",
     );
-    assert.equal(out.smcMinConfidenceA, 70);
+    assert.equal(out.rsiShortMax, 70);
     assert.equal(out.atrMinMult, 0.2);
     assert.equal(out.rsiLongMin, undefined);
   });
@@ -56,10 +56,10 @@ describe("botConfigMerge", () => {
 
   test("mergeBotStartOverrides preserves live strategy when dryRun is explicit false", () => {
     const merged = mergeBotStartOverrides({
-      strategyKey: "WYCKOFF",
+      strategyKey: "MEAN_REVERSION",
       explicit: { dryRun: false },
     });
     assert.equal(merged.dryRun, false);
-    assert.equal(merged.strategyKey, "WYCKOFF");
+    assert.equal(merged.strategyKey, "MEAN_REVERSION");
   });
 });

@@ -14,13 +14,16 @@ const t = (name, cond) => {
 console.log("\n🎫 entitlement strategy-mode Unit Tests\n");
 
 // ── isStrategyLiveReady ─────────────────────────────────────────────────────
-t("ADAPTIVE_FUSION live-ready", isStrategyLiveReady("ADAPTIVE_FUSION") === true);
+t("Adaptive Fusion is not live-ready before approval", isStrategyLiveReady("AF_BOS_DISPLACEMENT") === false);
+for (const key of ["AF", "ADAPTIVE_FUSION", "AF_SMC", "WYCKOFF", "VSA"]) {
+  t(key + " is not eligible for live orders", isStrategyLiveReady(key) === false);
+}
 t("TREND_SURGE dry-run only", isStrategyLiveReady("TREND_SURGE") === false);
 t("MEAN_REVERSION live-ready", isStrategyLiveReady("MEAN_REVERSION") === true);
 t("AC-07: BREAKOUT_STORM NOT live-ready (dry-run only)", isStrategyLiveReady("BREAKOUT_STORM") === false);
 
 // ── filterStrategiesByMode ──────────────────────────────────────────────────
-const vault = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
+const vault = ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
 
 {
   const dry = filterStrategiesByMode(vault, "dry");
@@ -29,10 +32,10 @@ const vault = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOU
 }
 {
   const live = filterStrategiesByMode(vault, "live");
-  t("AC-07: live mode → portfolios excluded", live.length === 2);
+  t("AC-07: live mode → paper-only portfolios excluded", live.length === 1);
   t("live mode → BR tidak ada", !live.includes("BREAKOUT_STORM"));
-  t("live mode → AF/MR tetap ada",
-    live.includes("SMART_MONEY_CONCEPTS") && !live.includes("TREND_SURGE") && live.includes("MEAN_REVERSION"));
+  t("live mode → only production Mean Reversion remains",
+    !live.includes("AF_BOS_DISPLACEMENT") && !live.includes("TREND_SURGE") && live.includes("MEAN_REVERSION"));
 }
 {
   t("filter mengembalikan salinan (tidak mutasi input)",

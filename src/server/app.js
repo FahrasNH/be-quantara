@@ -831,7 +831,11 @@ async function _resumeOneBotAttempt(bot, prisma) {
   const legacyMonitorOnly = !isAllowedSymbol(bot.symbol);
 
   const connectedExchange = await getConnectedExchange(bot.userId);
-  const publicPortfolio = bot.dryRun && !bot.strategyGroup?.length && isPortfolioStrategy(bot.strategyKey);
+  const savedKey = ingressNormalizeStrategyKey(bot.strategyKey, {
+    source: "app.startup-resume",
+    mode: bot.dryRun ? "dry" : "live",
+  });
+  const publicPortfolio = bot.dryRun && !bot.strategyGroup?.length && isPortfolioStrategy(savedKey);
   const creds = publicPortfolio ? null : await getExchangeCredentials(bot.userId, connectedExchange || "bitget");
   const apiKey     = creds?.apiKey;
   const apiSecret  = creds?.apiSecret;
@@ -853,10 +857,10 @@ async function _resumeOneBotAttempt(bot, prisma) {
 
   let strategies = null;
   const single = !bot.strategyGroup?.length;
-  const savedPortfolio = single && isPortfolioStrategy(bot.strategyKey);
+  const savedPortfolio = single && isPortfolioStrategy(savedKey);
   // Never reinterpret a retired single bot as another strategy or arm a
   // paper portfolio with live credentials during recovery.
-  if (single && (isRetiredStrategy(bot.strategyKey) || (savedPortfolio && !bot.dryRun))) {
+  if (single && (isRetiredStrategy(savedKey) || (savedPortfolio && !bot.dryRun))) {
     await prisma.bot.update({ where: { id: bot.id }, data: { running: false, stoppedAt: new Date() } });
     return { ok: true, action: "stopped-unavailable-strategy" };
   }
@@ -866,7 +870,7 @@ async function _resumeOneBotAttempt(bot, prisma) {
       true,
       bot.symbol,
     );
-    if (!allowedDryStrategies.includes(bot.strategyKey)) {
+    if (!allowedDryStrategies.includes(savedKey)) {
       await prisma.bot.update({ where: { id: bot.id }, data: { running: false, stoppedAt: new Date() } });
       return { ok: true, action: "stopped-tier-locked-strategy" };
     }
@@ -956,10 +960,7 @@ async function _resumeOneBotAttempt(bot, prisma) {
       strategyKey: bot.strategyKey,
       explicit: {
         capital:     bot.capital,
-        strategyKey: ingressNormalizeStrategyKey(bot.strategyKey, {
-          source: "app.startup-resume",
-          mode: bot.dryRun ? "dry" : "live",
-        }),
+        strategyKey: savedKey,
         dryRun:      bot.dryRun,
         tpMode:      bot.tpMode ?? "full",
         botId:       bot.id,
