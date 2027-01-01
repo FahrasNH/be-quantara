@@ -1062,7 +1062,7 @@ async function getInsights({ symbol = null, dryRun = null, limit = 500, userId =
   if (symbol) { where += ` AND t.symbol = $${i++}`; params.push(symbol); }
   if (dryRun !== null) { where += ` AND t.dry_run = $${i++}`; params.push(dryRun ? 1 : 0); }
   // Cegah IDOR: sebelumnya endpoint ini membocorkan SEMUA trade+PnL semua user.
-  if (userId) { where += ` AND s.user_id = $${i++}`; params.push(userId); }
+  if (userId) { where += ` AND s.user_id = $${i}`; params.push(userId); }
   params.push(Math.min(limit, 5000));
 
   const { rows } = await pool.query(

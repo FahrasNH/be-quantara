@@ -1923,7 +1923,7 @@ async function _applyRagGate(trades, ctx = {}, opts = {}) {
   const hasModel = !!wp.model;
   // Pre-check: no model and empty/unavailable vector store → still run fail-open
   // path so ragStats are honest (skipped/failOpen/ineffective), without inventing filters.
-  let vectorLikelyEmpty = false;
+  let vectorLikelyEmpty;
   try {
     const available = await vs.checkAvailability();
     if (!available) {
@@ -3262,7 +3262,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       || (TRADE_LEG_NAMES.has(meta?.component) ? meta.component : null)
       || cfg.tradeType
       || null;
-    let slDist, tpDist, component = "B", marketCond = null, plannedRR = null, confidence = null;
+    let slDist, tpDist, component = "B", marketCond = null, plannedRR, confidence = null;
     const pairSlMult = cfg.pairSlMultiplier || 1; // STABLE/VOLATILE tier adjustment
     let mlEnrich = {};
     if (meta && typeof strategy.calculateRiskConfig === "function") {

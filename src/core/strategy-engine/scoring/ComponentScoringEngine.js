@@ -138,7 +138,7 @@ function scoreMeanReversion(f, opts = {}) {
   const bbUpper = f.mrBbUpperLevel;
   const bbLower = f.mrBbLowerLevel;
   const price = f.price ?? opts.price;
-  let bbDevPts = 0;
+  let bbDevPts;
   if (price != null && bbMid != null && bbUpper != null && bbLower != null) {
     const band = signal === "SHORT" ? bbUpper - bbMid : bbMid - bbLower;
     const dist = signal === "SHORT"

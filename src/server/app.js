@@ -349,7 +349,7 @@ function createBotInstance(userId, symbol, configOverrides = {}) {
  * @returns {Promise<number>} leverage tier (1–5)
  */
 async function getAdaptiveLeverage(dryRun, exchangeType, apiKey, apiSecret, passphrase) {
-  let equity = 0;
+  let equity;
 
   if (dryRun) {
     // Dry run: gunakan virtual balance dari env (default $1000)
@@ -891,7 +891,7 @@ async function _resumeOneBotAttempt(bot, prisma) {
 
   const useMulti = MULTI_STRATEGY_ENABLED && strategies && strategies.length > 0;
 
-  let accountOpenCap = 0;
+  let accountOpenCap;
   try {
     accountOpenCap = getMaxConcurrentPositions(await getUserTier(bot.userId));
     getCoordinator(bot.userId).setMaxAccountOpenPositions(accountOpenCap);

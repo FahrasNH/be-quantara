@@ -232,7 +232,7 @@ module.exports = function createBacktestRouter(context) {
    */
   router.post("/strategies/import", asyncHandler(async (req, res) => {
     const { json, yaml, name, strategyKey = "ADAPTIVE_FUSION" } = req.body;
-    let parsed = null;
+    let parsed;
     if (json) {
       try {
         parsed = typeof json === "string" ? JSON.parse(json) : json;

@@ -320,7 +320,7 @@ function normalizeMlStrategyKey(key) {
   if (ML_FIELD_SETS[raw]) return raw;
   if (ML_STRATEGY_ALIASES[raw]) return ML_STRATEGY_ALIASES[raw];
   // "ICT-style trading" → ICT_STYLE_TRADING / ICT-STYLE TRADING
-  const underscored = raw.replace(/[\s\-]+/g, "_");
+  const underscored = raw.replace(/[\s-]+/g, "_");
   if (ML_FIELD_SETS[underscored]) return underscored;
   if (ML_STRATEGY_ALIASES[underscored]) return ML_STRATEGY_ALIASES[underscored];
   const spaced = raw.replace(/[\s\-_]+/g, " ");

@@ -459,7 +459,7 @@ async function runBacktestJob(job, userId, opts) {
     const typeTotal = typeOrder.length;
     let typesDone = 0;
 
-    let dailyCandles = [];
+    let dailyCandles;
     try {
       job.progress({ phase: "fetch", message: "Fetching daily candles for regime gate…", pct: 0 });
       const dailyRes = await HistoricalKlinesService.fetchHistoricalKlines(userId, {
@@ -645,7 +645,7 @@ async function runBacktestJob(job, userId, opts) {
     } catch { htfCandles = null; }
   }
 
-  let dailyCandles = [];
+  let dailyCandles;
   try {
     job.progress({ phase: "fetch", message: "Fetching daily candles for regime gate…", pct: 0 });
     const dailyRes = await HistoricalKlinesService.fetchHistoricalKlines(userId, {
