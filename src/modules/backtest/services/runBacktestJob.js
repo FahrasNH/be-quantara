@@ -12,8 +12,7 @@
 const HistoricalKlinesService = require("./HistoricalKlinesService");
 const { runRealBacktest, runTripleTypeBacktest, runMultiTypeBacktest, formatStrategyFunnel, resolveAblationStrategyKey } = require("./RealStrategyBacktestService");
 const { STRATEGY_SUPPORTED_TYPES, validateTypeOrderForStrategy, expandAllTypes } = require("../../../shared/constants/strategySupportedTypes");
-const { applyDedicatedBsBrBacktestConfig } = require("../../../config/strategies");
-const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+const { normalizeStrategyKey, isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
 const {
   normalizeExchangeType,
   resolveFeeSchedule,
@@ -23,7 +22,6 @@ const {
   hasExplicitPairTier,
 } = require("../../../shared/backtest/applyPairTierToBacktestParams");
 const {
-  filterDisabledTradeTypes,
   resolveNaturalRiskTypeOrder,
 } = require("../../../config/tradeTypeAvailability");
 
@@ -33,42 +31,21 @@ const AF_SMC_KEYS = new Set([
 ]);
 
 // Trade-type → timeframe ladder (Sprint 14 factory reset).
-// The generic ladder remains shared by the other umbrellas. TREND_FOLLOWING
-// uses a strategy-owned HTF below because its low-TF edge depends on a quieter
-// 4h regime; applying that change globally would silently alter unrelated
-// strategies.
 const TYPE_TF = {
   Scalping: { entry: "5m",  trend: "1h" },
   Intraday: { entry: "15m", trend: "1h" },
   Swing:    { entry: "4h",  trend: "1w" },
 };
 
-const TREND_FOLLOWING_TYPE_TF = Object.freeze({
-  Scalping: { entry: "5m",  trend: "4h" },
-  Intraday: { entry: "15m", trend: "4h" },
-  Swing:    { entry: "4h",  trend: "1w" },
-});
-
 function timeframeForStrategy(strategyKey, tradeType) {
-  return strategyKey === "TREND_FOLLOWING"
-    ? (TREND_FOLLOWING_TYPE_TF[tradeType] || TYPE_TF[tradeType])
-    : TYPE_TF[tradeType];
+  return TYPE_TF[tradeType];
 }
 
-// Sprint 14: every umbrella runs all 3 trade types (Scalping/Intraday/Swing).
-// AF_* route via Object.keys(TYPE_TF); TS_*/MD_*/BS_* route via this map. All
-// intersected with STRATEGY_SUPPORTED_TYPES, so this stays the superset.
 const ALL_THREE_TYPES = ["Scalping", "Intraday", "Swing"];
 const MULTI_TYPE_STRATEGY_MAP = {
-  TREND_FOLLOWING: ALL_THREE_TYPES,
-  MARKET_STRUCTURE: ALL_THREE_TYPES,
-  AUCTION_MARKET_THEORY: ["Intraday", "Swing"],
   MEAN_REVERSION: ALL_THREE_TYPES,
   SUPPLY_AND_DEMAND: ALL_THREE_TYPES,
   STATISTICAL_ARBITRAGE: ALL_THREE_TYPES,
-  BREAKOUT_RETEST: ALL_THREE_TYPES,
-  ICT_STYLE_TRADING: ALL_THREE_TYPES,
-  LIQUIDATION_SQUEEZE: ALL_THREE_TYPES,
 };
 
 /** Per-run fetch window caps per TF — trims long presets/custom ranges so each job stays fast; cache extends backward across runs. Ops may override 5m/15m via BACKTEST_5M_MAX_DAYS / BACKTEST_15M_MAX_DAYS. */
@@ -275,15 +252,6 @@ function applyStrategyJobDefaults(strategyKey, parametersIn = {}) {
     parameters.afCombinationMode = "smc_only";
   }
 
-  // Standalone Dow / AMT (incl. FE collapse MARKET_STRUCTURE/AUCTION_MARKET_THEORY → TREND_FOLLOWING) — pin single-racer isolation.
-  if (strategyKey === "MARKET_STRUCTURE" || strategyKey === "AUCTION_MARKET_THEORY") {
-    if (!parameters.tsActiveRacers
-        && (!Array.isArray(parameters.selectedComponents) || !parameters.selectedComponents.length)) {
-      parameters.selectedComponents = [strategyKey];
-      parameters.tsActiveRacers = [strategyKey];
-    }
-  }
-  // Standalone MD / BS racers (FE collapse SUPPLY_AND_DEMAND/STATISTICAL_ARBITRAGE → MEAN_REVERSION, ICT_STYLE_TRADING/LIQUIDATION_SQUEEZE → BREAKOUT_RETEST).
   if (strategyKey === "SUPPLY_AND_DEMAND" || strategyKey === "STATISTICAL_ARBITRAGE") {
     if (!parameters.mdActiveRacers
         && (!Array.isArray(parameters.selectedComponents) || !parameters.selectedComponents.length)) {
@@ -291,14 +259,7 @@ function applyStrategyJobDefaults(strategyKey, parametersIn = {}) {
       parameters.mdActiveRacers = [strategyKey];
     }
   }
-  if (strategyKey === "ICT_STYLE_TRADING" || strategyKey === "LIQUIDATION_SQUEEZE") {
-    if (!parameters.bsActiveRacers
-        && (!Array.isArray(parameters.selectedComponents) || !parameters.selectedComponents.length)) {
-      parameters.selectedComponents = [strategyKey];
-      parameters.bsActiveRacers = [strategyKey];
-    }
-  }
-  return applyDedicatedBsBrBacktestConfig(parameters);
+  return parameters;
 }
 
 /**
@@ -345,7 +306,7 @@ async function ensurePairTierOnParameters(parametersIn, { symbol, strategyKey, e
 
 async function runBacktestJob(job, userId, opts) {
   const {
-    sym, strategyKey, strategyCfg,
+    sym, strategyKey: rawKey, strategyCfg,
     periodId, customStart, customEnd,
     capital, enableFees, enableSlippage,
     parameters: parametersIn = {},
@@ -353,33 +314,31 @@ async function runBacktestJob(job, userId, opts) {
     exchangeType: exchangeTypeIn,
   } = opts;
 
+  const strategyKey = normalizeStrategyKey(String(rawKey || "").toUpperCase());
+  if (isRetiredStrategy(strategyKey) || parametersIn?.selectedComponents?.some?.(isRetiredStrategy)) {
+    throw new Error("Strategi sudah dihapus. Pilih profil yang tersedia.");
+  }
   // Advance: public OHLCV from chosen venue + that venue's fee schedule.
   // Basic: omit override → HistoricalKlinesService uses connected exchange; fees follow fetched venue.
   const exchangeTypeOverride = normalizeExchangeType(exchangeTypeIn);
   const klinesExchangeOpts = exchangeTypeOverride ? { exchangeType: exchangeTypeOverride } : {};
 
-  // TREND_SURGE is a portfolio-level BTC spot/perpetual simulation. Dispatch
-  // it before legacy key defaults normalize the umbrella to TREND_FOLLOWING.
-  if (String(strategyKey || "").trim().toUpperCase() === "TREND_SURGE") {
+  if (strategyKey === "TREND_SURGE") {
     const { runTrendSurgeJob, validateTrendRequest } = require("./trendSurgeBacktest");
     const problem = validateTrendRequest({ ...opts, strategyKey, exchangeType: exchangeTypeOverride });
     if (problem) throw new Error(problem);
     job.status = "running";
     assertHeapHeadroom(job);
-    return runTrendSurgeJob(job, userId, { ...opts, exchangeType: exchangeTypeOverride });
+    return runTrendSurgeJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
   }
 
-  // BREAKOUT_RETEST is the VAULT tier key. Its backtest uses the isolated
-  // Breakout Storm R3-A portfolio profile; the existing live race implementation
-  // stays registered separately and is not changed by this dispatch.
-  if (["BREAKOUT_RETEST", "BREAKOUT_STORM", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"]
-    .includes(String(strategyKey || "").trim().toUpperCase())) {
+  if (strategyKey === "BREAKOUT_STORM") {
     const { runBreakoutStormJob, validateBreakoutStormRequest } = require("./breakoutStormBacktest");
-    const problem = validateBreakoutStormRequest({ ...opts, strategyKey: "BREAKOUT_RETEST", exchangeType: exchangeTypeOverride });
+    const problem = validateBreakoutStormRequest({ ...opts, strategyKey, exchangeType: exchangeTypeOverride });
     if (problem) throw new Error(problem);
     job.status = "running";
     assertHeapHeadroom(job);
-    return runBreakoutStormJob(job, userId, { ...opts, strategyKey: "BREAKOUT_RETEST", exchangeType: exchangeTypeOverride });
+    return runBreakoutStormJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
   }
 
   let parameters = applyStrategyJobDefaults(strategyKey, parametersIn);
@@ -432,7 +391,6 @@ async function runBacktestJob(job, userId, opts) {
     typeOrder = typeOrder.filter((t) => supportedForStrategy.includes(t));
     typeOrder = expandAllTypes(strategyKey, typeOrder);
     typeOrder = applyTypeFilter(typeOrder);
-    typeOrder = filterDisabledTradeTypes(strategyKey, typeOrder);
 
     const validation = validateTypeOrderForStrategy(strategyKey, typeOrder);
     if (!validation.valid) {
@@ -761,7 +719,6 @@ module.exports = {
   assertHeapHeadroom,
   heapUsedMb,
   TYPE_TF,
-  TREND_FOLLOWING_TYPE_TF,
   timeframeForStrategy,
   TYPE_MAX_PERIOD,
   TYPE_MAX_BARS,

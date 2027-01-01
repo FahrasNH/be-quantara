@@ -1,8 +1,7 @@
 /**
- * Trend Following (TREND_FOLLOWING) — standalone entry for TREND_SURGE.
+ * Donchian signal helper for the Intraday and Swing legs of Trend Surge.
  *
  * 3-layer: HTF trend → MTF Donchian breakout → 5m entry (volume).
- * Extracted from TrendFollowingStrategy (Sprint 15 structure refactor).
  */
 
 "use strict";
@@ -262,7 +261,7 @@ function lastTwo(values, lastIdx) {
 }
 
 /**
- * Main TREND_FOLLOWING entry evaluation at lastIdx.
+ * P1 entry evaluation at lastIdx.
  *
  * @returns {{ signal: 'LONG'|'SHORT'|null, trendState: object, entryChecklist: object|null }}
  */

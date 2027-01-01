@@ -2,7 +2,7 @@
 
 /**
  * SSOT for walkforward tmp/ dir presets used by seed + VPS deploy scripts.
- * Maps LIVE_COMPONENT_KEYS (12 strategies) → tmp/<prefix>-{scalping|intraday|swing}-walkforward
+ * Maps six independent AF / MD components → tmp/<prefix>-{scalping|intraday|swing}-walkforward
  */
 
 const TRADE_TYPE_SLUGS = ["scalping", "intraday", "swing"];
@@ -12,15 +12,9 @@ const STRATEGY_PREFIX = Object.freeze({
   SMART_MONEY_CONCEPTS: "smc",
   WYCKOFF: "wyckoff",
   VOLUME_SPREAD_ANALYSIS: "vsa",
-  TREND_FOLLOWING: "tf",
-  MARKET_STRUCTURE: "ms",
-  AUCTION_MARKET_THEORY: "amt",
   MEAN_REVERSION: "mr",
   SUPPLY_AND_DEMAND: "snd",
   STATISTICAL_ARBITRAGE: "sa",
-  BREAKOUT_RETEST: "br",
-  ICT_STYLE_TRADING: "ict",
-  LIQUIDATION_SQUEEZE: "ls",
 });
 
 const LIVE_PREFIXES = Object.values(STRATEGY_PREFIX);
@@ -29,21 +23,13 @@ const PRESET_PREFIXES = Object.freeze({
   "all-live": LIVE_PREFIXES,
   "seed-all": LIVE_PREFIXES,
   af: ["smc", "wyckoff", "vsa"],
-  ts: ["tf", "ms", "amt"],
   md: ["mr", "snd", "sa"],
-  bs: ["br", "ict", "ls"],
   smc: ["smc"],
   wyckoff: ["wyckoff"],
   vsa: ["vsa"],
-  tf: ["tf"],
-  ms: ["ms"],
-  amt: ["amt"],
   mr: ["mr"],
   snd: ["snd"],
   sa: ["sa"],
-  br: ["br"],
-  ict: ["ict"],
-  ls: ["ls"],
 });
 
 /** CLI flag → preset key */
@@ -51,21 +37,13 @@ const FLAG_TO_PRESET = Object.freeze({
   "--all-live": "all-live",
   "--seed-all": "all-live",
   "--af-all": "af",
-  "--ts-all": "ts",
   "--md-all": "md",
-  "--bs-all": "bs",
   "--smc-all": "smc",
   "--wyckoff-all": "wyckoff",
   "--vsa-all": "vsa",
-  "--tf-all": "tf",
-  "--ms-all": "ms",
-  "--amt-all": "amt",
   "--mr-all": "mr",
   "--snd-all": "snd",
   "--sa-all": "sa",
-  "--br-all": "br",
-  "--ict-all": "ict",
-  "--ls-all": "ls",
 });
 
 function dirsForPrefixes(prefixes, repoRelative = true) {
@@ -105,7 +83,7 @@ function collectBasenamesFromArgv(argv) {
     }
   }
   if (seen.size === 0) {
-    for (const b of presetToBasenames("tf")) seen.add(b);
+    for (const b of presetToBasenames("smc")) seen.add(b);
   }
   return [...seen].sort();
 }

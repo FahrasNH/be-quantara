@@ -21,7 +21,7 @@ const { normalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
 
 // Thresholds (principle-based, NOT optimized to any period)
 const TREND_STRENGTH_THRESHOLD_STRONG = 0.8;  // trend: full trading
-const TREND_STRENGTH_THRESHOLD_CHOP = 0.5;    // chop: TREND_FOLLOWING/BREAKOUT_RETEST disabled, SMC −50%
+const TREND_STRENGTH_THRESHOLD_CHOP = 0.5;
 
 /**
  * Compute daily trend strength for a set of daily candles.
@@ -94,7 +94,7 @@ function getRegimeForDate(date, cache) {
  *
  * @param {Object} params
  *   - signal: "LONG" | "SHORT" | null
- *   - strategyKey: "SMART_MONEY_CONCEPTS" | "TREND_FOLLOWING" | "MEAN_REVERSION" | "BREAKOUT_RETEST"
+ *   - strategyKey: "SMART_MONEY_CONCEPTS" | "MEAN_REVERSION"
  *   - regime: "STRONG_TREND" | "CHOP" | "TRANSITION" | "UNKNOWN"
  *   - riskPerTrade: base risk %
  *   - blockLongInChop: Sprint 13 — when true, block LONG in CHOP for structure strategies
@@ -123,9 +123,6 @@ function applyRegimeGate(params) {
   }
 
   const key = normalizeStrategyKey(String(strategyKey || "").toUpperCase());
-  const isMomentum = key === "TREND_FOLLOWING" || key === "MARKET_STRUCTURE" || key === "AUCTION_MARKET_THEORY"
-    || key === "BREAKOUT_RETEST" || key === "ICT_STYLE_TRADING" || key === "LIQUIDATION_SQUEEZE"
-    || key === "BREAKOUT_STORM";
   const isStructure = key === "SMART_MONEY_CONCEPTS" || key === "WYCKOFF" || key === "VOLUME_SPREAD_ANALYSIS";
   const isMeanReversion = key === "MEAN_REVERSION";
 
@@ -147,10 +144,6 @@ function applyRegimeGate(params) {
         riskPerTrade: riskPerTrade * multiplier,
         reason: `chop_mean_reversion_${multiplier}x_size`,
       };
-    }
-    if (isMomentum) {
-      // TF & BR disabled during chop (false breakout risk too high)
-      return { allow: false, riskPerTrade: 0, reason: "chop_momentum_blocked" };
     }
     if (isStructure) {
       // Sprint 22: Intraday tier — both sides lose in CHOP; skip entirely.

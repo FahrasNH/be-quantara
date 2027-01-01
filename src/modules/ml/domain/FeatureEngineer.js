@@ -28,6 +28,7 @@ const VECTOR_DIM = 60;
 
 const REGIMES = ["trend_up", "trend_down", "ranging", "expansion", "compression", "high_vol", "low_vol", "other"];
 const PAIR_TIERS = ["LIQUID", "STABLE", "VOLATILE"];
+// Frozen input order for existing model weights, including archived categories.
 const STRATEGY_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
 const TRADE_TYPES = ["Scalping", "Swing"];
 

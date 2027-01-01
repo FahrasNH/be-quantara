@@ -1,9 +1,7 @@
 "use strict";
 
-// R3-A is an experimental backtest profile. Keep it isolated from the live
-// BREAKOUT_RETEST race until forward paper results validate the assumptions.
 module.exports = Object.freeze({
-  name: "BREAKOUT_RETEST",
+  name: "BREAKOUT_STORM",
   label: "Breakout Storm",
   profileId: "BS-R3-A",
   description: "BTCUSDT · daily breakout + volume confirmation · adaptive ATR stop · long spot and conditional bear short.",

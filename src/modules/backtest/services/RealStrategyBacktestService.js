@@ -26,8 +26,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { calcIndicators, detectHTFTrend, calcEMA, calcATR, calcRSI, calcSMA, calcADX, calcDonchian } = require("../../../core/analytics-engine/indicators");
-const { buildTrendFollowingMtfContext } = require("../../../core/strategy-engine/ts/trendFollowingMtf");
+const { calcIndicators, detectHTFTrend, calcEMA, calcATR, calcRSI, calcSMA, calcADX } = require("../../../core/analytics-engine/indicators");
 
 /**
  * O(1) HTF trend at closed HTF index j — parity with detectHTFTrend(htfCandles.slice(0, j + 1)).
@@ -91,7 +90,13 @@ const {
 const { buildBacktestEntryContext } = require("../../analytics/domain/engineTradeMlAdapter");
 const { resolveEntryReasons } = require("../../../server/services/csv/strategyReasonFormatters");
 const { resolveFeeSchedule } = require("../../../shared/constants/exchangeFeeSchedules");
-const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+const { normalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
+
+function assertComponentBacktest({ strategyKey, config }) {
+  const keys = [strategyKey, ...(config?.selectedComponents || [])];
+  if (keys.some(isRetiredStrategy)) throw new Error("Strategi sudah dihapus.");
+  if (keys.some(isPortfolioStrategy)) throw new Error("Gunakan backtest portofolio BTCUSDT.");
+}
 const { resolveRagStrategyFilterKeys: resolveRagFilterKeysForKey } = require("../../../config/strategies");
 const {
   requiresHtfDirectionalBlock,
@@ -100,15 +105,6 @@ const {
 
 const TRADE_LEG_NAMES = new Set(["Scalping", "Intraday", "Swing", "A", "B", "C"]);
 const LEG_ABC = Object.freeze({ A: "Scalping", B: "Intraday", C: "Swing" });
-
-// Trend Following's middle layer is 1h for low/intraday legs and the entry
-// 4h bar for Swing.  The backtest receives only the entry + HTF series, so the
-// middle layer is resampled causally from the entry candles below.
-const TF_MTF_INTERVAL_BY_TYPE = Object.freeze({
-  Scalping: "1h",
-  Intraday: "1h",
-  Swing: "4h",
-});
 
 /** Resolve Scalping/Intraday/Swing for typeOverrides (TIME_STOP, fees). position.component is the winning racer key, not the leg. */
 function resolvePositionTradeLeg(position, cfg = {}) {
@@ -138,8 +134,6 @@ function scalarIndicator(v, { min = -Infinity, max = Infinity } = {}) {
 
 // Strategy-key checks normalize ingress aliases via ACL — FE may send Gen2 component keys.
 const MR_COMPONENTS = new Set(["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
-const BR_COMPONENTS = new Set(["BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"]);
-const TF_COMPONENTS = new Set(["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"]);
 const SMC_COMPONENTS = new Set(["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"]);
 
 const isMRKey = (k) => {
@@ -147,13 +141,6 @@ const isMRKey = (k) => {
   return MR_COMPONENTS.has(n)
     || ["SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"].includes(String(k || "").toUpperCase());
 };
-const isBRKey = (k) => {
-  const u = String(k || "").toUpperCase();
-  const n = normalizeStrategyKey(u);
-  return BR_COMPONENTS.has(n)
-    || ["BREAKOUT_TRADING", "ICT", "LIQUIDATION_SQUEEZE"].includes(u);
-};
-const isTFKey = (k) => TF_COMPONENTS.has(normalizeStrategyKey(String(k || "").toUpperCase()));
 const isSmcKey = (k) => {
   const n = normalizeStrategyKey(String(k || "").toUpperCase());
   return SMC_COMPONENTS.has(n) || n === "ADAPTIVE_FUSION";
@@ -357,55 +344,10 @@ function resolveMdCombination(cfg = {}) {
   };
 }
 
-/**
- * Resolve BS race participants from Advance selectedComponents.
- */
-function resolveBsCombination(cfg = {}) {
-  const mode = String(cfg.bsCombinationMode || "race").toLowerCase();
-  const comps = cfg.selectedComponents || cfg.activeStrategyComponents || null;
-  const bsComps = Array.isArray(comps)
-    ? comps.filter((c) => isBRKey(c))
-    : [];
-  const upper = bsComps.map((c) => String(c).toUpperCase());
-  const selectedComponents = upper.length
-    ? upper.map((c) => {
-      if (c === "BREAKOUT_TRADING") return "BREAKOUT_RETEST";
-      if (c === "ICT") return "ICT_STYLE_TRADING";
-      if (c === "LIQUIDATION_SQUEEZE") return "LIQUIDATION_SQUEEZE";
-      return normalizeStrategyKey(c);
-    }).filter((c) => BR_COMPONENTS.has(c))
-    : null;
-  return {
-    bsCombinationMode: mode === "single" || mode === "pipeline" ? "single" : mode,
-    selectedComponents,
-    bsActiveRacers: selectedComponents || cfg.bsActiveRacers || null,
-  };
-}
-
-/** Sprint 14: BREAKOUT_RETEST enrichment for CSV / WinPredictor (from getLastSignalMeta). */
-function extractBsBrEnrichment(meta) {
-  if (!meta) return {};
-  return {
-    bbSqueezeWidthAtr: meta.bbSqueezeWidthAtr ?? null,
-    breakoutVolumeRatio: meta.breakoutVolumeRatio ?? null,
-    retestDepthAtr: meta.retestDepthAtr ?? null,
-    rejectionWickPct: meta.rejectionWickPct ?? null,
-    consolidationBars: meta.consolidationBars ?? null,
-    breakoutCandleAtr: meta.breakoutCandleAtr ?? null,
-    bbWidth: meta.bbWidth ?? meta.squeezeWidthPct ?? null,
-    volumeRatio: meta.volumeRatio ?? meta.breakoutVolumeRatio ?? null,
-  };
-}
-
 const {
-  extractTsVpEnrichment,
-  extractTsTfEnrichment,
-  extractTsMsEnrichment,
   extractMdMrEnrichment,
   extractMdSdEnrichment,
   extractMdSaEnrichment,
-  extractBsIctEnrichment,
-  extractBsLsEnrichment,
   extractAfVsaEnrichment,
   extractAfWyckoffEnrichment,
   extractSmcEnrichment,
@@ -502,14 +444,9 @@ function extractStrategyMlEnrichment(meta) {
     ...extractSmcEnrichment(meta),
     ...extractBrEnrichment(meta),
     ...extractGradedScoreEnrichment(meta),
-    ...extractTsTfEnrichment(meta),
-    ...extractTsMsEnrichment(meta),
-    ...extractTsVpEnrichment(meta),
     ...extractMdMrEnrichment(meta),
     ...extractMdSdEnrichment(meta),
     ...extractMdSaEnrichment(meta),
-    ...extractBsIctEnrichment(meta),
-    ...extractBsLsEnrichment(meta),
     ...extractAfVsaEnrichment(meta),
     ...extractAfWyckoffEnrichment(meta),
   };
@@ -650,52 +587,6 @@ function withBacktestEntryContext(tradeObj, position, strategyKey, displayName) 
   return tradeObj;
 }
 
-/**
- * Resolve TS combination mode + racer set from Advance selectedComponents.
- *
- * Sprint 12 default: race-to-confirm (independent TREND_FOLLOWING / MARKET_STRUCTURE / AUCTION_MARKET_THEORY).
- * Gate flags only apply when tsCombinationMode is "gate" or "hybrid".
- */
-function resolveTsCombination(cfg = {}) {
-  const mode = String(cfg.tsCombinationMode || "race").toLowerCase();
-  const comps = cfg.selectedComponents || cfg.activeStrategyComponents || null;
-  const tsComps = Array.isArray(comps)
-    ? comps.filter((c) => isTFKey(c))
-    : [];
-  const upper = tsComps.map((c) => normalizeStrategyKey(String(c).toUpperCase()));
-  const selectedComponents = upper.length ? upper.filter((c) => TF_COMPONENTS.has(c)) : null;
-
-  // Legacy gate-flag resolution (only meaningful for gate/hybrid modes).
-  let tsUseStructureGate = cfg.tsUseStructureGate;
-  let tsUseVwapPrecision = cfg.tsUseVwapPrecision;
-  if (upper.length) {
-    const onlyTrigger = upper.every((c) => c === "TREND_FOLLOWING");
-    if (onlyTrigger) {
-      tsUseStructureGate = false;
-      tsUseVwapPrecision = false;
-    } else if (mode === "gate" || mode === "layering" || mode === "hybrid") {
-      tsUseStructureGate = upper.includes("MARKET_STRUCTURE");
-      tsUseVwapPrecision = upper.includes("AUCTION_MARKET_THEORY");
-    }
-  }
-
-  return {
-    tsCombinationMode: mode === "layering" ? "gate" : mode,
-    selectedComponents,
-    tsUseStructureGate,
-    tsUseVwapPrecision,
-  };
-}
-
-/** @deprecated Use resolveTsCombination — kept for older callers/tests. */
-function resolveTsLayerFlags(cfg = {}) {
-  const r = resolveTsCombination(cfg);
-  return {
-    tsUseStructureGate: r.tsUseStructureGate,
-    tsUseVwapPrecision: r.tsUseVwapPrecision,
-  };
-}
-
 function resolveStrategyDisplayName(strategyKey, cfg = {}) {
   if (cfg.strategyDisplayName) return cfg.strategyDisplayName;
   if (cfg.displayLabel) return cfg.displayLabel;
@@ -709,18 +600,12 @@ function resolveStrategyDisplayName(strategyKey, cfg = {}) {
     });
     if (labels.length === 1) return labels[0];
     if (labels.length > 1) {
-      const tsMode = String(cfg.tsCombinationMode || "race").toLowerCase();
       const afMode = String(cfg.afCombinationMode || "race").toLowerCase();
-      const isTs = comps.some((c) => isTFKey(c));
       const isAf = comps.some((c) => isSmcKey(c));
-      if (isTs && tsMode === "race") return `Trend Surge race (${labels.join(", ")})`;
       if (isAf && afMode === "race") return `Adaptive Fusion race (${labels.join(", ")})`;
       const mdMode = String(cfg.mdCombinationMode || "race").toLowerCase();
-      const bsMode = String(cfg.bsCombinationMode || "race").toLowerCase();
       const isMd = comps.some((c) => isMRKey(c));
-      const isBs = comps.some((c) => isBRKey(c));
       if (isMd && mdMode === "race") return `Mean Drift race (${labels.join(", ")})`;
-      if (isBs && bsMode === "race") return `Breakout Storm race (${labels.join(", ")})`;
       return labels.join(" + ");
     }
   }
@@ -1536,7 +1421,6 @@ async function _runMultiPositionBacktest(opts, strategy, cfg, feeRate, slip, ent
         fundingRate: fundingRateNow,
         confidenceComponents: meta?.confidenceComponents ?? seqMeta?.confidenceComponents ?? null,
       });
-      const brEnrich = extractBsBrEnrichment(meta || lastMeta);
       const mlEnrich = extractStrategyMlEnrichment(meta || lastMeta);
 
       // Open position
@@ -1567,7 +1451,6 @@ async function _runMultiPositionBacktest(opts, strategy, cfg, feeRate, slip, ent
         strategyLabel: tradeLabel,
         winningComponent,
         ...mlFeatures,
-        ...brEnrich,
         ...definedEnrichmentOnly(mlEnrich),
 
         // is the live stop (moves to +0.3R/+1R as milestones fire), remainingSize
@@ -2054,19 +1937,8 @@ async function _applyRagGate(trades, ctx = {}, opts = {}) {
   }
 
   let embeddingCount = 0;
-  let tsEmbeddingCounts = {};
   try {
     embeddingCount = await vs.count().catch(() => 0);
-    if (embeddingCount > 0) {
-      const { _pool } = require("../../../infrastructure/db/database");
-      for (const k of ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"]) {
-        const r = await _pool.query(
-          `SELECT COUNT(*)::int AS n FROM "TradeEmbedding" WHERE metadata->>'strategyKey' = $1`,
-          [k]
-        ).catch(() => ({ rows: [{ n: 0 }] }));
-        tsEmbeddingCounts[k] = r.rows?.[0]?.n ?? 0;
-      }
-    }
   } catch { /* ignore */ }
 
   const ctxFilterKeys = _resolveRagStrategyFilterKeys({}, ctx);
@@ -2232,7 +2104,6 @@ async function _applyRagGate(trades, ctx = {}, opts = {}) {
       approveThreshold: RAG_APPROVE_THRESHOLD,
       minSupport: RAG_MIN_SUPPORT,
       embeddingCount,
-      tsEmbeddingCounts,
       ctxFilterKeys,
       sampleTradeLogs,
     },
@@ -2355,9 +2226,9 @@ function formatScalpingFunnel(a, execAbl, headerLine) {
 
 /**
  * Resolve the ACTIVE ablation strategy/component key for a job. Umbrella keys
- * (SMART_MONEY_CONCEPTS/TREND_FOLLOWING/MEAN_REVERSION/BREAKOUT_RETEST/ADAPTIVE_FUSION)
- * resolve to the active racer (config afActiveRacers/tsActiveRacers/… → highest-priority
- * present, default primary). Component keys (WYCKOFF, MARKET_STRUCTURE, ICT_STYLE_TRADING, …)
+ * (SMART_MONEY_CONCEPTS/MEAN_REVERSION/ADAPTIVE_FUSION)
+ * resolve to the active racer (config afActiveRacers/mdActiveRacers/… → highest-priority
+ * present, default primary). Component keys (WYCKOFF, SUPPLY_AND_DEMAND, …)
  * resolve to themselves. Generalizes the SMC-only smcAblationApplies() so EVERY
  * strategy surfaces its OWN funnel.
  * @returns {string|null} canonical component key, or null when unknown
@@ -2369,7 +2240,7 @@ function resolveAblationStrategyKey(strategyKey, config = {}) {
   }
   const compKeys = strat.getComponentKeys();
   const upper = String(strategyKey || "").toUpperCase();
-  // Direct NON-primary component selection wins (e.g. WYCKOFF, LIQUIDATION_SQUEEZE).
+  // Direct NON-primary component selection wins (e.g. WYCKOFF, SUPPLY_AND_DEMAND).
   if (compKeys.includes(upper) && upper !== compKeys[0]) return upper;
   // Umbrella key → resolve active racers → highest-priority present.
   let active = null;
@@ -2506,9 +2377,6 @@ async function runTripleTypeBacktest(opts = {}) {
     Intraday: "1h",
     Swing: "1w",
   };
-  const strategyTypeHtf = strategyKey === "TREND_FOLLOWING"
-    ? { Scalping: "4h", Intraday: "4h", Swing: "1w" }
-    : TYPE_TF_HTF;
   for (const tradeType of typeOrder) {
     const legOverrides = cfg.typeOverrides?.[tradeType];
     const effectiveTpMode = resolveEffectiveTpMode({
@@ -2530,7 +2398,7 @@ async function runTripleTypeBacktest(opts = {}) {
       typeOverrides: legOverrides ? { [tradeType]: legOverrides } : {},
       enabledComponents: [tradeType],
       smcEnabledComponents: [tradeType],
-      higherTf: legOverrides?.higherTf || strategyTypeHtf[tradeType] || cfg.higherTf,
+      higherTf: legOverrides?.higherTf || TYPE_TF_HTF[tradeType] || cfg.higherTf,
       // Per-leg riskMult / riskPerTrade (typeOverrides) — scale one leg without
       // changing sibling shares from typeRiskWeights.
       riskPerTrade: applyLegRiskShare(
@@ -2725,6 +2593,7 @@ async function runTripleTypeBacktest(opts = {}) {
 }
 
 async function runRealBacktest(opts = {}) {
+  assertComponentBacktest(opts);
   const {
     entryCandles = [],
     htfCandles = null,
@@ -2761,7 +2630,7 @@ async function runRealBacktest(opts = {}) {
 /**
  * Single-position engine (strategy.detectSignal contract — SL/TP only, no fusion
  * voting). Used by runRealBacktest's non-AF single-TF path, and by
- * runMultiTypeBacktest below (TREND_FOLLOWING/MEAN_REVERSION running as a subset of AF's own
+ * runMultiTypeBacktest below (MEAN_REVERSION running as a subset of AF's own
  * Scalping/Intraday/Swing "types" — one call per type — so a failing type
  * degrades to 0 trades instead of killing the whole backtest, mirroring AF's
  * triple-TF resilience without AF's detectSignalMulti fusion logic).
@@ -2769,35 +2638,13 @@ async function runRealBacktest(opts = {}) {
 async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles) {
   const strategyKey = opts.strategyKey || "ADAPTIVE_FUSION";
   const startCapital = opts.capital || 1000;
-  const tsCombo = resolveTsCombination(cfg);
-  const tsCombinationMode = tsCombo.tsCombinationMode;
-  const tsUseStructureGate = tsCombo.tsUseStructureGate;
-  const tsUseVwapPrecision = tsCombo.tsUseVwapPrecision;
-  const tsSelectedComponents = tsCombo.selectedComponents || cfg.selectedComponents;
   const mdCombo = resolveMdCombination(cfg);
-  const bsCombo = resolveBsCombination(cfg);
   const mdSelectedComponents = mdCombo.selectedComponents || cfg.selectedComponents;
-  const bsSelectedComponents = bsCombo.selectedComponents || cfg.selectedComponents;
-  const raceSelected =
-    (isTFKey(strategyKey) && tsSelectedComponents)
-    || (isMRKey(strategyKey) && mdSelectedComponents)
-    || (isBRKey(strategyKey) && bsSelectedComponents)
-    || cfg.selectedComponents;
   const strategyDisplayName = resolveStrategyDisplayName(strategyKey, {
     ...cfg,
-    selectedComponents: raceSelected,
-    tsCombinationMode,
+    selectedComponents: mdSelectedComponents,
     mdCombinationMode: mdCombo.mdCombinationMode,
-    bsCombinationMode: bsCombo.bsCombinationMode,
   });
-
-  // TrendSurge/TF is a process singleton — reset directional state between runs
-  // so a prior SHORT streak cannot contaminate the next backtest.
-  if (typeof strategy.resetTrendState === "function") {
-    strategy.resetTrendState();
-  } else if (strategy._tf && typeof strategy._tf.resetTrendState === "function") {
-    strategy._tf.resetTrendState();
-  }
 
   // Per-strategy ablation counters — reset every run (umbrella resets ALL its
   // component racers). detectSignal below increments the active racer's OWN funnel.
@@ -2811,39 +2658,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     rsiPeriod: cfg.rsiPeriod ?? 14,
     atrPeriod: cfg.atrPeriod ?? 14,
   });
-
-  // TREND_FOLLOWING declares an HTF → MTF → entry-TF stack.  Previously the
-  // real backtest populated only the HTF arrays, so the entry evaluator always
-  // fell back to an entry-TF Donchian channel.  Build the MTF layer from the
-  // supplied entry candles and expose only the last completed MTF index per
-  // entry bar; no forming MTF candle can leak into a signal.
-  let tfMtfContext = null;
-  if (isTFKey(strategyKey) && cfg.tfMtfLayerEnabled !== false && cfg.entryTf) {
-    const mtfInterval = cfg.tfMtfInterval
-      || TF_MTF_INTERVAL_BY_TYPE[cfg.tradeType]
-      || cfg.entryTf;
-    tfMtfContext = buildTrendFollowingMtfContext(entryCandles, {
-      entryInterval: cfg.entryTf,
-      mtfInterval,
-    });
-    if (tfMtfContext?.candles?.length >= (cfg.donchianPeriod ?? 20) + 2) {
-      const mtf = tfMtfContext.candles;
-      indicators.closes15m = mtf.map(c => c.close);
-      indicators.highs15m = mtf.map(c => c.high);
-      indicators.lows15m = mtf.map(c => c.low);
-      indicators.opens15m = mtf.map(c => c.open);
-      indicators.volumes15m = mtf.map(c => c.volume || 0);
-      indicators.atr15m = calcATR(
-        indicators.highs15m,
-        indicators.lows15m,
-        indicators.closes15m,
-        cfg.atrPeriod ?? 14,
-      );
-      indicators.donchian15m = calcDonchian(indicators.highs15m, indicators.lows15m, cfg.donchianPeriod ?? 20);
-    } else {
-      tfMtfContext = null;
-    }
-  }
 
   if (isSaKey(strategyKey) && opts.btcEntryCandles?.length) {
     const sym = String(opts.symbol || "").toUpperCase();
@@ -2867,11 +2681,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   // backtest can cache since HTF data is static.
   let htfIndicators = null;
 
-  // tfHtfLayerEnabled gates the whole TF Layer-1 path (injection + ADX gate) so
-  // A/B harnesses can run a true control; default ON per TREND_FOLLOWING config defaults.
-  const tfHtfLayer = isTFKey(strategyKey) && cfg.tfHtfLayerEnabled !== false;
-  const needsHTF = isMeanReversion || tfHtfLayer;
-  if (needsHTF && htfCandles?.length >= 30) {
+  if (isMeanReversion && htfCandles?.length >= 30) {
     const htfCloses = htfCandles.map(c => c.close);
     const htfHighs  = htfCandles.map(c => c.high);
     const htfLows   = htfCandles.map(c => c.low);
@@ -2894,26 +2704,8 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       open: htfOpens,
       timestamps: htfTimestamps,
     };
-
-    // (TrendFollowingStrategy.detectSignal reads closesHTF, emaFastHTF, emaMidHTF,
-    // emaSlowHTF, adxHTF). Index alignment comes from config.htfIdx per bar — the
-    // strategy's built-in ratio-12 mapping assumes 5m→1h and reads FUTURE bars on
-    // the 15m→4h / 4h→1w legs (measured: PF 0.83 → 0.49 when misaligned).
-    if (tfHtfLayer) {
-      indicators.closesHTF = htfCloses;
-      indicators.highsHTF = htfHighs;
-      indicators.lowsHTF = htfLows;
-      indicators.opensHTF = htfOpens;
-      indicators.timestampsHTF = htfTimestamps;
-      indicators.atrHTF = htfAtrArr;
-      indicators.emaFastHTF = htfIndicators.emaFast;
-      indicators.emaMidHTF = htfIndicators.emaSlow;
-      indicators.emaSlowHTF = calcEMA(htfCloses, 50); // 50-bar EMA for HTF slow
-      indicators.adxHTF = htfAdx;
-    }
   }
 
-  // Session VWAP (AUCTION_MARKET_THEORY) needs timestamps even when HTF layer is off.
   if (!indicators.timestamps) {
     indicators.timestamps = entryCandles.map(c => c.timestamp ?? c.openTime ?? c.time ?? null);
   }
@@ -2971,14 +2763,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   const equity = [{ date: isoOf(entryCandles[0]), value: capital }];
 
   let position = null; // { side, entry, sl, tp, slDist, size, openIdx, component, marketCond }
-
-  // truth `close > EMA9` on the breakout bar — it fires at the EXTENDED price and
-  // parks the SL inside the retest zone (geometry diagnostic: edge only exists at
-  // tight SL, and fee/R at 15m eats it). retestEntryEnabled converts the signal
-  // into a resting limit `retestPullbackAtr × ATR` behind the signal close: fills
-  // only if price pulls back (better entry, maker by construction), cancels after
-  // retestTtlBars if the move runs away without a retest.
-  let pendingOrder = null; // { side, limit, slDist, tpDist, expiresIdx, ... }
   let cooldownUntil = 0; // ms epoch
   let consecLoss = 0;
   let dayKey = null;
@@ -3023,15 +2807,13 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   };
 
   // SL+ Trailing Partial Take Profit (mirrors BotEngine._checkSLPlusMilestones).
-  // BREAKOUT_RETEST Sprint 14 QA: prefer full TP; if partial forced, first take ≤33%.
-  const brPartialCap = isBRKey(strategyKey);
   const tpModeCfg = cfg.tpMode ?? "full";
   const slPlusEnabled = tpModeCfg === "partial" && (cfg.slPlusEnabled ?? true);
-  const slPlusPartial1Pct = cfg.slPlusPartial1Pct ?? (brPartialCap ? 0.33 : 0.40);
+  const slPlusPartial1Pct = cfg.slPlusPartial1Pct ?? 0.40;
   const slPlusPartial2Pct = cfg.slPlusPartial2Pct ?? 0.275;
   // Ladder trigger R-multiples, per-leg tunable via typeOverrides (cfg here is
   // the per-type merged config). Mirrors the multi-position engine — the knob
-  // was added there first and this single-position engine (the one TREND_FOLLOWING/MEAN_REVERSION
+  // was added there first and this single-position engine (the one MEAN_REVERSION
   // actually run through) kept the hardcoded 1.0/2.0, silently ignoring it.
   const slPlusM1R = cfg.slPlusM1R ?? 1.0;
   const slPlusM2R = cfg.slPlusM2R ?? 2.0;
@@ -3309,66 +3091,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       equity.push({ date: isoOf(c), value: round2(capital) });
       continue;
     }
-
-
-    if (pendingOrder) {
-      if (i > pendingOrder.expiresIdx) {
-        pendingOrder = null; // move ran away without a retest — no chase
-      } else {
-        const touched = pendingOrder.side === "LONG"
-          ? c.low <= pendingOrder.limit
-          : c.high >= pendingOrder.limit;
-        if (touched) {
-          const entry = pendingOrder.limit; // limit fill — no slippage, maker
-          const size = (capital * pendingOrder.riskPerTrade) / pendingOrder.slDist;
-          const openSl = pendingOrder.side === "LONG" ? entry - pendingOrder.slDist : entry + pendingOrder.slDist;
-          position = {
-            side: pendingOrder.side,
-            entry,
-            sl: openSl,
-            tp: pendingOrder.side === "LONG" ? entry + pendingOrder.tpDist : entry - pendingOrder.tpDist,
-            slDist: pendingOrder.slDist,
-            size,
-            openIdx: i,
-            component: pendingOrder.component,
-            tradeType: pendingOrder.tradeType ?? resolvePositionTradeLeg(pendingOrder, cfg),
-            marketCond: pendingOrder.marketCond,
-            plannedRR: pendingOrder.plannedRR,
-            confidence: pendingOrder.confidence,
-            atr: pendingOrder.atr ?? null,
-            entryRsi: pendingOrder.entryRsi ?? null,
-            htfTrend: pendingOrder.htfTrend ?? null,
-            dailyRegime: pendingOrder.dailyRegime ?? null,
-            entryMeta: pendingOrder.entryMeta ?? null,
-            strategyLabel: pendingOrder.strategyLabel || strategyDisplayName,
-            winningComponent: pendingOrder.winningComponent || pendingOrder.component,
-            // Sprint 14/15 ML enrichments carried on the pending order
-            ...Object.fromEntries(
-              ["bbSqueezeWidthAtr", "breakoutVolumeRatio", "retestDepthAtr",
-                "rejectionWickPct", "consolidationBars", "breakoutCandleAtr",
-                "bbWidth", "volumeRatio", ...ALL_ML_ENRICH_KEYS]
-                .map((k) => [k, pendingOrder[k] ?? null])
-            ),
-            R: pendingOrder.slDist,
-            slCurrent: openSl,
-            remainingSize: size,
-            originalSize: size,
-            m1: false, m2: false, m3: false,
-            ...initPositionExcursions(),
-          };
-          pendingOrder = null;
-          dailyTradeCount += 1;
-          diag.opened += 1;
-          // Same-bar stop-through: if the retest bar keeps going past the SL,
-          // the fill and the stop both happen inside this bar (conservative).
-          const sbSL = position.side === "LONG" ? c.low <= position.sl : c.high >= position.sl;
-          if (sbSL) closePosition(position.sl, "SL", i);
-          equity.push({ date: isoOf(c), value: round2(capital) });
-          continue; // filled (or filled+stopped) this bar — no fresh signal eval
-        }
-      }
-    }
-
     diag.barsEvaluated += 1;
 
     // ── 2. Market conditions (mirror AdaptiveStrategyEngine._tick step 4) ───
@@ -3407,44 +3129,13 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       regimeDetection: cfg.regimeDetection,
       typeOverrides: cfg.typeOverrides,
 
-      // at the HTF bar still FORMING at entry bar i — its close/EMA are future info,
-      // so Layer 1 reads the previous (closed) bar. -1 when no closed bar yet →
-      // strategy degrades to entry-TF fallback for the warmup bars.
-      htfIdx: tfHtfLayer && htfPtr ? Math.max((htfPtr[i] ?? 0) - 1, -1) : undefined,
-      mtfIdx: tfMtfContext?.indexByEntry?.[i],
-
-      // Sprint 12 TS race — selectedComponents = active racers; gate flags only
-      // apply when tsCombinationMode is "gate"/"hybrid".
-      tsCombinationMode,
-      tsUseStructureGate,
-      tsUseVwapPrecision,
-      marketStructure: cfg.marketStructure,
-      volumeProfile: cfg.volumeProfile,
       vwapAtrMult: cfg.vwapAtrMult,
-      selectedComponents: raceSelected || cfg.selectedComponents,
-      tsActiveRacers: tsCombo.selectedComponents || cfg.tsActiveRacers,
+      selectedComponents: mdSelectedComponents || cfg.selectedComponents,
       mdCombinationMode: mdCombo.mdCombinationMode,
       mdActiveRacers: mdCombo.mdActiveRacers || cfg.mdActiveRacers,
-      bsCombinationMode: bsCombo.bsCombinationMode,
-      bsActiveRacers: bsCombo.bsActiveRacers || cfg.bsActiveRacers,
       afEnabledComponents: cfg.afEnabledComponents || cfg.selectedComponents,
-      // LIQUIDATION_SQUEEZE optional exchange overlays (fail-open when absent)
-      funding: cfg.funding ?? indicators.funding?.[i] ?? null,
-      fundingRate: cfg.fundingRate ?? indicators.fundingRate?.[i] ?? null,
-      oiHistory: cfg.oiHistory || indicators.oiHistory || null,
       timestamps: indicators.timestamps,
 
-      // 2026-07-08: these three were dead knobs on TREND_FOLLOWING — the strategy class
-      // is a server-startup SINGLETON (new TrendSurgeUmbrella(), no per-request
-      // config), so its internal `this.config.adxMinStrength`/`minVolRatio`
-      // reads were frozen at the constructor defaults (25 / whatever ships)
-      // forever, regardless of what legacyStrategies.js or the FE configured.
-      // Symptom found in the AF-SCALP-24 sweep: testing ADX20 produced results
-      // IDENTICAL to ADX25 (the stale inner gate silently floored it) — invisible
-      // only because the shipped default (30) happens to exceed the stale one.
-      donchianPeriod: cfg.donchianPeriod,
-      adxMinStrength: cfg.adxMinStrength,
-      minVolRatio: cfg.minVolRatio,
       dailyRegime,
     });
     if (!signal) { diag.signalNull += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
@@ -3465,25 +3156,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       continue;
     }
 
-    // last CLOSED HTF bar (htfPtr[i] is the forming bar — lookahead). Fail-closed:
-    // adx null (warmup) or no closed bar yet → skip entry, never "assume strong".
-    if (tfHtfLayer && htfIndicators?.adx && htfPtr) {
-      const j = (htfPtr[i] ?? 0) - 1;
-      const adxVal = j >= 0 && j < htfIndicators.adx.length ? htfIndicators.adx[j] : null;
-      // Weekly ADX ≥ 30 is rare; soft-cap when HTF is 1w so Swing legs can fire.
-      // Per-leg typeOverrides.Swing.adxMinStrength (20) also merges into cfg.
-      let adxMin = cfg.adxMinStrength ?? 25;
-      const htfLabel = String(higherTf || cfg.higherTf || "").toLowerCase();
-      if (htfLabel === "1w" || htfLabel === "1d") {
-        adxMin = Math.min(adxMin, 20);
-      }
-      if (adxVal == null || adxVal < adxMin) {
-        diag.adxHTFGate = (diag.adxHTFGate || 0) + 1;
-        equity.push({ date: isoOf(c), value: round2(capital) });
-        continue;
-      }
-    }
-
     // Apply daily regime gate — block momentum strategies during chop, reduce size for structure
     const isMR = isMRKey(strategyKey);
     const regimeResult = applyRegimeGate({
@@ -3501,12 +3173,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     });
     if (!regimeResult.allow) { equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
 
-    // days (default gate only blocks CHOP; the 0.5-0.8 transition band still
-    // bled through in every chop month: Feb, then Jun 2026).
-    if (cfg.tfRequireStrongTrend && dailyTrendCache && dailyRegime !== "STRONG_TREND") {
-      equity.push({ date: isoOf(c), value: round2(capital) });
-      continue;
-    }
     const adjustedRiskPerTrade = regimeResult.riskPerTrade;
 
     // ── 5. HTF directional block (mirror step 7a) — REQUIRED_ALIGN only ───
@@ -3598,7 +3264,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       || null;
     let slDist, tpDist, component = "B", marketCond = null, plannedRR = null, confidence = null;
     const pairSlMult = cfg.pairSlMultiplier || 1; // STABLE/VOLATILE tier adjustment
-    let brEnrich = {};
     let mlEnrich = {};
     if (meta && typeof strategy.calculateRiskConfig === "function") {
 
@@ -3616,14 +3281,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
         minRiskReward: cfg.mrMinRiskReward ?? (
           meta.component === "Scalping" ? cfg.mrMinRiskRewardA : cfg.mrMinRiskRewardB
         ),
-        msUseStructureStop: typeOverride.msUseStructureStop ?? cfg.msUseStructureStop,
-        msStructureBufferAtr: typeOverride.msStructureBufferAtr ?? cfg.msStructureBufferAtr,
-        msMinStopAtr: typeOverride.msMinStopAtr ?? cfg.msMinStopAtr,
-        msMaxStopAtr: typeOverride.msMaxStopAtr ?? cfg.msMaxStopAtr,
-        structureMeta: meta,
-        structureAtr: meta?.atr ?? atr,
-        breakoutLevel: meta.breakoutLevel,
-        retestExtreme: meta.retestExtreme,
       });
       if (!rc || !(rc.slDistance > 0) || !(rc.tpDistance > 0)) {
         equity.push({ date: isoOf(c), value: round2(capital) });
@@ -3636,7 +3293,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       plannedRR = rc.riskReward;
 
       confidence = meta.gradedScore ?? meta.componentConfidence ?? meta.aggregateConfidence ?? null;
-      brEnrich = extractBsBrEnrichment(meta);
       mlEnrich = extractStrategyMlEnrichment(meta);
     } else {
       slDist = atr * (cfg.atrMultiplier ?? 1.4) * pairSlMult;
@@ -3655,36 +3311,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     });
     if (!feeEdge.ok) {
       diag.feeEdgeBlock += 1;
-      equity.push({ date: isoOf(c), value: round2(capital) });
-      continue;
-    }
-
-
-    // chasing the breakout close. Latest signal replaces any unfilled pending.
-    if (cfg.retestEntryEnabled) {
-      const pullback = (cfg.retestPullbackAtr ?? 0.5) * atr;
-      pendingOrder = {
-        side: signal,
-        limit: signal === "LONG" ? price - pullback : price + pullback,
-        slDist,
-        tpDist,
-        riskPerTrade: adjustedRiskPerTrade,
-        expiresIdx: i + (cfg.retestTtlBars ?? 12),
-        component,
-        tradeType: tradeLeg,
-        marketCond,
-        plannedRR,
-        confidence,
-        atr,
-        entryRsi: indicators.rsi?.[i] ?? null,
-        htfTrend,
-        dailyRegime,
-        entryMeta: meta || null,
-        strategyLabel: tradeLabel,
-        winningComponent: meta?.winningComponent || resolveWinningComponentKey(meta, strategy, strategyKey) || component,
-        ...brEnrich,
-        ...mlEnrich,
-      };
       equity.push({ date: isoOf(c), value: round2(capital) });
       continue;
     }
@@ -3713,7 +3339,6 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       entryMeta: meta || null,
       strategyLabel: tradeLabel,
       winningComponent: resolveWinningComponentKey(meta, strategy, strategyKey) || component,
-      ...brEnrich,
       ...mlEnrich,
       // SL+ partial-TP state (see checkPartialMilestones) — R is the risk distance,
       // slCurrent is the live stop (moves to BEP/+1R after milestones fire),
@@ -3765,48 +3390,10 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   };
 }
 
-/**
- * Run a single-signal strategy (TREND_FOLLOWING, MEAN_REVERSION) across a SUBSET of SMART_MONEY_CONCEPTS's own
- * Scalping/Intraday/Swing timeframe definitions — same TF pairs (5m/1h, 15m/1h,
- * 4h/1w), same candle-fetch resilience, but using the single-position engine
- * (strategy.detectSignal contract) instead of AF's detectSignalMulti fusion.
- *
- * WHY: TREND_FOLLOWING's canonical single-TF entry is 5m, and on exchanges with shallow
- * 5m history (e.g. Bitget) that ONE fetch failing killed the whole backtest —
- * unlike AF, whose triple-TF split lets a failing Scalping(5m) leg degrade to
- * 0 trades while Intraday/Swing still run. Routing TREND_FOLLOWING through Intraday(15m)+
- * Swing(4h) — never touching 5m — and MEAN_REVERSION through Scalping(5m)+Intraday(15m)
- * gives them the same per-type resilience, and TREND_FOLLOWING sidesteps the fragile TF
- * entirely. Each type is independent: a failing/empty fetch for one type just
- * skips it (0 trades), the other type's result still renders.
- *
- * @param {Object}   opts        - same shape as runTripleTypeBacktest
- * @param {string[]} typeOrder   - subset of ["Scalping","Intraday","Swing"]
- */
-// AF-SCALP-22: TREND_FOLLOWING geometry key TRANSLATION. The FE sends the legacy knob
-// names (atrMult / riskReward — FE backtestStrategies TREND_FOLLOWING defaults
-// 1.3 / 1.92) and the BE legacy config uses atrMultiplier / riskReward, but the
-// engine's SL/TP override chain only reads slAtrMult / tpAtrMult. AF-SCALP-21
-// made the chain live inside TrendFollowingStrategy, yet post-deploy CSVs
-// (2026-07-07) still show Planned R:R exactly 2.0 on every row — nothing was
-// translating the legacy names, so the constructor defaults 1.5/3.0 kept
-// winning. Scoped to TF ONLY: riskReward also exists as DEAD config on other
-// strategies (e.g. SMC, where it must stay dead) — mapping it globally would
-// silently change their SL/TP too.
-function normalizeTfGeometryKeys(strategyKey, cfg) {
-  if (!isTFKey(strategyKey)) return cfg;
-  const out = { ...cfg };
-  if (out.slAtrMult == null) out.slAtrMult = out.atrMult ?? out.atrMultiplier;
-  if (out.tpAtrMult == null && out.slAtrMult != null) {
-    out.tpAtrMult = out.slAtrMult * (out.riskReward ?? 2);
-  }
-  return out;
-}
-
 async function runMultiTypeBacktest(opts = {}, typeOrder) {
+  assertComponentBacktest(opts);
   const { strategyKey, capital: startCapital = 1000, enableFees = true, enableSlippage = false } = opts;
   const {
-    filterDisabledTradeTypes,
     resolveNaturalRiskTypeOrder,
   } = require("../../../config/tradeTypeAvailability");
 
@@ -3827,18 +3414,11 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
   // Capital is shared across types (concurrent risk), mirroring runTripleTypeBacktest's
   // documented model: riskPerTrade is the COMBINED cap across all concurrent types.
 
-  // equally — TREND_FOLLOWING combined 0.03 → 1%/2%, MEAN_REVERSION combined 0.015 → 0.5%/1%.
-
-  const filteredTypeOrder = filterDisabledTradeTypes(strategyKey, typeOrder);
-  // Keep the full natural denominator even when a leg is intentionally
-  // shelved. Filtering here made AMT Intraday/Swing jump from 40% to 50% of
-  // the combined cap after Scalping was hidden, changing both sizing and
-  // daily-loss behavior without an explicit risk decision.
   const riskTypeOrder = resolveNaturalRiskTypeOrder(
     strategyKey,
     Array.isArray(opts.naturalTypeOrder) && opts.naturalTypeOrder.length
       ? opts.naturalTypeOrder
-      : filteredTypeOrder,
+      : typeOrder,
   );
   // Mirror backtest.js TYPE_TF (Sprint 14 ladder: Scalping 5m/1h · Intraday
   // 15m/4h · Swing 4h/1w) so ADX weekly soft-cap + HTF directional gates know
@@ -3848,37 +3428,32 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
     Intraday: "1h",
     Swing: "1w",
   };
-  const strategyTypeHtf = strategyKey === "TREND_FOLLOWING"
-    ? { Scalping: "4h", Intraday: "4h", Swing: "1w" }
-    : TYPE_TF_HTF;
-  for (const tradeType of filteredTypeOrder) {
+  for (const tradeType of typeOrder) {
 
-    // typeOverrides[leg] (atrMult/riskReward) also reach slAtrMult/tpAtrMult.
     const legOv = cfg.typeOverrides?.[tradeType] ?? {};
     const effectiveTpMode = resolveEffectiveTpMode({
       requestedTpMode,
       legTpMode: legOv.tpMode,
       strategyTpMode: cfg.tpMode,
     });
-    const typeConfig = normalizeTfGeometryKeys(strategyKey, {
+    const typeConfig = {
       ...cfg,
 
       ...legOv,
       // Explicit FE/API selection wins over the leg's strategy default.
       tpMode: effectiveTpMode,
-      higherTf: legOv.higherTf || strategyTypeHtf[tradeType] || cfg.higherTf,
+      higherTf: legOv.higherTf || TYPE_TF_HTF[tradeType] || cfg.higherTf,
       riskPerTrade: applyLegRiskShare(
         riskShareForType(tradeType, riskTypeOrder, cfg.riskPerTrade ?? 0.01, cfg.typeRiskWeights),
         legOv,
       ),
-      // AMT / AUCTION_MARKET_THEORY: Swing → utc_week session; Intraday → utc_day (volumeProfileComponent)
       tradeType,
       activeComponents: [tradeType],
       entryTf: tradeType === "Swing" ? "4h"
         : tradeType === "Intraday" ? "15m"
           : tradeType === "Scalping" ? "5m"
             : cfg.entryTf,
-    });
+    };
     const entryCandles = opts.entryCandles?.[tradeType];
     const htfCandles   = opts.htfCandles?.[tradeType];
 
@@ -4072,20 +3647,11 @@ module.exports = {
   _resolveRagStrategyFilterKeys,
   _ragScoreFromOutcomes,
   RAG_MIN_SUPPORT,
-  resolveTsCombination,
-  resolveTsLayerFlags,
   resolveMdCombination,
-  resolveBsCombination,
   resolveTradeDisplayName,
-  extractBsBrEnrichment,
-  extractTsVpEnrichment,
-  extractTsTfEnrichment,
-  extractTsMsEnrichment,
   extractMdMrEnrichment,
   extractMdSdEnrichment,
   extractMdSaEnrichment,
-  extractBsIctEnrichment,
-  extractBsLsEnrichment,
   extractAfVsaEnrichment,
   extractAfWyckoffEnrichment,
   extractStrategyMlEnrichment,

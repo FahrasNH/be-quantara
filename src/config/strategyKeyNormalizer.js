@@ -1,11 +1,8 @@
 /**
  * strategyKeyNormalizer.js — Anti-Corruption Layer (ACL) for strategy keys.
  *
- * CONVENTION (Gen2-only internal):
- *   Internal code MUST use Gen2 canonical full-word keys: SMART_MONEY_CONCEPTS,
- *   TREND_FOLLOWING, MEAN_REVERSION, BREAKOUT_RETEST, race components
- *   (WYCKOFF, MARKET_STRUCTURE, …), umbrellas (ADAPTIVE_FUSION, TREND_SURGE,
- *   MEAN_DRIFT, BREAKOUT_STORM), GROK_AI_TRADING, GROK_NEWS_TRADING.
+ * Historical component aliases retain their original identity in exports.
+ * Execution separately rejects retired strategies, including aliases.
  *
  *   Deprecated Gen2 abbrev keys (AF_SMC, TS_TF, MD_MR, BS_BR, …) and Gen1
  *   legacy keys (SAC, TF, TM, MR, BR) are accepted ONLY at ingress via
@@ -25,9 +22,9 @@
 const STRATEGY_MIGRATION_MAP = Object.freeze({
   // Umbrella → primary engine
   ADAPTIVE_FUSION: "SMART_MONEY_CONCEPTS",
-  TREND_SURGE: "TREND_FOLLOWING",
+  TS: "TREND_SURGE",
   MEAN_DRIFT: "MEAN_REVERSION",
-  BREAKOUT_STORM: "BREAKOUT_RETEST",
+  BS: "BREAKOUT_STORM",
 
   // Deprecated Gen2 abbrevs → canonical
   AF_SMC: "SMART_MONEY_CONCEPTS",
@@ -219,9 +216,9 @@ const STRATEGY_ABBREV = Object.freeze({
 /** Abbrev → engine (resolved via normalizeStrategyKey for legacy SAC/TM/MR/BR). */
 const ABBREV_TO_ENGINE = Object.freeze({
   AF: "SMART_MONEY_CONCEPTS",
-  TS: "TREND_FOLLOWING",
+  TS: "TREND_SURGE",
   MD: "MEAN_REVERSION",
-  BS: "BREAKOUT_RETEST",
+  BS: "BREAKOUT_STORM",
   GA: "GROK_AI_TRADING",
   GN: "GROK_NEWS_TRADING",
   SAC: "SMART_MONEY_CONCEPTS",
@@ -237,7 +234,25 @@ function abbrevToEngine(abbrev) {
   return mapped ? normalizeStrategyKey(mapped) : raw;
 }
 
+const RETIRED_STRATEGIES = new Set([
+  "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
+  "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
+  "BREAKOUT_TRADING", "ICT", "AMT", "VOLUME_PROFILE", "DOW_THEORY", "MS", "VP",
+  "LIQUIDITY_SQUEEZE", "LIQUIDATION_SQUEEZE_TRADING", "LS",
+]);
+
+function isRetiredStrategy(key) {
+  return RETIRED_STRATEGIES.has(normalizeStrategyKey(String(key || "").trim().toUpperCase().replace(/[ -]+/g, "_")));
+}
+
+function isPortfolioStrategy(key) {
+  const canonical = normalizeStrategyKey(String(key || "").trim().toUpperCase());
+  return canonical === "TREND_SURGE" || canonical === "BREAKOUT_STORM";
+}
+
 module.exports = {
+  isRetiredStrategy,
+  isPortfolioStrategy,
   STRATEGY_MIGRATION_MAP,
   GEN1_STRATEGY_LITERALS,
   DEPRECATED_STRATEGY_ABBREVS,

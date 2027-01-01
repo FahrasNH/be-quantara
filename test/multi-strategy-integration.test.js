@@ -57,7 +57,7 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
 
     const coord = new MultiStrategyCoordinator({
       userId: "u1", symbol: "BTCUSDT",
-      strategies: ["ADAPTIVE_FUSION", "TREND_FOLLOWING", "MEAN_REVERSION"],
+      strategies: ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION"],
       totalCapital: 90, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
 
@@ -68,7 +68,7 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
     // AF LONG → boleh
     t("AF LONG → diizinkan", engines.ADAPTIVE_FUSION.tryEnter("LONG").ok === true);
     // TM LONG (searah) → DITOLAK (race-to-confirm: max 1 posisi/simbol)
-    t("TM LONG (searah) → DITOLAK (max 1/simbol)", engines.TREND_FOLLOWING.tryEnter("LONG").ok === false);
+    t("TM LONG (searah) → DITOLAK (max 1/simbol)", engines.WYCKOFF.tryEnter("LONG").ok === false);
     // MR SHORT (berlawanan) → DITOLAK (AC-05 / max 1)
     const mr = engines.MEAN_REVERSION.tryEnter("SHORT");
     t("AC-05: MR SHORT ditolak (grup sudah LONG)", mr.ok === false);
@@ -106,13 +106,13 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
     const { factory, engines } = makeReservingEngineFactory(ac);
     const coord = new MultiStrategyCoordinator({
       userId: "u3", symbol: "ETHUSDT",
-      strategies: ["ADAPTIVE_FUSION", "TREND_FOLLOWING"], totalCapital: 40,
+      strategies: ["ADAPTIVE_FUSION", "WYCKOFF"], totalCapital: 40,
       engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
     await coord.start();
     t("AF SHORT → boleh", engines.ADAPTIVE_FUSION.tryEnter("SHORT").ok === true);
-    t("TM SHORT → DITOLAK (sudah ada posisi AF)", engines.TREND_FOLLOWING.tryEnter("SHORT").ok === false);
-    t("canEnter: 1 open → entry ke-2 ditolak", (await coord.canEnter("TREND_FOLLOWING", "SHORT")).allowed === false);
+    t("TM SHORT → DITOLAK (sudah ada posisi AF)", engines.WYCKOFF.tryEnter("SHORT").ok === false);
+    t("canEnter: 1 open → entry ke-2 ditolak", (await coord.canEnter("WYCKOFF", "SHORT")).allowed === false);
     await coord.stop();
   }
 

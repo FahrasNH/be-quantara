@@ -78,6 +78,7 @@ class MultiStrategyCoordinator extends EventEmitter {
     const list = resolveDryRunStrategies(
       (Array.isArray(strategies) ? strategies : []).filter(Boolean),
       effectiveDryRun,
+      symbol,
     );
     if (list.length === 0) {
       throw new Error("MultiStrategyCoordinator: minimal satu strategi diperlukan");
@@ -348,6 +349,10 @@ class MultiStrategyCoordinator extends EventEmitter {
 
     this.emit("status", this.getState());
 
+    } catch (error) {
+      // A failed restore must not leave earlier engines polling in the background.
+      await this.stop();
+      throw error;
     } finally {
       this.starting = false;
     }

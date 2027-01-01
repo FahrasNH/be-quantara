@@ -1,5 +1,32 @@
 # Quantara — Automated Trading Bot
 
+## Dry-run BTCUSDT
+
+Di dashboard staging pilih **Dry Run**, tambahkan **BTCUSDT**, lalu tekan
+**Start**. Secara default, enam strategi Adaptive Fusion dan Mean Drift
+berbagi satu slot posisi dengan dua portofolio berikut.
+
+| Strategi | Profil | Candle eksekusi |
+| --- | --- | --- |
+| Trend Surge | P4-55 | 5 menit |
+| Breakout Storm | BS-R3-A | 1 jam |
+
+Untuk menguji satu profil dengan seluruh modal simulasi, pilih **Dry-run strategy**
+saat menambah bot BTCUSDT. Untuk akses melalui API, gunakan endpoint
+terautentikasi `POST /api/v1/bots/BTCUSDT/start` saat bot berhenti.
+Contoh untuk Trend Surge dengan modal simulasi 1.000 USDT
+
+```json
+{"dryRun": true, "capital": 1000, "strategyKey": "TREND_SURGE"}
+```
+
+Gunakan `BREAKOUT_STORM` untuk profil BS-R3-A. Kedua portofolio hanya
+mendukung BTCUSDT dalam dry-run dan backtest. Pair lain tetap memakai
+enam strategi yang tersisa. Bot menunggu candle yang selesai setelah
+startup. Posisi yang masih terbuka dilanjutkan saat bot dijalankan kembali.
+Riwayat transaksi lama tetap tersimpan. Detail ada di [ARCHITECTURE.md](ARCHITECTURE.md).
+
+
 Bot trading otomatis berbasis **EMA Crossover + RSI Filter + ATR Stop Loss**.
 Mendukung **Bitget** (USDT-M Futures) dan **OKX** (Perpetual Swap, termasuk Demo Trading).
 

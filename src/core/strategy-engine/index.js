@@ -12,22 +12,16 @@ const UmbrellaStrategy = require("./base/UmbrellaStrategy");
 const SmartMoneyConceptsStrategy = require("./implementations/SmartMoneyConceptsStrategy");
 const WyckoffStrategy            = require("./implementations/WyckoffStrategy");
 const VsaStrategy                = require("./implementations/VsaStrategy");
-const TrendFollowingStrategy     = require("./implementations/TrendFollowingStrategy");
-const MarketStructureStrategy    = require("./implementations/MarketStructureStrategy");
-const VolumeProfileStrategy      = require("./implementations/VolumeProfileStrategy");
 const MeanReversionStrategy      = require("./implementations/MeanReversionStrategy");
 const SupplyDemandStrategy       = require("./implementations/SupplyDemandStrategy");
 const StatisticalArbitrageStrategy = require("./implementations/StatisticalArbitrageStrategy");
-const BreakoutTradingStrategy    = require("./implementations/BreakoutTradingStrategy");
-const IctStyleStrategy           = require("./implementations/IctStyleStrategy");
-const LiquidationSqueezeStrategy = require("./implementations/LiquidationSqueezeStrategy");
 const GrokAiTradingStrategy      = require("./implementations/GrokAiTradingStrategy");
 
 // Umbrella wrappers
 const AdaptiveFusionUmbrella = require("./umbrellas/AdaptiveFusionUmbrella");
-const TrendSurgeUmbrella     = require("./umbrellas/TrendSurgeUmbrella");
+const TrendSurgeStrategy     = require("./implementations/TrendSurgeStrategy");
 const MeanDriftUmbrella      = require("./umbrellas/MeanDriftUmbrella");
-const BreakoutStormUmbrella  = require("./umbrellas/BreakoutStormUmbrella");
+const BreakoutStormStrategy  = require("./implementations/BreakoutStormStrategy");
 
 // Registry
 const { StrategyRegistry, strategyRegistry } = require("./StrategyRegistry");
@@ -41,22 +35,16 @@ module.exports = {
   SmartMoneyConceptsStrategy,
   WyckoffStrategy,
   VsaStrategy,
-  TrendFollowingStrategy,
-  MarketStructureStrategy,
-  VolumeProfileStrategy,
   MeanReversionStrategy,
   SupplyDemandStrategy,
   StatisticalArbitrageStrategy,
-  BreakoutTradingStrategy,
-  IctStyleStrategy,
-  LiquidationSqueezeStrategy,
   GrokAiTradingStrategy,
 
   // Umbrella wrappers
   AdaptiveFusionUmbrella,
-  TrendSurgeUmbrella,
+  TrendSurgeStrategy,
   MeanDriftUmbrella,
-  BreakoutStormUmbrella,
+  BreakoutStormStrategy,
 
   // Registry
   StrategyRegistry,

@@ -51,9 +51,7 @@ const LEGACY_KEY_MAP = {
   AMT: "AUCTION_MARKET_THEORY",
   BREAKOUT: "BREAKOUT_RETEST",
   ADAPTIVE_FUSION: "SMART_MONEY_CONCEPTS",
-  TREND_SURGE: "TREND_FOLLOWING",
   MEAN_DRIFT: "MEAN_REVERSION",
-  BREAKOUT_STORM: "BREAKOUT_RETEST",
 };
 
 function titleCaseSnake(raw) {
@@ -465,6 +463,8 @@ function resolveEntryReasons(strategyKey, meta) {
       return formatWyckoffReasons(meta);
     case "VOLUME_SPREAD_ANALYSIS":
       return formatVsaReasons(meta);
+    case "TREND_SURGE":
+      return "Trend Surge · P4-55";
     case "TREND_FOLLOWING":
       return formatTrendFollowingReasons(meta);
     case "MARKET_STRUCTURE":
@@ -477,6 +477,8 @@ function resolveEntryReasons(strategyKey, meta) {
       return formatSupplyDemandReasons(meta);
     case "STATISTICAL_ARBITRAGE":
       return formatStatisticalArbitrageReasons(meta);
+    case "BREAKOUT_STORM":
+      return "Breakout Storm · BS-R3-A";
     case "BREAKOUT_RETEST":
       return formatBreakoutReasons(meta);
     case "ICT_STYLE_TRADING":

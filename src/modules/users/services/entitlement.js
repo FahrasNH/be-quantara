@@ -9,14 +9,15 @@ const { canUseStrategy, getTierConfig, migrateLegacyTier } = require("../../../c
 // Sumber kebenaran strategi yang belum boleh live (single source of truth).
 const { DRY_RUN_ONLY_STRATEGIES } = require("../../../shared/middleware/strategyGuard");
 const {
-  isBsBrHaltedKey,
+  normalizeStrategyKey,
   getComponentPoolUpToTier,
   getAllDryRunComponentPool,
 } = require("../../../config/strategies");
+const { isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
 const { DRY_RUN_COMPONENT_STRATEGIES } = require("../../../config/dryRunNewsStrategy");
 
 /**
- * Dry-run defaults to the complete 12-component observation pool. Set this
+ * Dry-run defaults to the complete technical observation pool. Set this
  * explicitly to false only when a tier-limited dry-run is needed for testing.
  */
 const DRY_RUN_ALL_STRATEGIES = process.env.DRY_RUN_ALL_STRATEGIES !== "false";
@@ -26,14 +27,13 @@ const prisma = require("../../../infrastructure/db/prismaClient");
 
 /**
  * Apakah strategi sudah siap untuk LIVE trading (bukan dry-run-only)?
- * Pure function — mengacu ke DRY_RUN_ONLY_STRATEGIES (mis. BREAKOUT_RETEST).
+ * Pure function — mengacu ke DRY_RUN_ONLY_STRATEGIES (mis. BREAKOUT_STORM).
  * @param {string} strategyKey
  * @returns {boolean}
  */
 function isStrategyLiveReady(strategyKey) {
-  if (isBsBrHaltedKey(strategyKey)) return false;
-  return !DRY_RUN_ONLY_STRATEGIES.has(strategyKey)
-    && !DRY_RUN_ONLY_STRATEGIES.has(String(strategyKey || "").toUpperCase());
+  const key = normalizeStrategyKey(String(strategyKey || "").toUpperCase());
+  return !isRetiredStrategy(key) && !DRY_RUN_ONLY_STRATEGIES.has(key);
 }
 
 /**
@@ -46,20 +46,16 @@ function isStrategyLiveReady(strategyKey) {
 function filterStrategiesByMode(strategies, mode) {
   const list = Array.isArray(strategies) ? strategies : [];
   if (mode === "live") {
-    return list.filter((s) => !isBsBrHaltedKey(s)).filter(isStrategyLiveReady);
+    return list.filter(isStrategyLiveReady);
   }
-  // Dry-run is the technical observation mode. Always return the complete
-  // component pool by default, including halted BREAKOUT_RETEST for paper-only
-  // validation. A caller can opt into the old tier-limited pool explicitly via
-  // DRY_RUN_ALL_STRATEGIES=false.
   return DRY_RUN_ALL_STRATEGIES
     ? DRY_RUN_COMPONENT_STRATEGIES.slice()
-    : list.slice();
+    : list.filter(k => DRY_RUN_COMPONENT_STRATEGIES.includes(k));
 }
 
 /**
  * Resolve which strategy keys to spawn for auto multi-strategy execution.
- * Live: umbrella keys from tierConfig (1–4). Dry-run: the 12 component
+ * Live: umbrella keys from tierConfig (1–4). Dry-run: the component
  * strategies used for staging observation (or a tier-limited pool when
  * DRY_RUN_ALL_STRATEGIES=false).
  *
@@ -69,7 +65,7 @@ function filterStrategiesByMode(strategies, mode) {
  */
 function resolveExecutionStrategies(tier, mode) {
   if (mode === "live") {
-    return getTierConfig(tier)?.strategies ?? [];
+    return filterStrategiesByMode(getTierConfig(tier)?.strategies, mode);
   }
   return DRY_RUN_ALL_STRATEGIES
     ? getAllDryRunComponentPool()
@@ -243,7 +239,7 @@ async function getGrokConfirmEntitlement(userId) {
  * Daftar strategi yang HARUS dijalankan otomatis untuk user (dari tier-nya).
  * Inti fitur "Auto Multi-Strategy Execution per Coin": user tidak memilih strategi;
  * semua strategi tier dijalankan serentak. Dalam mode "live", strategi yang masih
- * dry-run-only (mis. BREAKOUT_RETEST) di-exclude agar tidak live trade (AC-07).
+ * dry-run-only (mis. BREAKOUT_STORM) di-exclude agar tidak live trade (AC-07).
  *
  * @param {string} userId
  * @param {("dry"|"live")} [mode="dry"]

@@ -27,15 +27,9 @@ const OUT_PREFIX = {
   "smart-money-concepts": "smc",
   wyckoff: "wyckoff",
   "volume-spread-analysis": "vsa",
-  "trend-following": "tf",
-  "market-structure": "ms",
-  "auction-market-theory": "amt",
   "mean-reversion": "mr",
   "supply-and-demand": "snd",
   "statistical-arbitrage": "sa",
-  "breakout-retest": "br",
-  "ict-style-trading": "ict",
-  "liquidation-squeeze": "ls",
 };
 
 const MIN_PASSES_PER_SYMBOL = 3;

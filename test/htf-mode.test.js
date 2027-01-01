@@ -12,26 +12,22 @@ const {
 } = require("../src/config/htfMode");
 
 describe("htfMode SSOT", () => {
-  it("maps all 12 live strategies", () => {
-    assert.equal(getHtfMode("TREND_FOLLOWING"), HTF_MODE.REQUIRED_ALIGN);
-    assert.equal(getHtfMode("MARKET_STRUCTURE"), HTF_MODE.REQUIRED_ALIGN);
+  it("maps all 8 active strategies", () => {
+    assert.equal(getHtfMode("TREND_SURGE"), HTF_MODE.REQUIRED_ALIGN);
     assert.equal(getHtfMode("WYCKOFF"), HTF_MODE.SOFT_BIAS);
     assert.equal(getHtfMode("SUPPLY_AND_DEMAND"), HTF_MODE.SOFT_BIAS);
     assert.equal(getHtfMode("SMART_MONEY_CONCEPTS"), HTF_MODE.CONTEXT_ONLY);
-    assert.equal(getHtfMode("ICT_STYLE_TRADING"), HTF_MODE.CONTEXT_ONLY);
-    assert.equal(getHtfMode("BREAKOUT_RETEST"), HTF_MODE.CONTEXT_ONLY);
-    assert.equal(getHtfMode("LIQUIDATION_SQUEEZE"), HTF_MODE.CONTEXT_ONLY);
-    assert.equal(getHtfMode("AUCTION_MARKET_THEORY"), HTF_MODE.CONTEXT_ONLY);
+    assert.equal(getHtfMode("BREAKOUT_STORM"), HTF_MODE.CONTEXT_ONLY);
     assert.equal(getHtfMode("VOLUME_SPREAD_ANALYSIS"), HTF_MODE.CONTEXT_ONLY);
     assert.equal(getHtfMode("MEAN_REVERSION"), HTF_MODE.REGIME_GATE);
     assert.equal(getHtfMode("STATISTICAL_ARBITRAGE"), HTF_MODE.REGIME_GATE);
   });
 
   it("REQUIRED_ALIGN only triggers engine directional block", () => {
-    assert.equal(requiresHtfDirectionalBlock("TREND_FOLLOWING"), true);
+    assert.equal(requiresHtfDirectionalBlock("TREND_SURGE"), true);
     assert.equal(requiresHtfDirectionalBlock("SMART_MONEY_CONCEPTS"), false);
-    assert.equal(shouldBlockHtfDirectional("BREAKOUT_RETEST", "LONG", "BEARISH"), false);
-    assert.equal(shouldBlockHtfDirectional("TREND_FOLLOWING", "LONG", "BEARISH"), true);
+    assert.equal(shouldBlockHtfDirectional("BREAKOUT_STORM", "LONG", "BEARISH"), false);
+    assert.equal(shouldBlockHtfDirectional("TREND_SURGE", "LONG", "BEARISH"), true);
   });
 
   it("SOFT_BIAS penalty subtracts 15 pts on 0–1 confidence", () => {

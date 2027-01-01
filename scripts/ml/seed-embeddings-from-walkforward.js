@@ -8,17 +8,15 @@
  * (or were rsync'd to the VPS).
  *
  * Usage:
- *   node scripts/ml/seed-embeddings-from-walkforward.js --all-live  # all 12 LIVE strategies
+ *   node scripts/ml/seed-embeddings-from-walkforward.js --all-live  # the six AF and MD components
  *   node scripts/ml/seed-embeddings-from-walkforward.js --af-all      # SMC + Wyckoff + VSA
- *   node scripts/ml/seed-embeddings-from-walkforward.js --ts-all      # TF + MS + AMT
  *   node scripts/ml/seed-embeddings-from-walkforward.js --md-all      # MR + SND + SA
- *   node scripts/ml/seed-embeddings-from-walkforward.js --bs-all      # BR + ICT + LS
- *   node scripts/ml/seed-embeddings-from-walkforward.js --tf-all
- *   node scripts/ml/seed-embeddings-from-walkforward.js --dir=tmp/tf-scalping-walkforward
+ *   node scripts/ml/seed-embeddings-from-walkforward.js --smc-all
+ *   node scripts/ml/seed-embeddings-from-walkforward.js --dir=tmp/smc-scalping-walkforward
  *   node scripts/ml/seed-embeddings-from-walkforward.js \
- *     --dir=tmp/tf-scalping-walkforward --dir=tmp/tf-intraday-walkforward \
- *     --strategy=TREND_FOLLOWING --min=50
- *   node scripts/ml/seed-embeddings-from-walkforward.js --tf-all --dry-run
+ *     --dir=tmp/smc-scalping-walkforward --dir=tmp/smc-intraday-walkforward \
+ *     --strategy=SMART_MONEY_CONCEPTS --min=50
+ *   node scripts/ml/seed-embeddings-from-walkforward.js --smc-all --dry-run
  *
  * npm: ml:seed-embeddings-walkforward
  */
@@ -36,7 +34,7 @@ const {
   presetToDirs,
   collectDirsFromArgv,
 } = require("./walkforward-dir-presets.js");
-const { normalizeStrategyKey } = require("../../src/config/strategyKeyNormalizer");
+const { normalizeStrategyKey, isRetiredStrategy } = require("../../src/config/strategyKeyNormalizer");
 const { STRATEGY_PREFIX } = require("./walkforward-dir-presets.js");
 const { preflightRagDatabase } = require("./rag-db-helpers");
 
@@ -76,15 +74,9 @@ function parseArgs() {
     smc: "SMART_MONEY_CONCEPTS",
     wyckoff: "WYCKOFF",
     vsa: "VOLUME_SPREAD_ANALYSIS",
-    tf: "TREND_FOLLOWING",
-    ms: "MARKET_STRUCTURE",
-    amt: "AUCTION_MARKET_THEORY",
     mr: "MEAN_REVERSION",
     snd: "SUPPLY_AND_DEMAND",
     sa: "STATISTICAL_ARBITRAGE",
-    br: "BREAKOUT_RETEST",
-    ict: "ICT_STYLE_TRADING",
-    ls: "LIQUIDATION_SQUEEZE",
   };
 
   if (out.preset) {
@@ -96,14 +88,11 @@ function parseArgs() {
     out.dirs = relDirs.map((d) => path.join(REPO_ROOT, d));
     if (!out.strategy && SINGLE_STRATEGY_PRESETS[out.preset]) {
       out.strategy = SINGLE_STRATEGY_PRESETS[out.preset];
-    } else if (!out.strategy && ["af", "ts", "md", "bs", "all-live"].includes(out.preset)) {
+    } else if (!out.strategy && ["af", "md", "all-live"].includes(out.preset)) {
       out.strategy = null;
     }
   } else if (out.dirs.length === 0) {
     out.dirs = collectDirsFromArgv(argv).map((d) => path.join(REPO_ROOT, d));
-    if (out.dirs.length === 1 && out.dirs[0].includes("tf-scalping")) {
-      out.strategy = out.strategy || "TREND_FOLLOWING";
-    }
   }
   return out;
 }
@@ -147,7 +136,7 @@ function num(v, fallback = null) {
 function csvRowToEntryContext(row, csvPath) {
   const pathKey = inferStrategyKeyFromCsvPath(csvPath);
   const strategyKey = normalizeStrategyKey(
-    String(row.Strategy || pathKey || "TREND_FOLLOWING").toUpperCase(),
+    String(row.Strategy || pathKey || "").toUpperCase(),
   );
   const entryPrice = num(row["Entry Price"], 1);
   const side = String(row.Side || "LONG").toUpperCase();
@@ -286,8 +275,9 @@ async function main() {
       try {
         const entryContext = csvRowToEntryContext(row, csvPath);
         const pathKey = inferStrategyKeyFromCsvPath(csvPath);
-        const rawKey = strategy || entryContext.strategyKey || row.Strategy || pathKey || "TREND_FOLLOWING";
+        const rawKey = strategy || entryContext.strategyKey || row.Strategy || pathKey || "";
         const strategyKey = normalizeStrategyKey(String(rawKey).toUpperCase());
+        if (!strategyKey || isRetiredStrategy(strategyKey)) continue;
         const symbol = row.Symbol || "BTCUSDT";
         const side = String(row.Side || "LONG").toUpperCase();
         const entryPrice = num(row["Entry Price"], 1);

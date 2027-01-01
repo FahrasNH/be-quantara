@@ -170,22 +170,16 @@ scripts/walkforward/
     └── … (e.g. scalping-research.js, transition-research.py)
 ```
 
-## Implemented (12 strategies × 3 types)
+## Implemented (6 strategies × 3 types)
 
 | Strategy | Scalping | Intraday | Swing |
 |----------|----------|----------|-------|
 | Smart Money Concepts | ✅ custom (8w BTC + research) | ✅ custom (5×5) | ✅ custom (5×5) |
 | Wyckoff | ✅ generic | ✅ generic | ✅ generic |
 | Volume Spread Analysis | ✅ generic | ✅ custom (3w GO/NO-GO) | ✅ generic |
-| Trend Following | ✅ generic | ✅ generic | ✅ generic |
-| Market Structure | ✅ generic | ✅ generic | ✅ generic |
-| Auction Market Theory | ✅ generic | ✅ generic | ✅ generic |
 | Mean Reversion | ✅ generic | ✅ generic | ✅ generic |
 | Supply and Demand | ✅ generic | ✅ generic | ✅ generic |
 | Statistical Arbitrage | ✅ generic | ✅ generic | ✅ custom (5×5) |
-| Breakout Retest | ✅ generic | ✅ generic | ✅ generic |
-| ICT Style Trading | ✅ generic | ✅ generic | ✅ generic |
-| Liquidation Squeeze | ✅ generic | ✅ generic | ✅ generic |
 
 **Generic** = `lib/runWalkforwardMain.js` via entry scripts under each slug.  
 Scalping default: 8 windows × BTCUSDT. Intraday/Swing default: 5×5 symbols.

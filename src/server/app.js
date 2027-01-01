@@ -15,7 +15,7 @@ const AdaptiveStrategyEngine = require("../application/AdaptiveStrategyEngine");
 const MultiStrategyCoordinator = require("../application/MultiStrategyCoordinator");
 const AccountCoordinator = require("#modules/trading/domain/AccountCoordinator.js");
 const { getStrategy } = require("#config/strategyDefaults.js");
-const { ingressNormalizeStrategyKey } = require("#config/strategyKeyNormalizer.js");
+const { ingressNormalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("#config/strategyKeyNormalizer.js");
 const {
   resolveDryRunStrategies,
 } = require("../config/dryRunNewsStrategy");
@@ -397,13 +397,11 @@ async function createMultiStrategyInstance(userId, symbol, opts = {}) {
   }
 
   const accountCoordinator = getCoordinator(userId);
-  const effectiveStrategies = resolveDryRunStrategies(opts.strategies, opts.dryRun);
+  const effectiveStrategies = resolveDryRunStrategies(opts.strategies, opts.dryRun, symbol);
 
   // Klasifikasi tier pair → ambil override SL & ukuran posisi (lihat engineConfig).
 
-  // → bump tier dinamis. Tanpa metrics → klasifikasi tier dasar (backward-compatible).
-
-  // multi-strategy agar kedua entry point live konsisten.
+  // Use the same classification as single-strategy startup.
   const _pairClass = pairClassifier.applyConfidenceGate(
     pairClassifier.classify(symbol, opts.pairMetrics || null)
   );
@@ -416,7 +414,7 @@ async function createMultiStrategyInstance(userId, symbol, opts = {}) {
     positionSizeAdjustment: _pairClass.paramOverrides.positionSizeAdjustment,
   };
 
-  // filter, SL komponen-C VOLATILE) di tiap AdaptiveStrategyEngine.
+  // Apply the pair tier to each component engine.
   const _tierOverrides = { tier: _pairClass.tier, ..._pairClass.paramOverrides };
 
   // SATU ccxt client dipakai bersama oleh ke-4 engine pada koin/akun ini. TANPA ini,
@@ -452,7 +450,7 @@ async function createMultiStrategyInstance(userId, symbol, opts = {}) {
     });
     // Ganti client per-engine (baru dibuat, market BELUM dimuat = nyaris gratis)
     // dengan client bersama → cache market dimuat SEKALI per koin, bukan 4×.
-    eng.client = sharedExchangeClient;
+    if (!eng.portfolio) eng.client = sharedExchangeClient;
     return eng;
   };
 
@@ -727,7 +725,7 @@ BotEngine.prototype.emit = function (event, ...args) {
     // koordinator (modal/PnL/posisi gabungan 4 strategi), bukan state parsial 1
     // engine. Tanpa ini, status teragregasi hanya muncul saat poll 60s → kartu FE
     // tampak "tidak update" walau bot ticking tiap 30s–5m.
-    const coord = this.config?.groupCoordinator;
+    const coord = this.groupCoordinator || this.config?.groupCoordinator;
     const statusData = (coord && typeof coord.getState === "function")
       ? coord.getState()
       : args[0];
@@ -833,7 +831,8 @@ async function _resumeOneBotAttempt(bot, prisma) {
   const legacyMonitorOnly = !isAllowedSymbol(bot.symbol);
 
   const connectedExchange = await getConnectedExchange(bot.userId);
-  const creds = await getExchangeCredentials(bot.userId, connectedExchange || "bitget");
+  const publicPortfolio = bot.dryRun && !bot.strategyGroup?.length && isPortfolioStrategy(bot.strategyKey);
+  const creds = publicPortfolio ? null : await getExchangeCredentials(bot.userId, connectedExchange || "bitget");
   const apiKey     = creds?.apiKey;
   const apiSecret  = creds?.apiSecret;
   const passphrase = creds?.apiPassphrase;
@@ -853,44 +852,24 @@ async function _resumeOneBotAttempt(bot, prisma) {
   }
 
   let strategies = null;
-
-  if (MULTI_STRATEGY_ENABLED) {
-    try {
-      const mode = bot.dryRun ? "dry" : "live";
-      const tierStrategies = await getTierStrategies(bot.userId, mode);
-      const dbStrategies = Array.isArray(bot.strategyGroup) && bot.strategyGroup.length > 0
-        ? bot.strategyGroup
-        : [];
-      strategies = tierStrategies.length >= dbStrategies.length
-        ? tierStrategies
-        : dbStrategies;
-      if (JSON.stringify(strategies) !== JSON.stringify(dbStrategies)) {
-        await prisma.bot.update({
-          where: { id: bot.id },
-          data: { strategyGroup: strategies, strategyKey: strategies[0] },
-        }).catch(() => {});
-      }
-    } catch (_) {
-      strategies = Array.isArray(bot.strategyGroup) && bot.strategyGroup.length > 0
-        ? bot.strategyGroup
-        : null;
-    }
+  const single = !bot.strategyGroup?.length;
+  const savedPortfolio = single && isPortfolioStrategy(bot.strategyKey);
+  // Never reinterpret a retired single bot as another strategy or arm a
+  // paper portfolio with live credentials during recovery.
+  if (single && (isRetiredStrategy(bot.strategyKey) || (savedPortfolio && !bot.dryRun))) {
+    await prisma.bot.update({ where: { id: bot.id }, data: { running: false, stoppedAt: new Date() } });
+    return { ok: true, action: "stopped-unavailable-strategy" };
   }
-
-  // Existing paper bots may have been created during the Grok-only policy.
-  // Normalize them on resume back to the dry-run component observation pool.
-  if (bot.dryRun) {
-    const dryRunStrategies = await getTierStrategies(bot.userId, "dry").catch(() => []);
-    if (dryRunStrategies.length > 0) strategies = dryRunStrategies;
-    const needsMigration = JSON.stringify(bot.strategyGroup || []) !== JSON.stringify(strategies || [])
-      || bot.strategyKey !== strategies?.[0];
-    if (needsMigration && strategies?.length > 0) {
+  if (MULTI_STRATEGY_ENABLED && !savedPortfolio) {
+    const mode = bot.dryRun ? "dry" : "live";
+    const allowed = await getTierStrategies(bot.userId, mode);
+    strategies = resolveDryRunStrategies(allowed, bot.dryRun, bot.symbol);
+    if (!strategies.length) throw new Error("Tidak ada strategi yang tersedia untuk bot.");
+    if (JSON.stringify(bot.strategyGroup) !== JSON.stringify(strategies) || bot.strategyKey !== strategies[0]) {
       await prisma.bot.update({
         where: { id: bot.id },
-        data: { strategyGroup: strategies, strategyKey: strategies[0] },
-      }).catch(() => {});
-      bot.strategyKey = strategies[0];
-      bot.strategyGroup = strategies;
+        data: { strategyGroup: strategies, strategyKey: strategies[0], capitalPerStrategy: bot.capital / strategies.length },
+      });
     }
   }
 
@@ -948,7 +927,7 @@ async function _resumeOneBotAttempt(bot, prisma) {
         capital:     bot.capital,
         strategyKey: ingressNormalizeStrategyKey(bot.strategyKey, {
           source: "app.startup-resume",
-          mode: "live",
+          mode: bot.dryRun ? "dry" : "live",
         }),
         dryRun:      bot.dryRun,
         tpMode:      bot.tpMode ?? "full",

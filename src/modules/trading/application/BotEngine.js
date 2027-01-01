@@ -9,8 +9,7 @@ const { createExchangeClient, getExchangeInfo } = require("../../../infrastructu
 const { fetchCandlesWithCache, LTF_CACHE_TTL, HTF_CACHE_TTL } = require("../../../infrastructure/exchange/candleFetch");
 const { isRateLimitError } = require("../../../infrastructure/exchange/exchangeRateGate");
 const cfg = require("../../../config/env");
-const { calcIndicators, detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, getAdaptiveFusionMeta, getBreakoutRetestMeta, getBreakoutRetestInstance, getTrendFollowingInstance, calcEMA, calcRSI, calcATR, calcSMA, calcADX, calcDonchian } = require("../../../core/analytics-engine/indicators");
-const { buildTrendFollowingMtfContext } = require("../../../core/strategy-engine/ts/trendFollowingMtf");
+const { calcIndicators, detectSignal, detectHTFTrend, calcPositionSize, detectSidewaysBreakout, getAdaptiveFusionMeta, calcEMA, calcRSI, calcATR, calcSMA, calcADX } = require("../../../core/analytics-engine/indicators");
 // ── Quantara Patch v1.0 ─────────────────────────────────────────────────────
 const { isDuplicate } = require("../../../core/signal-engine/signalIdempotency");
 const { meanReversionRegimeFilter } = require("../../../core/signal-engine/htfRegimeFilter");
@@ -60,8 +59,7 @@ const {
   resolveAtrLegOverride,
   evaluateFeeEdgeGate,
 } = require("../../../core/risk-engine/entryRiskGates");
-const { applyBsBrSnapshotFields } = require("../../../shared/csv/strategyMlEnrichment");
-const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+const { normalizeStrategyKey, isPortfolioStrategy } = require("../../../config/strategyKeyNormalizer");
 const {
   DRY_RUN_NEWS_STRATEGY_KEY,
   isDryRunMode,
@@ -78,10 +76,8 @@ const LEGACY_PDF_SIDEWAYS_SIGNAL_TYPES = new Set([
 /** Non-legacy detectors — skip TF-style EMA+RSI no-entry diagnostics. */
 const MODERN_SIGNAL_TYPES = new Set([
   "MEAN_REVERSION",
-  "BREAKOUT_RETEST",
   "SMART_MONEY_CONCEPTS",
   "ADAPTIVE_FUSION",
-  "TREND_FOLLOWING",
   "GROK_NEWS_TRADING",
 ]);
 
@@ -128,6 +124,7 @@ class BotEngine extends EventEmitter {
     const requestedStrategyKey = resolveRuntimeStrategyKey(
       configOverrides.strategyKey || configOverrides.strategy,
       runtimeDryRun,
+      configOverrides.symbol,
     );
     // Strategi dari DB (configOverrides.strategyKey/strategy); getStrategy fallback ke SMART_MONEY_CONCEPTS
     const strat = getStrategy(requestedStrategyKey);
@@ -289,7 +286,7 @@ class BotEngine extends EventEmitter {
       // "partial" → partial close +1R/+2R + SL geser ke +0.3R/+1R, sisa dibiarkan
       //             lari ke TP penuh (~2.5–2.85R). Membiarkan winner lari sambil
       //             mengunci sebagian profit → ekspektasi net-of-fee membaik di
-      //             strategi tren (TREND_FOLLOWING). Knob per-strategi via strat.tpMode.
+      //             strategi lain. Knob per-strategi via strat.tpMode.
       tpMode: strat.tpMode || "full",
 
       // ── SL+ (Trailing Partial Take Profit) — hanya aktif bila tpMode:"partial" ──
@@ -303,9 +300,7 @@ class BotEngine extends EventEmitter {
       afEnabledComponents: strat.afEnabledComponents || null,
       afCombinationMode: strat.afCombinationMode,
       afUseThreeComponentVoting: strat.afUseThreeComponentVoting,
-      tsCombinationMode: strat.tsCombinationMode,
       mdCombinationMode: strat.mdCombinationMode,
-      bsCombinationMode: strat.bsCombinationMode,
 
       // Full strategy SSOT knobs (smc*, typeOverrides, race flags, …)
       ...stratKnobs,
@@ -335,10 +330,6 @@ class BotEngine extends EventEmitter {
       capital:       0,
       startCapital:  0,
       lastSignal:    null,
-      // Trend Following retest state. A signal is held until a later closed
-      // candle touches the causal pullback level; it is never chased on the
-      // breakout close.
-      tfPendingOrder: null,
       checkCount:    0,
       errors:        0,
       lastTick:      null,
@@ -372,7 +363,15 @@ class BotEngine extends EventEmitter {
     this.logs      = [];   // circular buffer max 1000 (WS streaming)
     this.sessionId = null; // DB session ID saat ini
     // Buat exchange client dengan key yang sudah di-resolve (DB > env)
-    this.client    = createExchangeClient(exchangeType, {
+    if (isPortfolioStrategy(runtimeStrategyKey)) {
+      const { PaperPortfolio } = require("./PaperPortfolio");
+      Object.assign(this.config, {
+        ...strat, dryRun: true, _hasCredentials: false, checkInterval: 60_000,
+        grokConfirmEnabled: false, tpMode: "full",
+      });
+      this.portfolio = new PaperPortfolio(this);
+    }
+    this.client = this.portfolio ? null : createExchangeClient(exchangeType, {
       apiKey: resolvedApiKey,
       apiSecret: resolvedApiSecret,
       apiPassphrase: resolvedPassphrase,
@@ -639,13 +638,7 @@ class BotEngine extends EventEmitter {
       closedTrades:   this.state.trades.length,
       openTradeCount: this.state.openPositions.length,
       lastSignal:     this.state.lastSignal,
-      tfPendingOrder:  this.state.tfPendingOrder
-        ? {
-            side: this.state.tfPendingOrder.side,
-            limit: this.state.tfPendingOrder.limit,
-            expiresAt: this.state.tfPendingOrder.expiresAt,
-          }
-        : null,
+      pendingOrder:   this.state.pendingOrder ?? null,
       checkCount:    this.state.checkCount,
       errors:        this.state.errors,
       lastTick:      this.state.lastTick,
@@ -739,12 +732,11 @@ class BotEngine extends EventEmitter {
     this.state.trades        = [];
     this.state.openPositions = [];
     this.state.lastSignal    = null;
-    this.state.tfPendingOrder = null;
     this.state.checkCount    = 0;
     this.state.errors        = 0;
 
     try {
-    const banner = await this._startup();
+    const banner = this.portfolio ? await this.portfolio.start() : await this._startup();
     // stop() dipanggil selama _startup() (mis. Stop All saat warm-up) → batalkan
     // sebelum membuka sesi & menandai running, agar tidak ada engine zombie.
     if (this._stopRequested) {
@@ -767,23 +759,9 @@ class BotEngine extends EventEmitter {
     // ── Restore posisi terbuka dari SEMUA sesi lama (lintas sesi) ─────────
     // Cari trades dengan close_time IS NULL untuk symbol ini di semua sesi
     try {
-      let orphans = await db.getOpenTradesBySymbol(this.config.symbol, this.config.userId ?? null);
-      // Multi-Strategy per Coin: bila engine ini bagian dari grup (N strategi pada
-      // satu koin), batasi restore HANYA pada trade strategi ini — agar tiap engine
-      // tidak meng-klaim posisi milik strategi lain pada simbol yang sama.
-      // Legacy single-engine (tanpa groupKey) tetap memulihkan semua posisi simbol.
-      if (this.config.groupKey && this.config.strategyKey) {
-        orphans = orphans.filter((row) => {
-          let stratOfTrade = null;
-          try { stratOfTrade = row.indicators ? JSON.parse(row.indicators)?.strategy : null; } catch { /* ignore */ }
-          // Engine grup non-leader: hanya klaim trade dengan atribusi strategi yang cocok.
-          // Engine grup LEADER (isGroupLeader=true): juga klaim legacy trades tanpa
-          // atribusi strategi — agar posisi yang dibuka sebelum multi-strategy di-deploy
-          // tetap bisa dipantau SL/TP dan ditutup dengan benar (tidak stuck selamanya).
-          if (stratOfTrade === null) return !!this.config.isGroupLeader;
-          return stratOfTrade === this.config.strategyKey;
-        });
-      }
+      const orphans = this.portfolio ? [] : this._filterOrphanTradesForThisEngine(
+        await db.getOpenTradesBySymbol(this.config.symbol, this.config.userId ?? null),
+      );
       if (orphans.length > 0) {
         this._log("info", `${orphans.length} posisi open dari sesi lama ditemukan — sinkronisasi dengan exchange...`);
 
@@ -988,9 +966,11 @@ class BotEngine extends EventEmitter {
     // Sinyalkan ke start() yang mungkin masih warm-up agar membatalkan diri. Di-set
     // SYNC sebelum await apa pun, sehingga guard di start() melihatnya.
     this._stopRequested = true;
+    this.portfolio?.controller?.abort();
+    if (this._paperTick) await this._paperTick.catch(() => {});
     // Satu pass SL/TP terakhir sebelum interval dimatikan — hindari posisi "nyangkut"
     // open walau harga sudah lewat SL (mis. LAB mark $14.65 vs SL $18.05).
-    if (this.state.openPositions.length > 0) {
+    if (!this.portfolio && this.state.openPositions.length > 0) {
       try {
         await this._monitorOpenPositions(null, null, 0);
       } catch (e) {
@@ -1022,7 +1002,7 @@ class BotEngine extends EventEmitter {
       // ── finalCapital = modal awal bot ini + PnL trade bot ini sendiri ──
       // JANGAN pakai this.state.capital (balance exchange bersama 3 bot!)
       const tradePnL   = this.state.trades.reduce((s, t) => s + (t.pnl || 0), 0);
-      const finalCapital = this.state.startCapital + tradePnL;
+      const finalCapital = this.portfolio ? this.state.capital : this.state.startCapital + tradePnL;
 
       await db.closeSession(this.sessionId, {
         finalCapital,
@@ -1243,6 +1223,11 @@ class BotEngine extends EventEmitter {
     this._resetDailyIfNeeded();
 
     try {
+      if (this.portfolio) {
+        this._paperTick = this.portfolio.tick();
+        await this._paperTick;
+        return;
+      }
       const candles = await this._fetchCandles();
       this._lastCandles = candles;
       if (!candles || candles.length < this.config.emaSlow + 20) {
@@ -1308,50 +1293,6 @@ class BotEngine extends EventEmitter {
       const rsi      = indicators.rsi[lastIdx];
       const atr      = indicators.atr[lastIdx];
 
-      // Populate the Trend Following middle layer from closed entry candles.
-      // For the normal 5m TF bot this resamples 5m → 15m; 15m and 4h bots use
-      // their closed entry bars as the MTF layer.  The evaluator receives the
-      // last completed MTF index, never the currently forming bucket.
-      let tfMtfContext = null;
-      const normalizedStrategyKey = normalizeStrategyKey(
-        String(this.config.strategyKey || this.config.signalType || "").toUpperCase(),
-      );
-      if (normalizedStrategyKey === "TREND_FOLLOWING"
-          && this.config.tfMtfLayerEnabled !== false
-          && this.config.interval) {
-        const entryTf = this.config.entryTf || this.config.interval;
-        const tfLegOverride = this._resolveTrendFollowingLeg() || {};
-        const mtfInterval = this.config.tfMtfInterval
-          || tfLegOverride.tfMtfInterval
-          || (String(entryTf).toLowerCase() === "5m" ? "15m" : entryTf);
-        const closedCandles = candles.slice(0, lastIdx + 1);
-        tfMtfContext = buildTrendFollowingMtfContext(closedCandles, {
-          entryInterval: entryTf,
-          mtfInterval,
-        });
-        if (tfMtfContext?.candles?.length >= (this.config.donchianPeriod ?? 20) + 2) {
-          const mtf = tfMtfContext.candles;
-          indicators.closes15m = mtf.map(c => c.close);
-          indicators.highs15m = mtf.map(c => c.high);
-          indicators.lows15m = mtf.map(c => c.low);
-          indicators.opens15m = mtf.map(c => c.open);
-          indicators.volumes15m = mtf.map(c => c.volume || 0);
-          indicators.atr15m = calcATR(
-            indicators.highs15m,
-            indicators.lows15m,
-            indicators.closes15m,
-            this.config.atrPeriod || 14,
-          );
-          indicators.donchian15m = calcDonchian(
-            indicators.highs15m,
-            indicators.lows15m,
-            this.config.donchianPeriod ?? 20,
-          );
-        } else {
-          tfMtfContext = null;
-        }
-      }
-
       this.state.lastPrice = price;
 
       if (this.state.checkCount % 5 === 1) {
@@ -1369,16 +1310,6 @@ class BotEngine extends EventEmitter {
       }
 
       await this._monitorOpenPositions(candles, price, atr);
-
-      // A pending Trend Following retest owns the entry slot until it fills or
-      // expires. This prevents the engine from chasing a second breakout while
-      // the first setup is still waiting for its pullback.
-      const tfPendingResult = await this._processTrendFollowingPending(
-        candles,
-        lastIdx,
-        price,
-        atr,
-      );
 
       // Lapor risk ke koordinator akun tiap tick (#5) — termasuk saat memegang
       // posisi — agar gate daily-loss agregat lintas-bot selalu pakai data segar.
@@ -1420,7 +1351,7 @@ class BotEngine extends EventEmitter {
         if (this._shouldLogDecision()) {
           this._log("info", "⏸ Legacy monitor-only — tidak buka posisi baru");
         }
-      } else if (!tfPendingResult.active && this.state.openPositions.length < this.config.maxPositions) {
+      } else if (this.state.openPositions.length < this.config.maxPositions) {
         // ── STEP 1: Risk gates (daily loss, cooldown, max trades, ATR, HTF) ──
         const atrLegOv = resolveAtrLegOverride(this.config, null);
         const atrBaselineArr = atrLegOv.atrGateRelative === true || this.config.atrGateRelative === true
@@ -1469,7 +1400,6 @@ class BotEngine extends EventEmitter {
               const hAtrArr = calcATR(hHighs, hLows, hCloses, this.config.atrPeriod || 14);
               const hAtr = hAtrArr[hLast];
               if (hAtr > 0) htfTrendStrength = Math.min(Math.abs(hEmaF - hEmaS) / hAtr, 1.0);
-              // TS structure gate reads highsHTF/lowsHTF + htfIdx (closed HTF bar).
               indicators.highsHTF = hHighs;
               indicators.lowsHTF = hLows;
               indicators.closesHTF = hCloses;
@@ -1505,29 +1435,10 @@ class BotEngine extends EventEmitter {
               pairTier:             this.config.pairTier,
               tierOverrides:        this.config.tierOverrides,
               htfIdx: htfCandlesCache?.length >= 30 ? htfCandlesCache.length - 2 : undefined,
-              mtfIdx: tfMtfContext?.indexByEntry?.[lastIdx],
-              tsCombinationMode:    this.config.tsCombinationMode || "race",
-              tsUseStructureGate:   this.config.tsUseStructureGate,
-              tsUseVwapPrecision:   this.config.tsUseVwapPrecision,
               vwapAtrMult:          this.config.vwapAtrMult,
               selectedComponents:   this.config.selectedComponents || this.config.activeStrategyComponents,
               dailyRegime:          this.state.dailyRegime,
             });
-
-            // Backtest/live parity: low-TF Trend Following only trades when
-            // the lagged daily regime is a confirmed trend. Unknown remains
-            // fail-open here because the existing HTF availability gate below
-            // is the authoritative data-safety guard.
-            const tfLegOverride = this._resolveTrendFollowingLeg();
-            if (signal && tfLegOverride?.tfRequireStrongTrend === true
-                && this.state.dailyRegime !== "STRONG_TREND") {
-              this._log("info",
-                `[TF] ${signal} diblok — daily regime ${this.state.dailyRegime}, `
-                + "requires STRONG_TREND"
-              );
-              signal = null;
-            }
-
 
             // MR tanpa filter akan counter-trend terus saat strong bull/bear →
             // SL beruntun → daily loss limit. Blokir SHORT di strong bull dan
@@ -1735,43 +1646,7 @@ class BotEngine extends EventEmitter {
 
               // P1: For ADAPTIVE_FUSION, use component-aware SL/TP
               let signalOptions = {};
-              const strategyMeta = typeof this.strategy?.getLastSignalMeta === "function"
-                ? this.strategy.getLastSignalMeta()
-                : null;
-              const marketStructureWinner = strategyMeta?.winningComponent === "MARKET_STRUCTURE";
-              if (marketStructureWinner && typeof this.strategy?.calculateRiskConfig === "function") {
-                // DOW's thesis is the HTF swing invalidation, not an arbitrary
-                // entry-TF ATR distance. Keep live risk geometry aligned with
-                // the structural stop used by the real backtest.
-                const msLeg = this._resolveTrendFollowingLeg?.()
-                  || { ...(this.config.typeOverrides?.[this.config.tradeType] || {}) };
-                const riskCfg = this.strategy.calculateRiskConfig(price, atr, filteredSignal, "MARKET_STRUCTURE", {
-                  marketCond: strategyMeta.marketCond || "NORMAL",
-                  slMultiplier: msLeg.slAtrMult ?? this.config.slAtrMult,
-                  tpMultiplier: msLeg.tpAtrMult ?? this.config.tpAtrMult,
-                  msUseStructureStop: msLeg.msUseStructureStop ?? this.config.msUseStructureStop,
-                  msStructureBufferAtr: msLeg.msStructureBufferAtr ?? this.config.msStructureBufferAtr,
-                  msMinStopAtr: msLeg.msMinStopAtr ?? this.config.msMinStopAtr,
-                  msMaxStopAtr: msLeg.msMaxStopAtr ?? this.config.msMaxStopAtr,
-                  structureMeta: strategyMeta,
-                  structureAtr: strategyMeta.atr ?? atr,
-                });
-                if (!riskCfg || !(riskCfg.slDistance > 0) || !(riskCfg.tpDistance > 0)) {
-                  this._log("info", `[DOW] ${filteredSignal} diblok — structural risk tidak valid`);
-                  filteredSignal = null;
-                } else {
-                  signalOptions.slDist = riskCfg.slDistance;
-                  signalOptions.tpDist = riskCfg.tpDistance;
-                  indicatorSnapshot.msStopSource = riskCfg.stopSource;
-                  indicatorSnapshot.msStructuralLevel = riskCfg.structuralLevel;
-                  indicatorSnapshot.msBarsSinceConfirmation = strategyMeta.barsSinceConfirmation ?? null;
-                  indicatorSnapshot.msLocalTrendAligned = strategyMeta.localTrendAligned ?? null;
-                  this._log("info",
-                    `[DOW] ${filteredSignal} | stop=${riskCfg.stopSource} | `
-                    + `RR 1:${riskCfg.riskReward.toFixed(2)}`
-                  );
-                }
-              } else if (this.config.signalType === "ADAPTIVE_FUSION") {
+              if (this.config.signalType === "ADAPTIVE_FUSION") {
                 const meta = getAdaptiveFusionMeta();
                 if (meta) {
                   const SmartMoneyConceptsStrategy = require("../../../core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
@@ -1799,29 +1674,6 @@ class BotEngine extends EventEmitter {
                     `RR 1:${riskCfg.riskReward} | SL×${riskCfg.slMultiplier} TP×${riskCfg.tpMultiplier}${tpMultNote}${confNote}`
                   );
                 }
-              } else if (normalizeStrategyKey(this.config.signalType) === "BREAKOUT_RETEST") {
-                const brInstance = getBreakoutRetestInstance();
-                const brMeta = getBreakoutRetestMeta() || {};
-                const riskCfg = brInstance.calculateRiskConfig(price, atr, filteredSignal, {
-                  breakoutLevel: brMeta.breakoutLevel,
-                  retestExtreme: brMeta.retestExtreme,
-                });
-                signalOptions.slDist = riskCfg.slDistance;
-                signalOptions.tpDist = riskCfg.tpDistance;
-                // RR slippage: default full TP; if user force-partial, cap first take to 33%
-                signalOptions.tpMode = riskCfg.preferredTpMode || this.config.tpMode || "full";
-                if (signalOptions.tpMode === "partial") {
-                  signalOptions.slPlusPartial1Pct = riskCfg.slPlusPartial1Pct ?? 0.33;
-                }
-                indicatorSnapshot.entryMode = "breakout_retest";
-                indicatorSnapshot.breakoutLevel = brMeta.breakoutLevel ?? null;
-                indicatorSnapshot.retestExtreme = brMeta.retestExtreme ?? null;
-                indicatorSnapshot.barsSinceBreakout = brMeta.barsSinceBreakout ?? null;
-                applyBsBrSnapshotFields(indicatorSnapshot, brMeta);
-                this._log("info",
-                  `[BR] RR 1:${riskCfg.riskReward} | SL×${riskCfg.slMultiplier} TP×${riskCfg.tpMultiplier}` +
-                  ` | wait ${brMeta.barsSinceBreakout ?? "?"} bars | tpMode ${signalOptions.tpMode}`
-                );
               } else if (isMeanReversionKey(this.config.signalType) || isMeanReversionKey(this.config.strategyKey)) {
                 const mrMeta = typeof this.strategy.getLastSignalMeta === "function"
                   ? this.strategy.getLastSignalMeta()
@@ -1888,17 +1740,7 @@ class BotEngine extends EventEmitter {
               if (dup) {
                 this._log("warn", `Duplicate signal dibuang — ${filteredSignal} @candle ${candleOpenTime}`);
               } else {
-                const queuedRetest = this._queueTrendFollowingRetest(
-                  filteredSignal,
-                  price,
-                  atr,
-                  indicatorSnapshot,
-                  signalOptions,
-                  candleOpenTime,
-                );
-                if (!queuedRetest) {
-                  await this._handleSignal(filteredSignal, price, atr, indicatorSnapshot, signalOptions);
-                }
+                await this._handleSignal(filteredSignal, price, atr, indicatorSnapshot, signalOptions);
                 this.state.lastSignal = filteredSignal;
               }
             } else if (!filteredSignal) {
@@ -2058,150 +1900,6 @@ class BotEngine extends EventEmitter {
     } catch {
       return null;
     }
-  }
-
-  /**
-   * Resolve the active Trend Following leg for the standalone live engine.
-   * Multi-type backtests already set `tradeType`; a single live bot usually
-   * exposes only its entry interval, so infer the leg from 5m/15m/4h.
-   */
-  _resolveTrendFollowingLeg() {
-    const strategyKey = normalizeStrategyKey(
-      String(this.config.strategyKey || "").toUpperCase(),
-    );
-    const signalKey = normalizeStrategyKey(
-      String(this.config.signalType || "").toUpperCase(),
-    );
-    const isTrendFollowing = strategyKey === "TREND_FOLLOWING"
-      || signalKey === "TREND_FOLLOWING"
-      || strategyKey === "TREND_SURGE";
-    if (!isTrendFollowing) return null;
-
-    const interval = String(this.config.entryTf || this.config.interval || "")
-      .toLowerCase();
-    const inferred = {
-      "5m": "Scalping",
-      "15m": "Intraday",
-      "4h": "Swing",
-    }[interval] || "Scalping";
-    const leg = this.config.tradeType
-      || this.config.tradeTypeName
-      || inferred;
-    return {
-      name: leg,
-      ...(this.config.typeOverrides?.[leg] || {}),
-    };
-  }
-
-  _trendFollowingIntervalMs() {
-    const interval = String(this.config.entryTf || this.config.interval || "5m")
-      .toLowerCase();
-    const minutes = {
-      "1m": 1,
-      "3m": 3,
-      "5m": 5,
-      "15m": 15,
-      "30m": 30,
-      "1h": 60,
-      "4h": 240,
-      "1d": 1440,
-    }[interval] || 5;
-    return minutes * 60_000;
-  }
-
-  /**
-   * Process a queued Trend Following retest against the latest CLOSED candle.
-   * The live path uses market-on-touch (optionally routed through the existing
-   * post-only maker helper); it never pretends that a historical limit fill is
-   * guaranteed. A drift guard cancels a stale touch instead of chasing price.
-   */
-  async _processTrendFollowingPending(candles, lastIdx, currentPrice, currentAtr) {
-    const pending = this.state.tfPendingOrder;
-    if (!pending) return { active: false, filled: false };
-
-    const candle = candles?.[lastIdx];
-    const candleTs = Number(candle?.timestamp ?? candle?.openTime ?? candle?.time);
-    if (!Number.isFinite(candleTs)) return { active: true, filled: false };
-
-    // Do not fill on the same candle that generated the breakout signal.
-    if (candleTs <= pending.signalCandleTimestamp) {
-      return { active: true, filled: false };
-    }
-
-    if (candleTs > pending.expiresAt) {
-      this.state.tfPendingOrder = null;
-      this.state.lastSignal = null;
-      this._log("info", `[TF-RETEST] ${pending.side} expired — no pullback, no chase`);
-      return { active: false, filled: false };
-    }
-
-    const touched = pending.side === "LONG"
-      ? Number(candle.low) <= pending.limit
-      : Number(candle.high) >= pending.limit;
-    if (!touched) return { active: true, filled: false };
-
-    const marketPrice = Number(this.state.lastPrice ?? currentPrice ?? pending.limit);
-    const fillPrice = this.config.dryRun ? pending.limit : marketPrice;
-    const drift = Math.abs(fillPrice - pending.limit);
-    const maxDrift = pending.atr * (pending.maxLiveEntryDriftAtr ?? 0.25);
-
-    if (!this.config.dryRun && (!Number.isFinite(fillPrice) || !(fillPrice > 0)
-        || !(maxDrift > 0) || drift > maxDrift)) {
-      this.state.tfPendingOrder = null;
-      this.state.lastSignal = null;
-      this._log("info",
-        `[TF-RETEST] ${pending.side} touched but moved ${pending.atr > 0
-          ? (drift / pending.atr).toFixed(2) : "?"} ATR from limit — cancelled`
-      );
-      return { active: false, filled: false };
-    }
-
-    // Clear before awaiting order placement so a slow exchange response cannot
-    // re-enter the same pending order on the next tick.
-    this.state.tfPendingOrder = null;
-    await this._handleSignal(
-      pending.side,
-      fillPrice,
-      pending.atr || currentAtr,
-      pending.indicatorSnapshot,
-      {
-        ...(pending.signalOptions || {}),
-        retestFill: true,
-        retestLimit: pending.limit,
-      },
-    );
-    return { active: false, filled: this.state.openPositions.length > 0 };
-  }
-
-  _queueTrendFollowingRetest(signal, price, atr, indicatorSnapshot, signalOptions, candleTimestamp) {
-    const leg = this._resolveTrendFollowingLeg();
-    if (!leg?.retestEntryEnabled || !(atr > 0) || !(price > 0)) return false;
-
-    const pullback = (Number(leg.retestPullbackAtr) || 0.5) * atr;
-    const limit = signal === "LONG" ? price - pullback : price + pullback;
-    const ttlBars = Math.max(1, Number(leg.retestTtlBars) || 12);
-    const ts = Number(candleTimestamp);
-    if (!(limit > 0) || !Number.isFinite(ts)) return false;
-
-    this.state.tfPendingOrder = {
-      side: signal,
-      limit,
-      atr,
-      signalCandleTimestamp: ts,
-      expiresAt: ts + ttlBars * this._trendFollowingIntervalMs(),
-      maxLiveEntryDriftAtr: Number(leg.maxLiveEntryDriftAtr) || 0.25,
-      indicatorSnapshot: {
-        ...(indicatorSnapshot || {}),
-        tfRetest: true,
-        tfRetestLimit: limit,
-      },
-      signalOptions: { ...(signalOptions || {}) },
-    };
-    this._log("info",
-      `[TF-RETEST] ${signal} queued @ $${fmtPx(limit)} `
-      + `(${leg.retestPullbackAtr ?? 0.5}×ATR pullback, ${ttlBars} bars TTL)`
-    );
-    return true;
   }
 
   /** Multi-TF candles untuk Grok AI prompt builder. */
@@ -2871,6 +2569,7 @@ class BotEngine extends EventEmitter {
   }
 
   async _handleSignal(signal, price, atr, indicatorSnapshot = null, options = {}) {
+    if (this.portfolio) throw new Error("Portofolio tidak menerima order generik.");
     if (!atr) { this._log("warn", "ATR tidak tersedia, skip signal"); return; }
 
     // BUG-003: dedup open — cegah pembukaan posisi duplikat untuk symbol+side yang
@@ -2988,40 +2687,7 @@ class BotEngine extends EventEmitter {
     let attributionLabel = this.config.strategyLabel;
     try {
       const sk = normalizeStrategyKey(String(this.config.strategyKey || this.config.signalType || "").toUpperCase());
-      if (sk === "TREND_FOLLOWING") {
-        const tfMeta = getTrendFollowingInstance()?.getLastSignalMeta?.();
-        if (tfMeta?.winningComponent) {
-          attributionKey = tfMeta.winningComponent;
-          attributionLabel = tfMeta.strategyLabel || attributionLabel;
-          if (indicatorSnapshot) {
-            indicatorSnapshot.winningComponent = tfMeta.winningComponent;
-            indicatorSnapshot.strategyLabel = attributionLabel;
-            indicatorSnapshot.signalComponents = tfMeta.signalComponents || null;
-            indicatorSnapshot.tsRace = tfMeta.tsRace || null;
-            // Sprint 15: per-racer ML metadata → persisted trade.indicators
-            if (tfMeta.winningComponent === "AUCTION_MARKET_THEORY") {
-              indicatorSnapshot.vpVwapLevel = tfMeta.vpVwapLevel ?? null;
-              indicatorSnapshot.vpVahLevel = tfMeta.vpVahLevel ?? null;
-              indicatorSnapshot.vpValLevel = tfMeta.vpValLevel ?? null;
-              indicatorSnapshot.vpPocLevel = tfMeta.vpPocLevel ?? null;
-              indicatorSnapshot.vpTriggerType = tfMeta.vpTriggerType ?? null;
-            } else if (tfMeta.winningComponent === "TREND_FOLLOWING") {
-              indicatorSnapshot.tfAdxStrength = tfMeta.tfAdxStrength ?? null;
-              indicatorSnapshot.tfDonchianPeriod = tfMeta.tfDonchianPeriod ?? null;
-              indicatorSnapshot.tfBarsInTrend = tfMeta.tfBarsInTrend ?? null;
-              indicatorSnapshot.tfVolRatio = tfMeta.tfVolRatio ?? null;
-              indicatorSnapshot.tfHtfTrendConfirmed = tfMeta.tfHtfTrendConfirmed ?? null;
-            } else if (tfMeta.winningComponent === "MARKET_STRUCTURE") {
-              indicatorSnapshot.msSwingHighPrice = tfMeta.msSwingHighPrice ?? null;
-              indicatorSnapshot.msSwingLowPrice = tfMeta.msSwingLowPrice ?? null;
-              indicatorSnapshot.msPullbackDepthAtr = tfMeta.msPullbackDepthAtr ?? null;
-              indicatorSnapshot.msHhPattern = tfMeta.msHhPattern ?? null;
-              indicatorSnapshot.msLlPattern = tfMeta.msLlPattern ?? null;
-              indicatorSnapshot.msPullbackConfirmed = tfMeta.msPullbackConfirmed ?? null;
-            }
-          }
-        }
-      } else if (
+      if (
         sk === "SMART_MONEY_CONCEPTS" || sk === "WYCKOFF" || sk === "VOLUME_SPREAD_ANALYSIS"
       ) {
         const afMeta = (() => {
@@ -3108,48 +2774,6 @@ class BotEngine extends EventEmitter {
               indicatorSnapshot.saLowerBand = mdMeta.saLowerBand ?? null;
               indicatorSnapshot.saBandTouch = mdMeta.saBandTouch ?? null;
               indicatorSnapshot.saMeanRevertBars = mdMeta.saMeanRevertBars ?? null;
-            }
-          }
-        }
-      } else if (
-        sk === "BREAKOUT_RETEST" || sk === "ICT_STYLE_TRADING" || sk === "LIQUIDATION_SQUEEZE" || sk === "BREAKOUT_STORM"
-      ) {
-        const bsMeta = (() => {
-          try {
-            const { strategyRegistry: reg } = require("../../../core/strategy-engine/index");
-            return reg.get(sk)?.getLastSignalMeta?.()
-              || getBreakoutRetestMeta?.()
-              || null;
-          } catch {
-            return getBreakoutRetestMeta?.() || null;
-          }
-        })();
-        if (bsMeta) {
-          const bsComponents = new Set(["BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"]);
-          const winner = bsMeta.winningComponent || (bsComponents.has(sk) ? sk : "BREAKOUT_RETEST");
-          attributionKey = winner;
-          attributionLabel = bsMeta.strategyLabel || attributionLabel;
-          if (indicatorSnapshot) {
-            indicatorSnapshot.winningComponent = winner;
-            indicatorSnapshot.strategyLabel = attributionLabel;
-            if (winner === "BREAKOUT_RETEST") {
-              applyBsBrSnapshotFields(indicatorSnapshot, bsMeta);
-            } else if (winner === "ICT_STYLE_TRADING") {
-              indicatorSnapshot.ictKillZoneHour = bsMeta.ictKillZoneHour ?? null;
-              indicatorSnapshot.ictKillZoneLevel = bsMeta.ictKillZoneLevel ?? null;
-              indicatorSnapshot.ictRaidType = bsMeta.ictRaidType ?? null;
-              indicatorSnapshot.ictRaidDepthAtr = bsMeta.ictRaidDepthAtr ?? null;
-              indicatorSnapshot.ictVolumeRatio = bsMeta.ictVolumeRatio ?? null;
-              indicatorSnapshot.ictReversal = bsMeta.ictReversal ?? null;
-              indicatorSnapshot.ictMssPct = bsMeta.ictMssPct ?? null;
-            } else if (winner === "LIQUIDATION_SQUEEZE") {
-              indicatorSnapshot.lsOiValue = bsMeta.lsOiValue ?? null;
-              indicatorSnapshot.lsOiPercentile = bsMeta.lsOiPercentile ?? null;
-              indicatorSnapshot.lsBbWidth = bsMeta.lsBbWidth ?? null;
-              indicatorSnapshot.lsBbWidthPercentile = bsMeta.lsBbWidthPercentile ?? null;
-              indicatorSnapshot.lsLiquidationLevel = bsMeta.lsLiquidationLevel ?? null;
-              indicatorSnapshot.lsWickDepthAtr = bsMeta.lsWickDepthAtr ?? null;
-              indicatorSnapshot.lsOiForecast24h = bsMeta.lsOiForecast24h ?? null;
             }
           }
         }
@@ -3410,9 +3034,7 @@ class BotEngine extends EventEmitter {
         // lama merusak trigger price koin murah (mis. XPL → SL/TP jadi $0.09).
         // FEE-02: entryMode="maker" → rute limit post-only (fee maker) dengan
         // fallback taker bila tak ke-fill. Default taker → jalur lama identik.
-        const tfLeg = this._resolveTrendFollowingLeg();
         const useMaker = this.config.entryMode === "maker" &&
-          (!tfLeg || tfLeg.makerEntry === true) &&
           typeof this.client.openPositionMaker === "function";
         const order = useMaker
           ? await this.client.openPositionMaker(this.config.symbol, side, finalSize, "USDT", sl, tp)
@@ -3547,7 +3169,7 @@ class BotEngine extends EventEmitter {
             dryRun:     false,
             orderId:    order?.orderId,
             indicators: enrichedSnapshot,
-            // Persist winning-racer canonical key (WYCKOFF / MARKET_STRUCTURE / …), not umbrella.
+            // Persist winning-racer canonical key (WYCKOFF / SUPPLY_AND_DEMAND / …), not umbrella.
             strategyName: attributionKey ?? this.config.strategyKey ?? null,
             winningComponent: mlEntry.winningComponent,
             signalDelayMs:    mlEntry.signalDelayMs,
@@ -4422,6 +4044,7 @@ class BotEngine extends EventEmitter {
     return filterOrphanTradesForEngine(orphans, {
       groupKey: this.config.groupKey,
       strategyKey: this.config.strategyKey,
+      dryRun: this.config.dryRun,
       isGroupLeader: this.config.isGroupLeader,
     });
   }

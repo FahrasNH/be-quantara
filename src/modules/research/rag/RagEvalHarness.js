@@ -10,17 +10,17 @@ const { embedText } = require("./LocalTextEmbedder");
 const GOLDEN_SET = [
   {
     query: "why mean reversion fails in balance regime",
-    expectedDocIds: ["MD_MR", "MD_SD"],
+    expectedDocIds: ["MEAN_REVERSION", "SUPPLY_AND_DEMAND"],
     expectedKeywords: ["reversion", "balance", "regime"],
   },
   {
     query: "statistical arbitrage swing transition entry",
-    expectedDocIds: ["MD_SA"],
+    expectedDocIds: ["STATISTICAL_ARBITRAGE"],
     expectedKeywords: ["arbitrage", "transition", "swing"],
   },
   {
     query: "smart money concepts liquidity sweep entry",
-    expectedDocIds: ["AF_SMC", "SMC"],
+    expectedDocIds: ["SMART_MONEY_CONCEPTS", "SMC"],
     expectedKeywords: ["liquidity", "sweep", "structure"],
   },
 ];

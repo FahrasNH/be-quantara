@@ -8,7 +8,7 @@
 //   v4.0 weights:  Scalping 1 : Intraday 2 : Swing 2  (sum 5)
 //   Allocation:    1% + 2% + 2% = 5% combined cap
 //
-//   ALL 12 strategies  combined 0.05 → 1% (Scalping) / 2% (Intraday) / 2% (Swing)
+//   AF / MD components  combined 0.05 → 1% (Scalping) / 2% (Intraday) / 2% (Swing)
 //           (uniform per user directive 2026-07-19 — supersedes v3.2 2:3:4)
 //
 // Used by BOTH RealStrategyBacktestService (runTripleTypeBacktest /

@@ -41,26 +41,12 @@ const SAMPLE_FEATURES = {
     confObConfluence: true,
     confMitigationDepth: 0.5,
   },
-  ICT_STYLE_TRADING: {
-    ictKillZoneHour: 8,
-    ictRaidDepthAtr: 0.6,
-    ictMssPct: 0.5,
-    ictVolumeRatio: 1.8,
-    ictReversal: true,
-  },
   SUPPLY_AND_DEMAND: {
     sdTimeToRetestBars: 12,
     sdZoneSizeAtr: 0.9,
     sdRetestDepthAtr: 0.35,
     sdVolumeConfirmation: true,
     sdConfluence: true,
-  },
-  TREND_FOLLOWING: {
-    tfAdxStrength: 32,
-    tfHtfTrendConfirmed: true,
-    tfBarsInTrend: 14,
-    tfVolRatio: 1.5,
-    tfDonchianPeriod: 20,
   },
   MEAN_REVERSION: {
     mrRsiValue: 72,
@@ -71,23 +57,6 @@ const SAMPLE_FEATURES = {
     mrBbUpperLevel: 108,
     mrBbLowerLevel: 92,
     signal: "SHORT",
-  },
-  BREAKOUT_RETEST: {
-    bbSqueezeWidthAtr: 0.35,
-    breakoutVolumeRatio: 1.8,
-    retestDepthAtr: 0.3,
-    rejectionWickPct: 0.55,
-    consolidationBars: 18,
-    fundingRateAtEntry: 0.0002,
-  },
-  MARKET_STRUCTURE: {
-    msHhPattern: true,
-    msPullbackDepthAtr: 0.45,
-    msSwingHighPrice: 110,
-    msSwingLowPrice: 100,
-    msPullbackConfirmed: true,
-    htfAligned: true,
-    signal: "LONG",
   },
   WYCKOFF: {
     wyPatternType: "SPRING",
@@ -106,15 +75,6 @@ const SAMPLE_FEATURES = {
     vsaSwingProximity: 0.01,
     vsaReversal: true,
   },
-  AUCTION_MARKET_THEORY: {
-    price: 102,
-    vpVahLevel: 105,
-    vpValLevel: 95,
-    vpPocLevel: 100,
-    vpVwapLevel: 101,
-    vpTriggerType: "VAH_REJECTION",
-    vpAcceptanceScore: 0.8,
-  },
   STATISTICAL_ARBITRAGE: {
     saZScore: 2.5,
     saBandTouch: "UPPER",
@@ -123,18 +83,10 @@ const SAMPLE_FEATURES = {
     saStdDev: 2,
     saMaDriftPct: 0.005,
   },
-  LIQUIDATION_SQUEEZE: {
-    lsOiPercentile: 92,
-    lsLiquidationDistancePct: 0.02,
-    lsWickDepthAtr: 0.7,
-    lsBbWidthPercentile: 75,
-    lsOiForecast24h: 0.08,
-    lsBbWidth: 0.025,
-  },
 };
 
-test("SCORERS exposes all 12 strategy keys", () => {
-  assert.strictEqual(Object.keys(SCORERS).length, 12);
+test("SCORERS exposes all 6 strategy keys", () => {
+  assert.strictEqual(Object.keys(SCORERS).length, 6);
   for (const key of Object.keys(SAMPLE_FEATURES)) {
     assert.ok(SCORERS[key], `missing scorer for ${key}`);
   }
@@ -156,16 +108,12 @@ for (const [key, features] of Object.entries(SAMPLE_FEATURES)) {
 
 test("enrichMetaWithGradedScore attaches graded fields", () => {
   const meta = enrichMetaWithGradedScore({
-    winningComponent: "TREND_FOLLOWING",
-    tfAdxStrength: 30,
-    tfHtfTrendConfirmed: true,
-    tfBarsInTrend: 10,
-    tfVolRatio: 1.4,
-    tfDonchianPeriod: 18,
-  }, "TREND_FOLLOWING");
+    winningComponent: "WYCKOFF",
+    wyPatternType: "SPRING", wyFakeBreakDepthAtr: 0.45,
+  }, "WYCKOFF");
   assert.ok(meta.gradedScore >= 0 && meta.gradedScore <= 100);
   assert.ok(meta.gradedScoreBreakdown && typeof meta.gradedScoreBreakdown === "object");
-  assert.strictEqual(meta.scoringStrategyKey, "TREND_FOLLOWING");
+  assert.strictEqual(meta.scoringStrategyKey, "WYCKOFF");
   assert.strictEqual(meta.componentConfidence, meta.gradedScore);
 });
 

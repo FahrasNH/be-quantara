@@ -19,7 +19,7 @@ const raw = timestamp => [timestamp, 100, 101, 99, 100, 1];
 const page = (since, limit) => Array.from({ length: limit }, (_, i) => raw(since + i * HOUR));
 const job = () => ({ progress() {}, done() {} });
 const options = {
-  sym: "BTCUSDT", strategyKey: "BREAKOUT_RETEST", periodId: "custom",
+  sym: "BTCUSDT", strategyKey: "BREAKOUT_STORM", periodId: "custom",
   customStart: "2020-01-01", customEnd: "2020-01-02", exchangeType: "binance",
 };
 

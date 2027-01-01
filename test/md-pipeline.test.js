@@ -162,9 +162,9 @@ test("TIER_COMPONENT_MAP MINT/VAULT race pools (Sprint 10/11)", () => {
   assert.strictEqual(mint.combination.mode, "race");
   assert.deepStrictEqual(mint.combination.participants, ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
   const vault = TIER_COMPONENT_MAP.VAULT;
-  assert.deepStrictEqual(vault.active, ["ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"]);
-  assert.deepStrictEqual(vault.halted, ["BREAKOUT_RETEST"]);
-  assert.strictEqual(vault.combination.mode, "race");
+  assert.deepStrictEqual(vault.active, ["BREAKOUT_STORM"]);
+  assert.deepStrictEqual(vault.halted, undefined);
+  assert.strictEqual(vault.combination.mode, "single");
 });
 
 function buildOversoldIndicators({ adxVal = 15 } = {}) {

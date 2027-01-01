@@ -67,7 +67,7 @@ const cfg = {
   GROK_TRADING_OPEN:               process.env.GROK_TRADING_OPEN === "true",
 
   // ── Dry-run macro-news strategy (optional explicit experiment) ────────────
-  // The default dry-run execution policy runs the 12 technical component
+  // The default dry-run execution policy runs the symbol-eligible technical
   // strategies. These flags are retained for an explicitly selected
   // GROK_NEWS_TRADING paper bot.
   GROK_NEWS_TRADING_ENABLED:        process.env.GROK_NEWS_TRADING_ENABLED === "true",

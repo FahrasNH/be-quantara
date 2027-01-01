@@ -11,7 +11,7 @@ const assert = require("assert");
 
 const { mapBacktestTrade } = require("../src/modules/backtest/services/BacktestCsvService");
 const {
-  extractBsBrEnrichment,
+  extractBrEnrichment,
   extractTsVpEnrichment,
   extractTsTfEnrichment,
   extractTsMsEnrichment,
@@ -22,7 +22,7 @@ const {
   extractBsLsEnrichment,
   extractAfVsaEnrichment,
   extractAfWyckoffEnrichment,
-} = require("../src/modules/backtest/services/RealStrategyBacktestService");
+} = require("../src/shared/csv/strategyMlEnrichment");
 const {
   ML_FIELD_SETS,
   projectMlFields,
@@ -40,8 +40,6 @@ const {
   SMC_ML_CSV_COLUMNS,
 } = require("../src/core/strategy-engine/af/smcEntry");
 const SmartMoneyConceptsStrategy = require("../src/core/strategy-engine/implementations/SmartMoneyConceptsStrategy");
-const VolumeProfileStrategy = require("../src/core/strategy-engine/implementations/VolumeProfileStrategy");
-const TrendFollowingStrategy = require("../src/core/strategy-engine/implementations/TrendFollowingStrategy");
 
 const ctx = {
   backtestId: "bt-meta",
@@ -86,9 +84,23 @@ describe("ML_FIELD_SETS contracts", () => {
   });
 });
 
-describe("BREAKOUT_RETEST metadata verify (already implemented)", () => {
-  test("extractBsBrEnrichment maps 8 strategy-native fields from detectSignal meta", () => {
-    const enrich = extractBsBrEnrichment({
+describe("BTC portfolio trade exports", () => {
+  test("short funding receipts lower the recorded cost and preserve the profile", () => {
+    const row = mapBacktestTrade({
+      strategyKey: "BREAKOUT_STORM", winningComponent: "BREAKOUT_STORM", side: "SHORT",
+      entry: 100, exit: 90, grossPnl: 10, fee: 0.5, funding: 0.2, fundingCost: -0.2,
+      profileId: "BS-R3-A", instrument: "linear_perpetual", regime: "Bear", volumeRatio: 1.3,
+    }, ctx, 0);
+    assert.strictEqual(row.funding, -0.2);
+    assert.strictEqual(row.pnlNet, 9.7);
+    assert.strictEqual(projectMlFields(row, "BREAKOUT_STORM").instrument, "linear_perpetual");
+    assert.strictEqual(row.strategy, "Breakout Storm");
+  });
+});
+
+describe("Archived Breakout Retest metadata", () => {
+  test("extractBrEnrichment maps 8 strategy-native fields from detectSignal meta", () => {
+    const enrich = extractBrEnrichment({
       bbSqueezeWidthAtr: 0.42,
       breakoutVolumeRatio: 1.8,
       retestDepthAtr: 0.3,
@@ -102,7 +114,7 @@ describe("BREAKOUT_RETEST metadata verify (already implemented)", () => {
     expect(enrich.breakoutVolumeRatio).toBe(1.8);
   });
 
-  test("applyBsBrSnapshotFields wires meta onto BotEngine indicator snapshot (not N/A)", () => {
+  test("applyBsBrSnapshotFields reads archived indicator snapshots", () => {
     const { applyBsBrSnapshotFields } = require("../src/shared/csv/strategyMlEnrichment");
     const snap = { volumeRatio: 0.9 };
     applyBsBrSnapshotFields(snap, {
@@ -123,14 +135,6 @@ describe("BREAKOUT_RETEST metadata verify (already implemented)", () => {
     expect(snap.breakoutCandleAtr).toBe(1.1);
     expect(snap.bbWidth).toBe(0.015);
     expect(snap.volumeRatio).toBe(1.8);
-    // BotEngine source must call the helper (live trade.indicators path)
-    const fs = require("fs");
-    const path = require("path");
-    const beSrc = fs.readFileSync(
-      path.join(__dirname, "../src/modules/trading/application/BotEngine.js"),
-      "utf8"
-    );
-    assert.ok(beSrc.includes("applyBsBrSnapshotFields"), "BotEngine must call applyBsBrSnapshotFields");
   });
 
   test("mapBacktestTrade + projectMlFields expose all 11 BREAKOUT_RETEST ML columns", () => {
@@ -140,6 +144,7 @@ describe("BREAKOUT_RETEST metadata verify (already implemented)", () => {
       exit: 102,
       reason: "TP",
       strategyKey: "BREAKOUT_RETEST",
+      gradedScore: 75, gradedScoreBreakdown: { trend: 75 }, scoringStrategyKey: "BREAKOUT_RETEST",
       component: "BREAKOUT_RETEST",
       openTime: "2024-01-01T08:00:00Z",
       closeTime: "2024-01-01T12:00:00Z",
@@ -258,43 +263,6 @@ describe("AUCTION_MARKET_THEORY extract & wire metadata", () => {
     expect(enrich.vpTriggerType).toBe("VAL_BOUNCE");
   });
 
-  test("detectSignal populates flat vp* on getLastSignalMeta when signal fires", () => {
-    const strat = new VolumeProfileStrategy();
-    const n = 80;
-    const base = 100;
-    const timestamps = [];
-    const opens = [];
-    const highs = [];
-    const lows = [];
-    const closes = [];
-    const volumes = [];
-    const dayStart = Date.UTC(2026, 0, 15, 0, 0, 0);
-    for (let i = 0; i < n; i++) {
-      timestamps.push(dayStart + i * 5 * 60 * 1000);
-      const px = base + (i < n - 2 ? -0.5 : i === n - 2 ? -0.3 : 0.4);
-      opens.push(px - 0.05);
-      highs.push(px + 0.2);
-      lows.push(px - 0.2);
-      closes.push(px);
-      volumes.push(1000 + i);
-    }
-    const indicators = {
-      opens, highs, lows, closes, volumes, timestamps,
-      atr: closes.map(() => 0.5),
-    };
-    const sig = strat.detectSignal(indicators, n - 1, {});
-    const meta = strat.getLastSignalMeta();
-    expect(meta).toBeDefined();
-    expect(meta.component).toBe("AUCTION_MARKET_THEORY");
-    for (const k of ML_FIELD_SETS.AUCTION_MARKET_THEORY) {
-      assert.ok(k in meta, `getLastSignalMeta missing ${k}`);
-    }
-    if (sig) {
-      expect(meta.winningComponent).toBe("AUCTION_MARKET_THEORY");
-      expect(meta.vpTriggerType).toBeTruthy();
-    }
-  });
-
   test("mapBacktestTrade + projectMlFields expose all 5 AUCTION_MARKET_THEORY columns", () => {
     const row = mapBacktestTrade({
       side: "LONG",
@@ -302,6 +270,7 @@ describe("AUCTION_MARKET_THEORY extract & wire metadata", () => {
       exit: 101,
       reason: "TP",
       strategyKey: "AUCTION_MARKET_THEORY",
+      gradedScore: 75, gradedScoreBreakdown: { trend: 75 }, scoringStrategyKey: "AUCTION_MARKET_THEORY",
       winningComponent: "AUCTION_MARKET_THEORY",
       vpVwapLevel: 100.1,
       vpVahLevel: 101.5,
@@ -318,15 +287,6 @@ describe("AUCTION_MARKET_THEORY extract & wire metadata", () => {
 });
 
 describe("TREND_FOLLOWING extract & wire metadata", () => {
-  test("getLastSignalMeta returns 5 tf* fields", () => {
-    const strat = new TrendFollowingStrategy();
-    const meta = strat.getLastSignalMeta();
-    for (const k of ML_FIELD_SETS.TREND_FOLLOWING) {
-      assert.ok(k in meta, `missing ${k}`);
-    }
-    expect(meta.winningComponent).toBe("TREND_FOLLOWING");
-  });
-
   test("extractTsTfEnrichment + projectMlFields", () => {
     const enrich = extractTsTfEnrichment({
       adxStrength: 32,
@@ -342,6 +302,7 @@ describe("TREND_FOLLOWING extract & wire metadata", () => {
     const row = mapBacktestTrade({
       side: "LONG", entry: 100, exit: 101, reason: "TP",
       winningComponent: "TREND_FOLLOWING",
+      gradedScore: 75, gradedScoreBreakdown: { trend: 75 }, scoringStrategyKey: "TREND_FOLLOWING",
       ...enrich,
     }, { ...ctx, strategy: "Trend Following" }, 0);
     for (const k of ML_FIELD_SETS.TREND_FOLLOWING) {
@@ -516,6 +477,7 @@ describe("normalizeMlStrategyKey + resolveTradeMlStrategyKey", () => {
       winningComponent: "ICT_STYLE_TRADING",
       component: "Scalping",
       strategyKey: "BREAKOUT_RETEST",
+      gradedScore: 75, gradedScoreBreakdown: { trend: 75 }, scoringStrategyKey: "BREAKOUT_RETEST",
       strategy: "Breakout Storm",
     })).toBe("ICT_STYLE_TRADING");
     expect(resolveTradeMlStrategyKey({

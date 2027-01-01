@@ -1,16 +1,9 @@
 # Quantara Backend — Architecture Notes
 
-> Living doc. Sections are added as subsystems are formalized. This file currently
-> documents **tier/strategy SSOT**, **Gen2 naming**, strategy umbrellas (AF / TS / MD),
-> the **market / exchange** layer (Tasks A & C, Binance integration), and admin APIs.
->
-> **Changelog (DOC-SSOT-03, 13 Jul 2026):** All four umbrellas use **race-to-confirm**
-> (Sprint 12 AF/TS; Sprint 10 MD; Sprint 11 BS). Live keys:
-> `SMART_MONEY_CONCEPTS/WYCKOFF/VSA`, `TREND_FOLLOWING/MS/VP`, `MEAN_REVERSION/SD/SA`, `BREAKOUT_RETEST/ICT/LS`.
-> `maxPositionsPerSymbol = 1` for every tier. ADX is a **risk overlay inside MEAN_REVERSION**,
-> not a catalog racer. SSOT: `src/config/strategies.js`, `src/core/risk-engine/tierConfig.js`,
-> FE `tierStrategyMap.js`.
->
+> The runtime catalog contains six Adaptive Fusion and Mean Drift components
+> plus two BTCUSDT portfolios. The portfolios support backtest and dry-run.
+> See §2 for execution modes and §5 and §7 for the two fixed profiles.
+
 > **Changelog (BUG-CRITICAL 502, 11 Jul 2026):** Real-engine backtests
 > (`POST /api/v1/backtest/run-real`) run as **isolated child_process workers** with
 > candle/memory hard caps — see §10 below.
@@ -68,14 +61,12 @@ Forked workers (`backtestJobWorker`) inherit the same `imports` map automaticall
 
 Legacy `src/services/*` and `src/server/services/*` paths remain as **shims** pointing into `modules/`. Prefer requiring the module path (or a `#modules/...` alias) in new code.
 
-### Umbrella racers (not dormant)
+### Strategy engines
 
-MD and BS umbrellas race **all three** components by default (`mdCombinationMode` / `bsCombinationMode` = `race`):
-
-- Mean Drift: `MEAN_REVERSION`, `SUPPLY_AND_DEMAND`, `STATISTICAL_ARBITRAGE`
-- Breakout Storm: `BREAKOUT_RETEST` (halted in live default), `ICT_STYLE_TRADING`, `LIQUIDATION_SQUEEZE`
-
-`GROK_AI_TRADING` remains experimental (VAULT / open mode), registered but not in tier race pools.
+Adaptive Fusion runs Smart Money Concepts, Wyckoff and Volume Spread Analysis.
+Mean Drift runs Mean Reversion, Supply and Demand and Statistical Arbitrage.
+Trend Surge and Breakout Storm each use one portfolio engine. Each coin has
+one shared position slot. The experimental Grok engines remain separate.
 
 ### Subscription / tier gating
 
@@ -89,45 +80,34 @@ Prefer `#shared/logger` (pino) over `console.*` for production paths. Crash hand
 
 ---
 
-## 1. Gen1 → Gen2 Strategy Naming (historical map)
+## 1. Strategy keys
 
-**Home for the Gen1→Gen2 mapping.** Product docs and new code use **Gen2 exclusively**.
-Legacy Gen1 / descriptor keys remain as migrate-only aliases in `STRATEGY_MIGRATION_MAP`.
+Use `TREND_SURGE` and `BREAKOUT_STORM` for the fixed portfolios.
+The ingress aliases `TS` and `BS` resolve to those keys. Archived component
+keys retain their original meaning in historical exports. Bots, saved
+presets and backtest jobs cannot execute those components.
 
-| Gen1 / umbrella label (docs & history) | Gen2 primary engine key | Live race components | Display name |
-|----------------------------------------|-------------------------|----------------------|--------------|
-| `ADAPTIVE_FUSION` (umbrella) | `SMART_MONEY_CONCEPTS` | `SMART_MONEY_CONCEPTS`, `WYCKOFF`, `VOLUME_SPREAD_ANALYSIS` | Adaptive Fusion |
-| `TREND_SURGE` / `TREND_MOMENTUM` / `TREND_FOLLOWING` / `TM` | `TREND_FOLLOWING` | `TREND_FOLLOWING`, `MARKET_STRUCTURE`, `AUCTION_MARKET_THEORY` | Trend Surge |
-| `MEAN_DRIFT` / `MEAN_REVERSION` / `MR` | `MEAN_REVERSION` | `MEAN_REVERSION`, `SUPPLY_AND_DEMAND`, `STATISTICAL_ARBITRAGE` | Mean Drift |
-| `BREAKOUT_STORM` / `BREAKOUT_RETEST` / `BR` | `BREAKOUT_RETEST` | `BREAKOUT_RETEST`, `ICT_STYLE_TRADING`, `LIQUIDATION_SQUEEZE` | Breakout Storm |
+## 2. Execution modes and tier access
 
-Also still accepted as aliases → Gen2: `SMART_MONEY_CONCEPTS` / `SAC` → `SMART_MONEY_CONCEPTS`;
-`TF` → `TREND_FOLLOWING`; `MR` → `MEAN_REVERSION`; `BR` → `BREAKOUT_RETEST`.
+The default multi-strategy dry-run monitors eight engines on BTCUSDT.
+The other supported pairs run six. Capital is divided equally after
+filtering by symbol. The first confirmed position takes the shared slot.
+Setting `DRY_RUN_ALL_STRATEGIES=false` limits the automatic pool by tier.
 
-`A` / `B` / `C` in `strategyDefaults.js` are **PDF trade-type presets**, not AF racers.
+| Tier | Engines added | Cumulative count on BTCUSDT |
+| --- | --- | --- |
+| Foundry | Adaptive Fusion components | 3 |
+| Forge | Trend Surge | 4 |
+| Mint | Mean Drift components | 7 |
+| Vault | Breakout Storm | 8 |
 
----
+Live execution excludes both BTC portfolios. The API enforces this when
+creating, editing and starting a bot. The runtime also checks the symbol
+and mode on startup and recovery. A saved group is rebuilt from the current
+catalog. Auto-resume stops a retired single strategy.
 
-## 2. Tier → Strategy Entitlement (SSOT)
-
-**Source of truth:** `src/core/risk-engine/tierConfig.js` (`TIER_CONFIG[tier].strategies`).
-
-Entitlement still stores **legacy descriptor keys**; runtime normalizes them to Gen2 via
-`normalizeStrategyKey` / `STRATEGY_MIGRATION_MAP`. FE package engines use Gen2 keys
-(`TIER_PACKAGE_STRATEGIES` in `tierStrategyMap.js`).
-
-| Tier | Entitlement keys (`tierConfig.js`) | Package engines (FE `TIER_PACKAGE_STRATEGIES`) | Cumulative race components (`TIER_COMPONENT_MAP`) | maxPositions / symbol | maxConcurrentPositions | maxActiveBots |
-|------|------------------------------------|-----------------------------------------------|-------------------------------------------------|----------------------|------------------------|---------------|
-| **FOUNDRY** | `ADAPTIVE_FUSION` | `SMART_MONEY_CONCEPTS` | `SMART_MONEY_CONCEPTS`, `WYCKOFF`, `VOLUME_SPREAD_ANALYSIS` | **1** | 4 | 10 |
-| **FORGE** | + `TREND_FOLLOWING` | + `TREND_FOLLOWING` | AF pool + `TREND_FOLLOWING`, `MARKET_STRUCTURE`, `AUCTION_MARKET_THEORY` | **1** | 8 | 25 |
-| **MINT** | + `MEAN_REVERSION` | + `MEAN_REVERSION` | + `MEAN_REVERSION`, `SUPPLY_AND_DEMAND`, `STATISTICAL_ARBITRAGE` | **1** | 12 | 40 |
-| **VAULT** | + `BREAKOUT_RETEST` | + `BREAKOUT_RETEST` | + `BREAKOUT_RETEST`, `ICT_STYLE_TRADING`, `LIQUIDATION_SQUEEZE` | **1** | 16 | 50 |
-
-`GROK_AI_TRADING` is a VAULT experimental bonus — **not** in `tierConfig.strategies` race pools.
-Component lists: `TIER_COMPONENT_MAP` in `src/config/strategies.js` and
-`TIER_PACKAGE_COMPONENTS` in FE `tierStrategyMap.js`.
-
----
+See `src/config/strategies.js`, `src/config/dryRunNewsStrategy.js` and
+`src/modules/users/services/entitlement.js`.
 
 ## 3. Backtest ↔ Live Parity (FULL PARITY philosophy)
 
@@ -209,13 +189,10 @@ sweet-spot curves (fixes inverted conf→WR). Cost model meta on every BT result
 (`meta.costModel`) — Fee=0 only when `enableFees=false`. Dataset expand:
 `scripts/dataset-expand/<strategy>/swing.js` (4h/1w; e.g. `smart-money-concepts/swing.js`).
 
-### 4.2 Key audit (AF-CONFIG-AUDIT)
+### 4.2 Key audit
 
-Canonical live keys: `SMART_MONEY_CONCEPTS`, `WYCKOFF`, `VOLUME_SPREAD_ANALYSIS`, `TREND_FOLLOWING`, `MARKET_STRUCTURE`, `AUCTION_MARKET_THEORY`,
-`MEAN_REVERSION`, `SUPPLY_AND_DEMAND`, `STATISTICAL_ARBITRAGE`, `BREAKOUT_RETEST`, `ICT_STYLE_TRADING`, `LIQUIDATION_SQUEEZE`.
-
-Legacy aliases (migrate, do not delete abruptly): `ADAPTIVE_FUSION` / `SMART_MONEY_CONCEPTS` → `SMART_MONEY_CONCEPTS`,
-`TREND_FOLLOWING` → `TREND_FOLLOWING`, `MEAN_REVERSION` → `MEAN_REVERSION`, `BREAKOUT_RETEST` → `BREAKOUT_RETEST`.
+The active catalog and the historical normalization map are separate.
+Only catalog entries are valid choices for a new execution.
 
 `A` / `B` / `C` in `strategyDefaults.js` are **PDF trade-type presets** (Scalping/Day/Swing),
 not Adaptive Fusion components — do not confuse with AF racers.
@@ -232,33 +209,19 @@ Pairwise signal correlation &lt; 0.5 among SMC/Wyckoff/VSA remains a **monitorin
 
 ---
 
-## 5. Strategy Config — Trend Surge (TREND_FOLLOWING)
+## 5. Trend Surge (TREND_SURGE)
 
-**Source of truth:** `src/config/strategies.js` + `src/core/strategy-engine/umbrellas/TrendSurgeUmbrella.js`
+P4-55 shares one BTCUSDT balance and one position across Spot, Intraday
+and Swing. Daily EMA 20/100 determines spot exposure. A spot stop locks
+re-entry until a 55-day breakout or a new trend. P1 signals use the
+15-minute and four-hour inputs. Execution uses completed five-minute bars.
 
-### 5.1 Component model (Sprint 12 — Race-to-Confirm)
-
-| Slot | Key | Role | Implementation |
-|------|-----|------|----------------|
-| A | `TREND_FOLLOWING` | Trend Following (independent racer) | `TrendFollowingStrategy` |
-| B | `MARKET_STRUCTURE` | Dow Theory HH/HL pullback entries | `MarketStructureStrategy` → `ts/marketStructureComponent.js` |
-| C | `AUCTION_MARKET_THEORY` | Auction Market Theory (VWAP reclaim / VA edge) | `VolumeProfileStrategy` → `ts/volumeProfileComponent.js` |
-
-**ARCHITECTURE DECISION (Fahras, 10 Jul 2026):** Race-to-Confirm replaces Sprint 9 gate/layering.
-
-- Umbrella `TREND_FOLLOWING` is a **tier access bag** (FORGE unlocks the pool), not a fusion mechanism.
-- Active racers (from Advance `selectedComponents`, default all three) evaluate in parallel.
-- Same-bar winner = highest confidence; ties break `TREND_FOLLOWING` → `MARKET_STRUCTURE` → `AUCTION_MARKET_THEORY`.
-- Trade attribution label = **winning component only** (never joined "A + B + C").
-- Max 1 position/symbol still enforced by BotEngine / backtest engines.
-- Rollback: `tsCombinationMode: "gate"` restores A→B→C layering; `"hybrid"` keeps A required with B/C as confidence boosters only.
-
-### 5.2 Backtest UI visibility
-
-FE Advance multi-select lists all live components under each umbrella
-(`TIER_PACKAGE_COMPONENTS`). Selecting any component under an umbrella maps to a
-single engine run via `COMPONENT_TO_ENGINE` (no N× capital split). Selected TS
-keys become the race pool; per-trade `strategyLabel` comes from the winning racer.
+`PaperPortfolio` advances the backtest simulator incrementally and stores
+its cash, peak, daily limits, protective levels, pending order and cursor.
+`paperPortfolioStore` commits trades and the checkpoint together. The
+`paper_portfolios` table is created by `db.init()` during startup.
+The runner restores open positions after a stop and processes missed exits
+before accepting fresh entries. A manual close invalidates the old checkpoint.
 
 ---
 
@@ -322,63 +285,18 @@ Backtest: FE `COMPONENT_TO_ENGINE` maps `SUPPLY_AND_DEMAND`/`STATISTICAL_ARBITRA
 
 ---
 
-## 7. Strategy Config — Breakout Storm (BREAKOUT_RETEST)
+## 7. Breakout Storm (BREAKOUT_STORM)
 
-**Source of truth:** `src/config/strategies.js` + `src/core/strategy-engine/umbrellas/BreakoutStormUmbrella.js`
-+ racer implementations (`BreakoutTradingStrategy`, `IctStyleStrategy`, `LiquidationSqueezeStrategy`).
+BS-R3-A evaluates the last completed daily candle at UTC midnight.
+The first spot or perpetual hourly candle supplies the entry open.
+Long positions use BTCUSDT spot. A bearish breakdown can open a simulated
+Binance linear perpetual short. The hourly loop processes ATR stops,
+channel exits, probe confirmations, fees and funding. A tick boundary
+leaves positions open. Only a finite backtest settles at the period end.
 
-### 7.1 Component model (Sprint 11 — Race-to-Confirm)
-
-| Slot | Key | Catalog label | Role | Implementation |
-|------|-----|---------------|------|----------------|
-| A | `BREAKOUT_RETEST` | Breakout Trading | Independent racer | `BreakoutTradingStrategy` v2.4 |
-| B | `ICT_STYLE_TRADING` | ICT-style trading | Independent racer | `IctStyleStrategy` (kill zones, raids) |
-| C | `LIQUIDATION_SQUEEZE` | Liquidation/Squeeze Trading | Independent racer | `LiquidationSqueezeStrategy` |
-
-**ARCHITECTURE DECISION (Sprint 11):** Race-to-Confirm among three independent racers.
-
-- Umbrella `BREAKOUT_RETEST` is a **tier access bag** (VAULT unlocks the pool).
-- Active racers (from Advance `selectedComponents` / `bsActiveRacers`, default all three).
-- Same-bar winner = highest confidence; ties break `BREAKOUT_RETEST` → `ICT_STYLE_TRADING` → `LIQUIDATION_SQUEEZE`.
-- Trade attribution = winning component only.
-- Rollback: `bsCombinationMode: "single"` → BREAKOUT_RETEST-only (dedicated Breakout Trading backtest path).
-
-**BREAKOUT_RETEST (Breakout Trading — PDF name):** BB-width squeeze → breakout + volume confirm → retest entry
-(Consolidation Gate v2.4). **Sprint 14:** halted from live/tier package; Advance backtest-only.
-**ICT_STYLE_TRADING:** ICT-style kill-zone / liquidity raid entries (PDF subset).
-**LIQUIDATION_SQUEEZE:** liquidation wick + squeeze detection; OI/funding overlays when available (fail-open).
-
-### 7.2 Trading Strategy Recap.pdf alignment
-
-**SSOT:** `src/config/strategyRecapCatalog.js` (merged into `STRATEGY_CATALOG` via `getStrategyCatalog()`).
-
-Tier colors in PDF map to package unlock: **Foundry** (green) · **Forge** (purple) · **Mint** (yellow) · **Vault** (red).
-13 uncolored PDF methods are **out of scope** (not implemented this sprint).
-
-| Key | PDF method | Recap status | Known gap vs PDF |
-|-----|------------|--------------|------------------|
-| `SMART_MONEY_CONCEPTS` | Smart Money Concepts | Partial | OI/CVD partial; runtime Scalping+Swing only (Intraday dropped AF-SCALP-19) |
-| `WYCKOFF` | Wyckoff | Partial | Runtime adds Scalping; PDF Intraday+Swing |
-| `VOLUME_SPREAD_ANALYSIS` | VSA | Partial | Same trade-type drift as AF umbrella |
-| `TREND_FOLLOWING` | Trend Following | Implemented | — |
-| `MARKET_STRUCTURE` | Dow Theory | Partial | Position leg not supported |
-| `AUCTION_MARKET_THEORY` | Auction Market Theory | Partial | Market Profile partial; Swing wired on 4h |
-| `MEAN_REVERSION` | Mean Reversion | Implemented | ADX/OB overlays are internal, not separate catalog methods |
-| `SUPPLY_AND_DEMAND` | Supply and Demand | Partial | OB/FVG zones vs classic base-rally schematic |
-| `STATISTICAL_ARBITRAGE` | Statistical Arbitrage | Partial | v1 z-score/residual ≠ PDF cointegration/pairs (roadmap) |
-| `BREAKOUT_RETEST` | Breakout Trading | Partial | Retest gate + **live halted**; backtest-only |
-| `ICT_STYLE_TRADING` | ICT-style | Partial | Kill-zone/raid subset vs full OTE/MSS |
-| `LIQUIDATION_SQUEEZE` | Liquidation/Squeeze | Partial | Proxy wick+OI/funding; no true liq feed/DOM |
-
-**Intentional PDF trade-type drifts** (runtime = `STRATEGY_SUPPORTED_TYPES`):
-
-| Keys | PDF | Runtime | Reason |
-|------|-----|---------|--------|
-| `AF_*` | Scalping, Intraday, Swing (SMC) / Intrad+Swing (Wyckoff/VSA) | Scalping, Swing | AF-SCALP-19: 5m Intraday fragility |
-| `MARKET_STRUCTURE` | Swing, Position | Intraday, Swing | Position routing not implemented |
-| `AUCTION_MARKET_THEORY` | Intraday | Intraday, Swing | 4h UTC-week Swing session |
-| `SUPPLY_AND_DEMAND`, `STATISTICAL_ARBITRAGE` | Intraday, Swing (SA also Algo) | Scalping, Intraday | v1 SA single-symbol; SD short-horizon focus |
-| `BREAKOUT_RETEST` | Scalping→Swing | Scalping, Intraday, Swing | All types in backtest; live halted |
+Both portfolios read public market data and require complete execution
+candles. Missing candles leave the cursor unchanged for a retry.
+Neither engine creates a private exchange client or submits orders.
 
 ---
 

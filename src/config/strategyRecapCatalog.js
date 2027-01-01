@@ -8,9 +8,9 @@
 
 const LIVE_RECAP_KEYS = [
   "SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
-  "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
+  "TREND_SURGE",
   "MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
-  "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
+  "BREAKOUT_STORM",
 ];
 
 const STRATEGY_RECAP_CATALOG = {
@@ -46,35 +46,14 @@ const STRATEGY_RECAP_CATALOG = {
     recapNotes:
       "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
   },
-  TREND_FOLLOWING: {
-    pdfName: "Trend Following",
-    concept: "Follow confirmed trend direction after structure and momentum align.",
-    indicators: "EMA/SMA stack, Donchian channel, ADX, ATR.",
+  TREND_SURGE: {
+    pdfName: "Trend Surge",
+    concept: "BTCUSDT Spot, Intraday dan Swing berbagi satu saldo dan satu posisi.",
+    indicators: "EMA 20/100 harian, ATR 14, breakout 55 hari, Donchian, ADX dan volume.",
     pdfTradeType: "Intraday, Swing",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "implemented",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
-  },
-  MARKET_STRUCTURE: {
-    pdfName: "Dow Theory / Market Structure",
-    concept: "Higher-high/higher-low (or lower-low/lower-high) swing structure pullbacks.",
-    indicators: "Price structure, volume, multi-timeframe alignment.",
-    pdfTradeType: "Swing, Position",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
-  },
-  AUCTION_MARKET_THEORY: {
-    pdfName: "Auction Market Theory",
-    concept: "Balance vs imbalance; trade from value-area edges and session auction.",
-    indicators: "Session VWAP, value-area proxy (Market Profile partial).",
-    pdfTradeType: "Intraday",
     runtimeTradeTypes: ["Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "AMT Scalping is temporarily hidden across backtest, dry-run, and live after a fee-inclusive BTC validation showed negative net expectancy. Intraday and Swing remain available.",
+    recapStatus: "dry-run-only",
+    recapNotes: "P4-55 · Simulasi BTCUSDT. Posisi long di spot dan short di perpetual linear.",
   },
   MEAN_REVERSION: {
     pdfName: "Mean Reversion",
@@ -108,35 +87,16 @@ const STRATEGY_RECAP_CATALOG = {
     recapNotes:
       "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
   },
-  BREAKOUT_RETEST: {
+  BREAKOUT_STORM: {
     pdfName: "Breakout Storm",
     concept: "End-of-day BTC range breakout with volume confirmation, adaptive ATR risk, spot longs, and short entries only on confirmed bear breakdowns.",
     indicators: "SMA 200, 20-day range, 10-day exit channel, relative volume, ATR 14 / prior 90-day ATR-percent median, and historical perpetual funding.",
     pdfTradeType: "Swing",
     runtimeTradeTypes: ["Swing"],
-    recapStatus: "backtest-only",
+    recapStatus: "dry-run-only",
     recapNotes: "R3-A paper/backtest profile. App execution uses 1h candles; this is not a direct reproduction of the minute-resolution 10-year research run and is not enabled for live orders.",
   },
-  ICT_STYLE_TRADING: {
-    pdfName: "ICT-style trading",
-    concept: "Liquidity raid, market structure shift, FVG/OTE/kill-zone session entries (subset implemented).",
-    indicators: "Session time (kill zones), prior session H/L, FVG, displacement.",
-    pdfTradeType: "Especially Intraday",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
-  },
-  LIQUIDATION_SQUEEZE: {
-    pdfName: "Liquidation/Squeeze Trading",
-    concept: "Trade forced liquidation / squeeze dislocations and funding extremes.",
-    indicators: "Liquidation proxy (wick displacement), OI, funding rate (fail-open when unavailable).",
-    pdfTradeType: "Scalping, Intraday",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "partial",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
-  },
+
 };
 
 function getRecapEntry(key) {

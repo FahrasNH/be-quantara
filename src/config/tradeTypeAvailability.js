@@ -23,10 +23,6 @@ const TRADE_TYPE_ALIASES = Object.freeze({
 // its risk share to the remaining legs.
 const NATURAL_TRADE_TYPE_ORDER = Object.freeze(["Scalping", "Intraday", "Swing"]);
 
-// AMT Scalping is negative net of fees in the validated BTC replay. Keep the
-// switch hard-closed across backtest, dry-run, and live until revalidated.
-const AMT_SCALPING_SHELVED = true;
-
 function normalizeTradeType(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return null;
@@ -56,45 +52,14 @@ function resolveTradeType(config = {}) {
   return null;
 }
 
-function isAmtScalpingShelved(config = {}) {
-  return AMT_SCALPING_SHELVED && resolveTradeType(config) === "Scalping";
-}
-
-function isAmtStrategyKey(strategyKey) {
-  return new Set([
-    "AUCTION_MARKET_THEORY",
-    "AMT",
-    "TS_VP",
-    "VOLUME_PROFILE",
-  ]).has(String(strategyKey || "").trim().toUpperCase());
-}
-
-/** Remove disabled AMT legs before candles are fetched or a leg is executed. */
-function filterDisabledTradeTypes(strategyKey, typeOrder) {
-  if (!Array.isArray(typeOrder) || !isAmtStrategyKey(strategyKey)) return typeOrder;
-  return typeOrder.filter((type) => normalizeTradeType(type) !== "Scalping");
-}
-
-/**
- * Resolve the denominator used by the per-type risk ladder.
- *
- * AMT deliberately has only Intraday + Swing in its executable catalog, but
- * its combined risk cap was calibrated against the original 3-leg ladder.
- * Keep Scalping in that denominator while leaving it absent from execution.
- */
 function resolveNaturalRiskTypeOrder(strategyKey, requestedOrder) {
-  if (isAmtStrategyKey(strategyKey)) return [...NATURAL_TRADE_TYPE_ORDER];
   if (Array.isArray(requestedOrder) && requestedOrder.length) return [...requestedOrder];
   return [...NATURAL_TRADE_TYPE_ORDER];
 }
 
 module.exports = {
-  AMT_SCALPING_SHELVED,
   NATURAL_TRADE_TYPE_ORDER,
   normalizeTradeType,
   resolveTradeType,
-  isAmtScalpingShelved,
-  isAmtStrategyKey,
-  filterDisabledTradeTypes,
   resolveNaturalRiskTypeOrder,
 };

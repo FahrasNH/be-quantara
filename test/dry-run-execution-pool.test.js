@@ -31,12 +31,12 @@ test("VAULT dry-run keeps the complete technical component pool", () => {
 });
 
 test("getComponentPoolUpToTier accumulates tiers", () => {
-  assert.equal(getComponentPoolUpToTier("FORGE").length, 6);
+  assert.equal(getComponentPoolUpToTier("FORGE").length, 4);
 });
 
 test("dry filter restores the complete component pool", () => {
   const dry = filterStrategiesByMode(
-    ["SMART_MONEY_CONCEPTS", "BREAKOUT_RETEST"],
+    ["SMART_MONEY_CONCEPTS", "BREAKOUT_STORM"],
     "dry",
   );
   assert.deepEqual(dry, getAllDryRunComponentPool());

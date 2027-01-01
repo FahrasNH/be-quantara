@@ -7,7 +7,7 @@
  * dengan harga SL/TP aktual dan multiplier-nya (AC-04).
  *
  * slMultiplier/tpMultiplier diturunkan dari jarak SL/TP terhadap ATR agar akurat
- * lintas-strategi — termasuk saat ADAPTIVE_FUSION / BREAKOUT_RETEST meng-override
+ * lintas-strategi — termasuk saat ADAPTIVE_FUSION / BREAKOUT_STORM meng-override
  * jarak per-komponen (bukan sekadar atrMultiplier statis).
  * ─────────────────────────────────────────────────────────────────────────────
  */
@@ -23,9 +23,9 @@ const round4 = (v) => (Number.isFinite(v) ? parseFloat(v.toFixed(4)) : null);
  */
 const STRATEGY_ABBREV_TO_KEY = {
   AF: "SMART_MONEY_CONCEPTS",
-  TS: "TREND_FOLLOWING",
+  TS: "TREND_SURGE",
   MD: "MEAN_REVERSION",
-  BS: "BREAKOUT_RETEST",
+  BS: "BREAKOUT_STORM",
 };
 
 /**

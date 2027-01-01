@@ -12,7 +12,7 @@ const ReportGeneratorService = require("../../analytics/services/ReportGenerator
 const OptimizationAnalysisService = require("../../analytics/services/OptimizationAnalysisService");
 const { simulateTrade, applyTradingCosts } = require("../../../../scripts/lib/simulator");
 const { STRATEGIES, resolveStrategyDefaults } = require("#config/strategyDefaults.js");
-const { normalizeStrategyKey, ingressNormalizeStrategyKey, STRATEGY_ABBREV } = require("../../../config/strategyKeyNormalizer");
+const { isPortfolioStrategy, isRetiredStrategy, normalizeStrategyKey, ingressNormalizeStrategyKey, STRATEGY_ABBREV } = require("../../../config/strategyKeyNormalizer");
 const GrokConfirmService = require("../../research/services/GrokConfirmService");
 const GrokConfirmBatchProcessor = require("../../research/services/GrokConfirmBatchProcessor");
 const GrokBacktestJobService = require("../../research/services/GrokBacktestJobService");
@@ -21,7 +21,7 @@ const cfg = require("../../../config/env");
 const { symbolNotAllowedError } = require("../../../shared/constants/allowedSymbols");
 
 // Gen2 canonical engines for picker/list APIs (legacy aliases accepted at ingress via normalize).
-const USER_STRATEGY_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
+const USER_STRATEGY_KEYS = ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
 const GROK_CONFIRM_MAX_SIGNALS = 500;
 
 function rejectDisallowedSymbol(res, symbol) {
@@ -45,11 +45,11 @@ function validateGrokConfirmPayload(body) {
     String(strategyKeyRaw || "").toUpperCase(),
     { source: "backtest.grokConfirm" }
   );
-  if (!USER_STRATEGY_KEYS.includes(strategyKey)) {
+  if (!USER_STRATEGY_KEYS.includes(strategyKey) || isPortfolioStrategy(strategyKey)) {
     return {
       error: {
         status: 400,
-        message: "Grok Confirm Gate hanya untuk strategi Adaptive Fusion, Trend Surge (TREND_FOLLOWING), Mean Drift (MEAN_REVERSION), dan Breakout (BREAKOUT_RETEST)",
+        message: "Grok Confirm Gate hanya untuk Adaptive Fusion dan Mean Drift.",
       },
     };
   }
@@ -818,6 +818,9 @@ module.exports = function createBacktestRouter(context) {
     if (!Array.isArray(candles) || candles.length < 50) {
       return res.status(400).json({ ok: false, error: "Minimal 50 candles diperlukan" });
     }
+    if (isRetiredStrategy(strategyKey) || isPortfolioStrategy(strategyKey)) {
+      return res.status(400).json({ ok: false, error: "Strategi tidak tersedia di simulator sederhana." });
+    }
     const normalized = candles.map(c => ({
       open: Number(c.open),
       high: Number(c.high),
@@ -871,7 +874,13 @@ module.exports = function createBacktestRouter(context) {
     } = req.body;
 
     const sym = (pair || symbol || "").toUpperCase();
-    const strategyKey = String(strategyKeyRaw || "ADAPTIVE_FUSION").toUpperCase();
+    const strategyKey = normalizeStrategyKey(String(strategyKeyRaw || "ADAPTIVE_FUSION").trim().toUpperCase());
+    if (isRetiredStrategy(strategyKey) || parameters?.selectedComponents?.some?.(isRetiredStrategy) || !STRATEGIES[strategyKey]) {
+      return res.status(400).json({ ok: false, error: "Strategi tidak tersedia." });
+    }
+    if (isPortfolioStrategy(strategyKey) && sym !== "BTCUSDT") {
+      return res.status(400).json({ ok: false, error: "Profil ini hanya mendukung BTCUSDT." });
+    }
     if (!sym) return res.status(400).json({ ok: false, error: "symbol/pair is required" });
     if (rejectDisallowedSymbol(res, sym)) return;
 

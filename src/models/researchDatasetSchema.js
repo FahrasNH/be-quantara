@@ -21,17 +21,11 @@ const SMC_FEATURE_SCORE_KEYS = Object.freeze([
 /** All strategy component score key prefixes for future expansion. */
 const STRATEGY_FEATURE_SCORE_PREFIXES = Object.freeze({
   SMART_MONEY_CONCEPTS: SMC_FEATURE_SCORE_KEYS,
-  ICT_STYLE_TRADING: ["icetScore"],
   SUPPLY_AND_DEMAND: ["sdScore"],
-  TREND_FOLLOWING: ["tfScore"],
   MEAN_REVERSION: ["mrScore"],
-  BREAKOUT_RETEST: ["brScore"],
-  MARKET_STRUCTURE: ["msScore"],
   WYCKOFF: ["wyckoffScore"],
   VOLUME_SPREAD_ANALYSIS: ["vsaScore"],
-  AUCTION_MARKET_THEORY: ["amtScore"],
   STATISTICAL_ARBITRAGE: ["statarbScore"],
-  LIQUIDATION_SQUEEZE: ["liqsqzScore"],
 });
 
 /** ComponentScoringEngine breakdown key → SSOT featureScores key (SMC). */

@@ -189,7 +189,7 @@ function buildEngine(perfMap = {}, mode = "shadow") {
 
 const PERF_BASE = {
   ADAPTIVE_FUSION: { winRate: 0.55, profitFactor: 1.8, sharpe: 1.2, sampleSizeValid: true },
-  TREND_FOLLOWING: { winRate: 0.50, profitFactor: 1.5, sharpe: 0.9, sampleSizeValid: true },
+  WYCKOFF: { winRate: 0.50, profitFactor: 1.5, sharpe: 0.9, sampleSizeValid: true },
   MEAN_REVERSION:  { winRate: 0.45, profitFactor: 1.3, sharpe: 0.7, sampleSizeValid: true },
 };
 
@@ -200,7 +200,7 @@ for (let i = 1; i <= 10; i++) {
     clearMock();
     const engine = buildEngine(PERF_BASE, "shadow");
     const inds   = mockIndicators();
-    const strats = ["ADAPTIVE_FUSION", "TREND_FOLLOWING", "MEAN_REVERSION"];
+    const strats = ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION"];
     const r1     = await engine.recommend(sym, inds, strats);
     const r2     = await engine.recommend(sym, inds, strats);
     assert(JSON.stringify(r1.recommendations) === JSON.stringify(r2.recommendations), "Recommendations differ between calls");
@@ -214,8 +214,8 @@ for (let i = 1; i <= 10; i++) {
 
 _promises.push(t("#11 [B] top rec = highest-Sharpe strategy", async () => {
   clearMock();
-  const e = buildEngine({ ADAPTIVE_FUSION: { winRate:0.6, profitFactor:2.0, sharpe:2.0, sampleSizeValid:true }, TREND_FOLLOWING: { winRate:0.5, profitFactor:1.5, sharpe:1.0, sampleSizeValid:true } });
-  const r = await e.recommend("BTCUSDT", mockIndicators(), ["ADAPTIVE_FUSION","TREND_FOLLOWING"]);
+  const e = buildEngine({ ADAPTIVE_FUSION: { winRate:0.6, profitFactor:2.0, sharpe:2.0, sampleSizeValid:true }, WYCKOFF: { winRate:0.5, profitFactor:1.5, sharpe:1.0, sampleSizeValid:true } });
+  const r = await e.recommend("BTCUSDT", mockIndicators(), ["ADAPTIVE_FUSION","WYCKOFF"]);
   assert(r.recommendations[0].strategyKey === "ADAPTIVE_FUSION", `Expected ADAPTIVE_FUSION, got ${r.recommendations[0].strategyKey}`);
 }));
 
@@ -536,7 +536,7 @@ for (let i = 0; i < 10; i++) {
     clearMock();
     const e = buildEngine(PERF_BASE);
     const start = Date.now();
-    await e.recommend(sym, inds, ["ADAPTIVE_FUSION","TREND_FOLLOWING","MEAN_REVERSION"]);
+    await e.recommend(sym, inds, ["ADAPTIVE_FUSION","WYCKOFF","MEAN_REVERSION"]);
     const ms = Date.now() - start;
     assert(ms < 100, `Too slow: ${ms}ms >= 100ms`);
   }));

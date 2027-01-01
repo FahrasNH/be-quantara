@@ -254,7 +254,7 @@ class AdaptiveStrategyEngine extends BotEngine {
     // The dry-run news experiment is owned by BotEngine's Grok/news pipeline,
     // not the technical AFS detector. Keep this escape hatch here because old
     // callers can still instantiate AdaptiveStrategyEngine directly.
-    if (this.config.strategyKey === DRY_RUN_NEWS_STRATEGY_KEY) {
+    if (this.portfolio || this.config.strategyKey === DRY_RUN_NEWS_STRATEGY_KEY) {
       return super._tick();
     }
     try {

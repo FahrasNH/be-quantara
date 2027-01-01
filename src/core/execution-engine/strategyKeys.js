@@ -7,9 +7,7 @@ const { normalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
 const GROK_CONFIRM_STRATEGIES = new Set([
   "SMART_MONEY_CONCEPTS",
   "ADAPTIVE_FUSION",
-  "TREND_FOLLOWING",
   "MEAN_REVERSION",
-  "BREAKOUT_RETEST",
 ]);
 
 const MR_STRATEGY_KEYS = new Set(["MEAN_REVERSION"]);

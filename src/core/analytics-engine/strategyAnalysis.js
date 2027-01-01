@@ -37,9 +37,9 @@ function analyzeStrategyFit(marketData, currentStrategy) {
   const signals = [];
   const scores  = {
     SMART_MONEY_CONCEPTS:  0,
-    TREND_FOLLOWING:   0,
+    TREND_SURGE:   0,
     MEAN_REVERSION:   0,
-    BREAKOUT_RETEST:   0,
+    BREAKOUT_STORM:   0,
   };
 
   // === Market regime detection ===
@@ -60,17 +60,20 @@ function analyzeStrategyFit(marketData, currentStrategy) {
   scores.SMART_MONEY_CONCEPTS += highVolume  ? 5  : 0;
   scores.SMART_MONEY_CONCEPTS += emaStrong   ? 7  : 0;
 
-  // === TREND_FOLLOWING score ===
+  // === TREND_SURGE score ===
   // Perlu trend kuat + volume support
   if (emaBullish && emaStrong && highVolume && !rsiOverbought) {
-    scores.TREND_FOLLOWING += 25;
+    scores.TREND_SURGE += 25;
     signals.push({ type: 'bullish_momentum', confidence: 'high' });
   }
   if (!emaBullish && emaStrong && highVolume && !rsiOversold) {
-    scores.TREND_FOLLOWING += 20;
+    scores.TREND_SURGE += 20;
     signals.push({ type: 'bearish_momentum', confidence: 'high' });
   }
-  scores.TREND_FOLLOWING += lowVolume ? -15 : 0; // volume lemah = penalty besar
+  scores.TREND_SURGE += lowVolume ? -15 : 0; // volume lemah = penalty besar
+
+  // The Trend Surge portfolio is only defined for BTCUSDT.
+  if (String(marketData.symbol || "").toUpperCase() !== "BTCUSDT") delete scores.TREND_SURGE;
 
   // === MEAN_REVERSION score ===
   // Perlu ranging market + BB extreme touch
@@ -89,11 +92,12 @@ function analyzeStrategyFit(marketData, currentStrategy) {
     signals.push({ type: 'htf_trend_warning', detail: `MEAN_REVERSION tidak direkomendasikan saat HTF ${htfTrend}` });
   }
 
-  // === BREAKOUT_RETEST score ===
+  // === BREAKOUT_STORM score ===
   // Cocok saat konsolidasi / volatilitas sedang-tinggi + volume breakout
-  scores.BREAKOUT_RETEST += ranging ? 20 : 0;
-  scores.BREAKOUT_RETEST += highVolume ? 10 : 0;
-  scores.BREAKOUT_RETEST += highATR ? 8 : 0;
+  scores.BREAKOUT_STORM += ranging ? 20 : 0;
+  scores.BREAKOUT_STORM += highVolume ? 10 : 0;
+  scores.BREAKOUT_STORM += highATR ? 8 : 0;
+  if (String(marketData.symbol || "").toUpperCase() !== "BTCUSDT") delete scores.BREAKOUT_STORM;
 
   // === Tentukan rekomendasi ===
   const eligible = Object.entries(scores)

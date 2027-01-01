@@ -17,7 +17,7 @@ function validateBreakoutStormRequest(opts = {}) {
   if (parameters.profileId != null && parameters.profileId !== PROFILE.profileId) {
     return `Profil Breakout Storm tidak dikenal. Gunakan ${PROFILE.profileId}.`;
   }
-  if (parameters.selectedComponents != null && !Array.isArray(parameters.selectedComponents)) {
+  if (parameters.selectedComponents != null && (!Array.isArray(parameters.selectedComponents) || parameters.selectedComponents.some(key => key !== KEY))) {
     return "Pilihan komponen Breakout Storm tidak valid.";
   }
   if (opts.entryTfOverride || opts.htfTfOverride || opts.grokGate || opts.ragGate ||

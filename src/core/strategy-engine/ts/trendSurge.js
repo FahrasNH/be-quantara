@@ -44,18 +44,24 @@ function quantity(cash, peak, entry, stop, core, spot) {
 // sizing and settlement rules do not apply to this portfolio.
 function simulate({ days, bars, signals }, {
   from, until, capital = 1000, enableFees = true, enableSlippage = true,
+  resume = null, allowEntry = true,
 }) {
   if (!Number.isFinite(capital) || capital <= 0 || !Number.isSafeInteger(from) ||
       !Number.isSafeInteger(until) || until <= from || from % M5 || until % M5) {
     throw new RangeError("Trend Surge membutuhkan modal positif dan rentang UTC 5 menit yang valid.");
   }
-  const seen = new Set(), trades = [], equity = [];
+  const seen = new Set(resume?.seen), trades = [], equity = [];
   const entrySlip = enableSlippage ? PROFILE.entrySlip : 0;
   const exitSlip = enableSlippage ? PROFILE.exitSlip : 0;
   let cash = capital, balance = capital, peak = capital, dd = 0, ddDate = null;
   let day, info, at, cursor = 0, pause = 0, losses = 0, traded = 0, lost = 0;
   let pos = null, pending = null, stopped = false, halt = false, exposed = 0;
-  const blocked = () => traded >= 4 || losses >= 3 || lost >= 0.06 || halt;
+  if (resume) {
+    ({ cash, balance, peak, dd, ddDate, day, pause, losses, traded, lost, pos, pending, stopped, halt } = resume);
+    info = days.get(day);
+    if (day !== Math.floor(from / DAY) * DAY) day = null;
+  }
+  const blocked = () => !allowEntry || traded >= 4 || losses >= 3 || lost >= 0.06 || halt;
 
   function mark(high, low) {
     if (!(low > 0) || !Number.isFinite(high)) throw new RangeError("Invalid Trend Surge equity");
@@ -170,7 +176,10 @@ function simulate({ days, bars, signals }, {
   }
   if (!info) throw new Error("Data 5m Trend Surge kosong.");
   equity.push({ timestamp: until, balance, phase: info.phase });
-  return { cash, balance, peak, dd, ddDate, halt, trades, equity, open: pos, pending,
+  // Only recent Donchian buckets can recur on the next 5m decision.
+  const checkpoint = { cash, balance, peak, dd, ddDate, day, pause, losses, traded, lost,
+    pos, pending, stopped, halt, seen: [...seen].slice(-8) };
+  return { cash, balance, peak, dd, ddDate, halt, trades, equity, open: pos, pending, checkpoint,
     exposure: exposed * M5 / (until - from) };
 }
 
@@ -183,7 +192,7 @@ function runTrendSurge({ daily, h4, m15, bars }, options) {
       inputs.m15.filter(b => b.timestamp + M15 <= from).length < 100) {
     throw new Error("Data pemanasan Trend Surge tidak cukup. Dibutuhkan minimal 50 minggu lengkap sebelum mulai.");
   }
-  return simulate({ days: dailyContext(inputs.daily), bars, signals: buildSignals(inputs) }, options);
+  return simulate({ days: dailyContext(inputs.daily), bars, signals: buildSignals({ ...inputs, since: from }) }, options);
 }
 
 module.exports = { PROFILE, M5, dailyContext, quantity, simulate, runTrendSurge };

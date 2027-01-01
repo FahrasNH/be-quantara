@@ -57,10 +57,9 @@ async function main() {
     assert.strictEqual(keys, "MARKET_STRUCTURE");
   });
 
-  await test("umbrella TREND_SURGE fans out to TS components", () => {
+  await test("TREND_SURGE retains its own identity", () => {
     const keys = _resolveRagStrategyFilterKeys({}, { strategyKey: "TREND_SURGE" });
-    assert.ok(Array.isArray(keys));
-    assert.deepStrictEqual(keys, ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"]);
+    assert.deepStrictEqual(keys, "TREND_SURGE");
   });
 
   await test("umbrella ADAPTIVE_FUSION fans out to AF components", () => {
@@ -75,11 +74,9 @@ async function main() {
     assert.deepStrictEqual(keys, ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
   });
 
-  await test("umbrella BREAKOUT_STORM fans out to BS race participants", () => {
+  await test("BREAKOUT_STORM retains its own identity", () => {
     const keys = _resolveRagStrategyFilterKeys({}, { strategyKey: "BREAKOUT_STORM" });
-    assert.ok(Array.isArray(keys));
-    assert.ok(keys.includes("ICT_STYLE_TRADING"));
-    assert.ok(keys.includes("LIQUIDATION_SQUEEZE"));
+    assert.strictEqual(keys, "BREAKOUT_STORM");
   });
 
   await test("winningComponent preferred over umbrella ctx", () => {
@@ -107,14 +104,14 @@ async function main() {
     assert.ok(Math.abs(score - (RAG_MIN_SUPPORT - 1) / RAG_MIN_SUPPORT) < 1e-9);
   });
 
-  await test("resolveRagStrategyFilterKeys SSOT — TREND_SURGE fan-out", () => {
+  await test("resolveRagStrategyFilterKeys SSOT — TREND_SURGE portfolio", () => {
     assert.deepStrictEqual(
       resolveRagStrategyFilterKeys("TREND_SURGE"),
-      ["TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY"],
+      ["TREND_SURGE"],
     );
   });
 
-  await test("_applyRagGate — umbrella ctx passes array to VectorStore", async () => {
+  await test("_applyRagGate — portfolio ctx passes its key to VectorStore", async () => {
     let capturedFilter = null;
     const deps = makeMockDeps([]);
     deps.vs.findSimilar = async (_vec, _k, filters) => {
@@ -127,11 +124,7 @@ async function main() {
       { strategyKey: "TREND_SURGE", symbol: "BTCUSDT" },
       { deps },
     );
-
-    assert.ok(Array.isArray(capturedFilter.strategyKey));
-    assert.deepStrictEqual(capturedFilter.strategyKey, [
-      "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
-    ]);
+    assert.strictEqual(capturedFilter.strategyKey, "TREND_SURGE");
   });
 
   await test("_applyRagGate — uses per-trade key in VectorStore filter", async () => {

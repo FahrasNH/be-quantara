@@ -46,23 +46,14 @@ test("resolveAblationStrategyKey resolves umbrella keys to active racer + compon
   assert.equal(svc.resolveAblationStrategyKey("SMART_MONEY_CONCEPTS", { afActiveRacers: ["WYCKOFF"] }), "WYCKOFF");
   assert.equal(svc.resolveAblationStrategyKey("WYCKOFF", {}), "WYCKOFF");
   assert.equal(svc.resolveAblationStrategyKey("VOLUME_SPREAD_ANALYSIS", {}), "VOLUME_SPREAD_ANALYSIS");
-  assert.equal(svc.resolveAblationStrategyKey("TREND_FOLLOWING", {}), "TREND_FOLLOWING");
-  assert.equal(svc.resolveAblationStrategyKey("MARKET_STRUCTURE", {}), "MARKET_STRUCTURE");
-  assert.equal(svc.resolveAblationStrategyKey("AUCTION_MARKET_THEORY", {}), "AUCTION_MARKET_THEORY");
   assert.equal(svc.resolveAblationStrategyKey("MEAN_REVERSION", {}), "MEAN_REVERSION");
   assert.equal(svc.resolveAblationStrategyKey("SUPPLY_AND_DEMAND", {}), "SUPPLY_AND_DEMAND");
   assert.equal(svc.resolveAblationStrategyKey("STATISTICAL_ARBITRAGE", {}), "STATISTICAL_ARBITRAGE");
-  // BREAKOUT_RETEST is halted by default → primary active racer is ICT
-  assert.equal(svc.resolveAblationStrategyKey("BREAKOUT_RETEST", {}), "ICT_STYLE_TRADING");
-  assert.equal(svc.resolveAblationStrategyKey("ICT_STYLE_TRADING", {}), "ICT_STYLE_TRADING");
-  assert.equal(svc.resolveAblationStrategyKey("LIQUIDATION_SQUEEZE", {}), "LIQUIDATION_SQUEEZE");
 });
 
 const ALL_COMPONENT_KEYS = [
   "SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS",
-  "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
   "MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
-  "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
 ];
 
 test("every strategy exposes an ordered ablation schema (first=candidate, last=passed)", () => {

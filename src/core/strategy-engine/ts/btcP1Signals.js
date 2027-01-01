@@ -29,7 +29,7 @@ function completeWeeks(days) {
   return weeks;
 }
 
-function buildSignals({ m15, h4, daily, intradayBreakoutQuality = null }) {
+function buildSignals({ m15, h4, daily, intradayBreakoutQuality = null, since = 0 }) {
   const strengths = computeDailyTrendStrength({
     high: daily.map(c => c.high), low: daily.map(c => c.low), close: daily.map(c => c.close),
   });
@@ -51,6 +51,7 @@ function buildSignals({ m15, h4, daily, intradayBreakoutQuality = null }) {
     let j = -1;
     for (let i = 50; i < candles.length; i++) {
       const bar = candles[i];
+      if (bar.timestamp + barMs < since) continue;
       // Match the engine's closed higher timeframe at entry-bar open.
       while (j + 1 < higher.length && higher[j + 1].timestamp + trendMs <= bar.timestamp) j++;
       if (j < 49 || higher[j].timestamp + 2 * trendMs <= bar.timestamp || !Number.isFinite(trend.adx[j])) continue;
@@ -80,7 +81,8 @@ function buildSignals({ m15, h4, daily, intradayBreakoutQuality = null }) {
         config: entryConfig,
       });
       if (!trendState.lastDonchianBreakoutKey) continue;
-      const breakoutKey = leg + ":" + trendState.lastDonchianBreakoutKey;
+      // A rolling warm-up window changes array indices between dry-run ticks.
+      const breakoutKey = leg + ":" + mtf.candles[mtfIdx].timestamp;
       const candidate = {
         leg, decision, breakoutKey, side: signal, close: bar.close, atr: indicators.atr[i], rsi: indicators.rsi[i],
         strength: strengths[day], adx: trend.adx[j], volumeRatio: bar.volume / indicators.volSMA[i],

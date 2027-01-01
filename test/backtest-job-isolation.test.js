@@ -275,41 +275,6 @@ console.log("\n=== Backtest Job Isolation Tests ===\n");
     assert.strictEqual(smcOnly.afCombinationMode, "smc_only");
   });
 
-  await test("AMT / AUCTION_MARKET_THEORY hides Scalping and pins single-racer isolation", () => {
-    const {
-      applyStrategyJobDefaults,
-      MULTI_TYPE_STRATEGY_MAP,
-    } = require("../src/server/services/runBacktestJob");
-    const { STRATEGY_SUPPORTED_TYPES } = require("../src/constants/strategySupportedTypes");
-
-    // AMT Scalping is fee-negative and shelved across backtest, dry-run, and live.
-    assert.deepStrictEqual(STRATEGY_SUPPORTED_TYPES.AUCTION_MARKET_THEORY, ["Intraday", "Swing"]);
-    assert.deepStrictEqual(MULTI_TYPE_STRATEGY_MAP.AUCTION_MARKET_THEORY, ["Intraday", "Swing"]);
-    assert.deepStrictEqual(MULTI_TYPE_STRATEGY_MAP.MARKET_STRUCTURE, ["Scalping", "Intraday", "Swing"]);
-
-    const standalone = applyStrategyJobDefaults("AUCTION_MARKET_THEORY", {});
-    assert.deepStrictEqual(standalone.selectedComponents, ["AUCTION_MARKET_THEORY"]);
-    assert.deepStrictEqual(standalone.tsActiveRacers, ["AUCTION_MARKET_THEORY"]);
-    assert.strictEqual(standalone.activeTypes, undefined);
-
-    // FE Advanced collapse AUCTION_MARKET_THEORY → TREND_FOLLOWING must NOT strip Swing
-    const feCollapse = applyStrategyJobDefaults("TREND_FOLLOWING", {
-      selectedComponents: ["AUCTION_MARKET_THEORY"],
-    });
-    assert.strictEqual(feCollapse.activeTypes, undefined);
-  });
-
-  await test("BREAKOUT_RETEST dedicated backtest uses single mode and ignores live halt", () => {
-    const { applyStrategyJobDefaults } = require("../src/server/services/runBacktestJob");
-    const out = applyStrategyJobDefaults("BREAKOUT_RETEST", { selectedComponents: ["BREAKOUT_RETEST"] });
-    assert.strictEqual(out.bsCombinationMode, "single");
-    assert.strictEqual(out.bsBrHalted, false);
-    assert.deepStrictEqual(out.bsActiveRacers, ["BREAKOUT_RETEST"]);
-    const raceOnly = applyStrategyJobDefaults("BREAKOUT_RETEST", { selectedComponents: ["ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE"] });
-    assert.strictEqual(raceOnly.bsCombinationMode, undefined);
-    assert.strictEqual(raceOnly.bsBrHalted, undefined);
-  });
-
   await test("worker crash path marks job failed without throwing in parent", async () => {
     // Simulate worker exit failure via cancel+fail semantics on a fresh job object.
     const jobId = BacktestJobService.createJob("u2", {

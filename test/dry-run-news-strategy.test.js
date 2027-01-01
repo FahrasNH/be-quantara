@@ -17,7 +17,7 @@ assert.strictEqual(isDryRunMode(false), false);
 assert.strictEqual(isDryRunMode("false"), false);
 assert.strictEqual(resolveRuntimeStrategyKey("SMART_MONEY_CONCEPTS", true), "SMART_MONEY_CONCEPTS");
 assert.strictEqual(resolveRuntimeStrategyKey(DRY_RUN_NEWS_STRATEGY_KEY, true), DRY_RUN_NEWS_STRATEGY_KEY);
-assert.strictEqual(resolveRuntimeStrategyKey("TREND_FOLLOWING", false), "TREND_FOLLOWING");
+assert.strictEqual(resolveRuntimeStrategyKey("WYCKOFF", false), "WYCKOFF");
 assert.deepStrictEqual(
   resolveDryRunStrategies([], true),
   DRY_RUN_COMPONENT_STRATEGIES,
@@ -51,12 +51,12 @@ assert.strictEqual(coordinator.capitalPerStrategy, 100 / DRY_RUN_COMPONENT_STRAT
 const liveCoordinator = new MultiStrategyCoordinator({
   userId: "policy-live-test",
   symbol: "BTCUSDT",
-  strategies: ["TREND_FOLLOWING"],
+  strategies: ["WYCKOFF"],
   totalCapital: 100,
   dryRun: "false",
   engineFactory: () => ({}),
 });
-assert.deepStrictEqual(liveCoordinator.strategies, ["TREND_FOLLOWING"]);
+assert.deepStrictEqual(liveCoordinator.strategies, ["WYCKOFF"]);
 assert.strictEqual(liveCoordinator.dryRun, false);
 
 console.log("dry-run-news-strategy.test.js: all assertions passed");

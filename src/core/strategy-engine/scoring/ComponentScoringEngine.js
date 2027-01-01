@@ -3,7 +3,7 @@
 /**
  * ComponentScoringEngine.js — Sprint 16 EPIC
  *
- * Unified 0-100 graded, explainable component scoring for all 12 live strategies.
+ * Unified 0-100 graded, explainable component scoring for AF and MD components.
  * Rubric weights from Notion EPIC (initial calibration; evidence-weighted tuning via SSOT).
  *
  * Interface: scoreComponent(strategyKey, features) → { total, breakdown }
@@ -22,14 +22,9 @@ const {
 } = require("./scoringUtils");
 
 const {
-  extractTsTfEnrichment,
-  extractTsMsEnrichment,
-  extractTsVpEnrichment,
   extractMdMrEnrichment,
   extractMdSdEnrichment,
   extractMdSaEnrichment,
-  extractBsIctEnrichment,
-  extractBsLsEnrichment,
   extractAfVsaEnrichment,
   extractAfWyckoffEnrichment,
   extractSmcEnrichment,
@@ -119,32 +114,6 @@ function scoreSmc(f, opts = {}) {
   return finalizeBreakdown(buildSmcBreakdown(f, rubric));
 }
 
-function scoreIct(f) {
-  const kzHour = f.ictKillZoneHour;
-  let killZone = 0;
-  if (kzHour != null) {
-    // London 7-10, NY 12-15 UTC — peak windows
-    const inLondon = kzHour >= 7 && kzHour <= 10;
-    const inNy = kzHour >= 12 && kzHour <= 15;
-    killZone = inLondon || inNy ? 20 : linearPts(1 - Math.min(
-      Math.abs(kzHour - 8.5), Math.abs(kzHour - 13.5),
-    ) / 6, 0, 1, 12);
-  }
-  const breakdown = {
-    killZoneTiming: killZone,
-    liquidityRaidDepth: sweetSpotPts(f.ictRaidDepthAtr, {
-      peak: 0.6, inner: 0.2, outer: 1.8, maxPts: 20, floor: 3,
-    }),
-    mssStrength: linearPts(Math.abs(f.ictMssPct ?? 0), 0.15, 1.0, 20),
-    volumeConfirmation: linearPts(f.ictVolumeRatio, 1.0, 2.5, 15),
-    reversalQuality: booleanPts(f.ictReversal, 15),
-    displacement: sweetSpotPts(f.ictRaidDepthAtr, {
-      peak: 0.5, inner: 0.15, outer: 1.2, maxPts: 10, floor: 2,
-    }),
-  };
-  return finalizeBreakdown(breakdown);
-}
-
 function scoreSupplyDemand(f) {
   const breakdown = {
     zoneFreshness: inverseLinearPts(f.sdTimeToRetestBars, 3, 80, 20),
@@ -159,19 +128,6 @@ function scoreSupplyDemand(f) {
     zoneSizeFit: sweetSpotPts(f.sdZoneSizeAtr, {
       peak: 0.8, inner: 0.25, outer: 2.0, maxPts: 15, floor: 3,
     }),
-  };
-  return finalizeBreakdown(breakdown);
-}
-
-function scoreTrendFollowing(f) {
-  const breakdown = {
-    adxStrength: linearPts(f.tfAdxStrength, 18, 45, 25),
-    htfTrendConfirm: booleanPts(f.tfHtfTrendConfirmed, 20),
-    barsInTrendMaturity: sweetSpotPts(f.tfBarsInTrend, {
-      peak: 12, inner: 4, outer: 45, maxPts: 15, floor: 3,
-    }),
-    volume: linearPts(f.tfVolRatio, 1.0, 2.0, 15),
-    donchianBreakout: linearPts(f.tfDonchianPeriod, 10, 30, 10),
   };
   return finalizeBreakdown(breakdown);
 }
@@ -210,43 +166,6 @@ function scoreMeanReversion(f, opts = {}) {
       : 0,
     regimeSuitability: regimePts,
     roomToMean: roomPts,
-  };
-  return finalizeBreakdown(breakdown);
-}
-
-function scoreBreakoutRetest(f) {
-  const breakdown = {
-    squeezeTightness: inverseLinearPts(f.bbSqueezeWidthAtr, 0.15, 1.2, 20),
-    breakoutVolume: linearPts(f.breakoutVolumeRatio ?? f.volumeRatio, 1.1, 2.5, 20),
-    retestQuality: sweetSpotPts(f.retestDepthAtr, {
-      peak: 0.3, inner: 0.08, outer: 1.0, maxPts: 20, floor: 3,
-    }),
-    rejectionWick: linearPts(f.rejectionWickPct, 0.25, 0.75, 15),
-    consolidationMaturity: linearPts(f.consolidationBars, 6, 30, 15),
-    fundingTailwind: f.fundingRateAtEntry != null
-      ? linearPts(Math.abs(f.fundingRateAtEntry), 0.00005, 0.0005, 10)
-      : linearPts(Math.abs(f.fundingForecast24h ?? 0), 0.0001, 0.001, 8),
-  };
-  return finalizeBreakdown(breakdown);
-}
-
-function scoreMarketStructure(f, opts = {}) {
-  const isLong = opts.signal === "LONG";
-  const structureClear = isLong
-    ? booleanPts(f.msHhPattern, 25)
-    : booleanPts(f.msLlPattern, 25);
-  const swingMag = f.msSwingHighPrice != null && f.msSwingLowPrice != null
-    ? linearPts(Math.abs(f.msSwingHighPrice - f.msSwingLowPrice)
-      / Math.max(f.msSwingLowPrice, 1), 0.01, 0.08, 20)
-    : 10;
-  const breakdown = {
-    structureClarity: structureClear,
-    pullbackDepthFit: sweetSpotPts(f.msPullbackDepthAtr, {
-      peak: 0.45, inner: 0.12, outer: 1.5, maxPts: 20, floor: 3,
-    }),
-    swingStrength: swingMag,
-    pullbackConfirm: booleanPts(f.msPullbackConfirmed, 20),
-    htfAlignment: booleanPts(opts.htfAligned ?? f.htfAligned, 15),
   };
   return finalizeBreakdown(breakdown);
 }
@@ -325,43 +244,6 @@ function scoreVsa(f) {
   return finalizeBreakdown(breakdown);
 }
 
-function scoreAmt(f, opts = {}) {
-  const price = f.price ?? opts.price;
-  const poc = f.vpPocLevel;
-  const vah = f.vpVahLevel;
-  const val = f.vpValLevel;
-  const vwap = f.vpVwapLevel;
-  let edgePts = 0;
-  let pocPts = 0;
-  let vwapPts = 0;
-  if (price != null) {
-    if (vah != null && val != null) {
-      const edgeDist = Math.min(Math.abs(price - vah), Math.abs(price - val));
-      const vaWidth = Math.abs(vah - val);
-      edgePts = vaWidth > 0
-        ? linearPts(edgeDist / vaWidth, 0.05, 0.45, 25)
-        : proximityPts(edgeDist / Math.max(price, 1), 0.02, 20);
-    }
-    if (poc != null) {
-      pocPts = proximityPts(Math.abs(price - poc) / Math.max(price, 1), 0.025, 20);
-    }
-    if (vwap != null) {
-      vwapPts = proximityPts(Math.abs(price - vwap) / Math.max(vwap, 1), 0.015, 20);
-    }
-  }
-  const breakdown = {
-    valueAreaEdge: edgePts,
-    pocMagnetism: pocPts,
-    vwapRelationship: vwapPts,
-    triggerTypeQuality: enumPts(f.vpTriggerType, {
-      VAH_REJECTION: 1, VAL_REJECTION: 1, POC_MAGNET: 0.85,
-      VA_BREAKOUT: 0.7, VA_REENTRY: 0.75,
-    }, 20),
-    acceptanceRejection: linearPts(f.vpAcceptanceScore ?? 0.5, 0.3, 1.0, 15),
-  };
-  return finalizeBreakdown(breakdown);
-}
-
 function scoreStatArb(f) {
   const breakdown = {
     zScoreExtremity: linearPts(Math.abs(f.saZScore ?? 0), 1.5, 3.5, 30),
@@ -377,37 +259,13 @@ function scoreStatArb(f) {
   return finalizeBreakdown(breakdown);
 }
 
-function scoreLiquidationSqueeze(f) {
-  const breakdown = {
-    oiPercentileExtremity: linearPts(f.lsOiPercentile, 70, 98, 25),
-    liqClusterProximity: proximityPts(
-      f.lsLiquidationDistancePct ?? (f.lsLiquidationLevel != null ? 0.02 : null),
-      0.06,
-      20,
-    ),
-    wickReclaimDepth: sweetSpotPts(f.lsWickDepthAtr, {
-      peak: 0.7, inner: 0.2, outer: 2.0, maxPts: 20, floor: 3,
-    }),
-    bbWidthPercentile: linearPts(f.lsBbWidthPercentile, 10, 85, 15),
-    oiForecast: linearPts(Math.abs(f.lsOiForecast24h ?? 0), 0.02, 0.15, 10),
-    squeezeConfirmation: linearPts(f.lsBbWidthExpansion ?? f.lsBbWidth, 0.005, 0.04, 10),
-  };
-  return finalizeBreakdown(breakdown);
-}
-
 const SCORERS = Object.freeze({
   SMART_MONEY_CONCEPTS: scoreSmc,
-  ICT_STYLE_TRADING: scoreIct,
   SUPPLY_AND_DEMAND: scoreSupplyDemand,
-  TREND_FOLLOWING: scoreTrendFollowing,
   MEAN_REVERSION: scoreMeanReversion,
-  BREAKOUT_RETEST: scoreBreakoutRetest,
-  MARKET_STRUCTURE: scoreMarketStructure,
   WYCKOFF: scoreWyckoff,
   VOLUME_SPREAD_ANALYSIS: scoreVsa,
-  AUCTION_MARKET_THEORY: scoreAmt,
   STATISTICAL_ARBITRAGE: scoreStatArb,
-  LIQUIDATION_SQUEEZE: scoreLiquidationSqueeze,
 });
 
 /** Resolve scoring key from meta (winner-aware). */
@@ -424,14 +282,9 @@ function buildFeaturesFromMeta(meta, strategyKey) {
   return {
     ...extractSmcEnrichment(meta),
     ...extractBrEnrichment(meta),
-    ...extractTsTfEnrichment(meta),
-    ...extractTsMsEnrichment(meta),
-    ...extractTsVpEnrichment(meta),
     ...extractMdMrEnrichment(meta),
     ...extractMdSdEnrichment(meta),
     ...extractMdSaEnrichment(meta),
-    ...extractBsIctEnrichment(meta),
-    ...extractBsLsEnrichment(meta),
     ...extractAfVsaEnrichment(meta),
     ...extractAfWyckoffEnrichment(meta),
     price: meta.price ?? meta.entryPrice ?? null,

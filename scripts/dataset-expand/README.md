@@ -14,7 +14,7 @@ Batch backtest + ablation **1:1 dengan UI Advance / dry-run / live** — candle 
 
 Jangan menambah knobs research-only di FE Advance atau CLI tanpa mengubah BE SSOT dulu.
 
-### Checklist matching (semua 12 strategi)
+### Checklist matching (6 strategi AF dan MD)
 
 | Field | UI Advance | CLI via-api | Live / dry-run |
 |-------|------------|-------------|----------------|

@@ -23,14 +23,6 @@ const STRATEGY_CONTEXT = {
       "from RSI/EMA values.",
     relevantIndicators: ["htfTrend"],
   },
-  TS: {
-    label: "Trend Following (EMA + Donchian breakout)",
-    methodology:
-      "Entry logic: EMA fast/mid alignment + Donchian channel breakout + volume, filtered " +
-      "by HTF trend and ADX. RSI is a continuation filter (not overbought/oversold reversal). " +
-      "Judge trend strength, breakout validity, and whether RSI leaves room for continuation.",
-    relevantIndicators: ["htfTrend", "rsi", "emaTrendBias"],
-  },
   MD: {
     label: "Mean Reversion (VWAP deviation)",
     methodology:
@@ -40,22 +32,12 @@ const STRATEGY_CONTEXT = {
       "whether HTF regime allows a reversion leg.",
     relevantIndicators: ["htfTrend", "rsi"],
   },
-  BS: {
-    label: "Breakout Trading (BB-squeeze + retest)",
-    methodology:
-      "Entry logic: Bollinger Band Width squeeze (consolidation) → breakout with volume → " +
-      "RETEST of the broken level confirms entry. Judge consolidation quality, volume " +
-      "expansion, and retest validity — EMA/RSI are not entry criteria for this strategy.",
-    relevantIndicators: ["htfTrend"],
-  },
 };
 
 const ENGINE_TO_CONTEXT = {
   SMART_MONEY_CONCEPTS: "SMC",
   ADAPTIVE_FUSION: "SMC",
-  TREND_FOLLOWING: "TS",
   MEAN_REVERSION: "MD",
-  BREAKOUT_RETEST: "BS",
 };
 
 class GrokConfirmPromptBuilder {

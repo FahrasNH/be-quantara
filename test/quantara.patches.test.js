@@ -70,7 +70,7 @@ async function run() {
 }
 
 // ─── Import patch modules (path sesuai struktur repo Quantara) ────────────────
-const { strategyGuard, BLOCKED_STRATEGIES }            = require('../src/middleware/strategyGuard');
+const { strategyGuard, DRY_RUN_ONLY_STRATEGIES }            = require('../src/middleware/strategyGuard');
 const { isDuplicate, makeSignalKey, _resetForTests }   = require('#core/signal-engine/signalIdempotency.js');
 const { meanReversionRegimeFilter, classifyHTFRegime } = require('#core/signal-engine/htfRegimeFilter.js');
 const { analyzeStrategyFit }                           = require('#core/analytics-engine/strategyAnalysis.js');
@@ -90,10 +90,10 @@ function mockReq(body = {}, params = {}, userId = 'user-1234') {
 describe('Quantara Patches', () => {});
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe('[FIX-1] strategyGuard — BREAKOUT_RETEST blocker', () => {
+describe('[FIX-1] strategyGuard — BREAKOUT_STORM blocker', () => {
 
-  it('harus allow BREAKOUT_RETEST dalam dry-run', () => {
-    const req  = mockReq({ strategyKey: 'BREAKOUT_RETEST', dryRun: true });
+  it('harus allow BREAKOUT_STORM dalam dry-run', () => {
+    const req  = mockReq({ strategyKey: 'BREAKOUT_STORM', dryRun: true });
     const res  = mockRes();
     let nextCalled = false;
     strategyGuard(req, res, () => { nextCalled = true; });
@@ -101,8 +101,8 @@ describe('[FIX-1] strategyGuard — BREAKOUT_RETEST blocker', () => {
     assert.strictEqual(res._status, null);
   });
 
-  it('harus blokir BREAKOUT_RETEST live dengan STRATEGY_DRYRUN_ONLY', () => {
-    const req  = mockReq({ strategyKey: 'BREAKOUT_RETEST', dryRun: false });
+  it('harus blokir BREAKOUT_STORM live dengan STRATEGY_DRYRUN_ONLY', () => {
+    const req  = mockReq({ strategyKey: 'BREAKOUT_STORM', dryRun: false });
     const res  = mockRes();
     strategyGuard(req, res, () => { throw new Error('next() tak boleh dipanggil'); });
     assert.strictEqual(res._status, 403);
@@ -119,8 +119,8 @@ describe('[FIX-1] strategyGuard — BREAKOUT_RETEST blocker', () => {
     assert.strictEqual(res._status, null);
   });
 
-  it('harus allow TREND_FOLLOWING', () => {
-    const req  = mockReq({ strategyKey: 'TREND_FOLLOWING' });
+  it('harus allow TREND_SURGE', () => {
+    const req  = mockReq({ strategyKey: 'TREND_SURGE' });
     const res  = mockRes();
     let nextCalled = false;
     strategyGuard(req, res, () => { nextCalled = true; });
@@ -143,8 +143,8 @@ describe('[FIX-1] strategyGuard — BREAKOUT_RETEST blocker', () => {
     assert.strictEqual(nextCalled, true);
   });
 
-  it('BLOCKED_STRATEGIES tidak boleh mengandung BREAKOUT_RETEST', () => {
-    assert.ok(!BLOCKED_STRATEGIES.has('BREAKOUT_RETEST'));
+  it('BREAKOUT_STORM hanya untuk dry-run', () => {
+    assert.ok(DRY_RUN_ONLY_STRATEGIES.has('BREAKOUT_STORM'));
   });
 });
 
@@ -155,7 +155,7 @@ describe('[FIX-3] signalIdempotency — duplicate order prevention', () => {
 
   const BASE_SIGNAL = {
     symbol: 'BTCUSDT',
-    strategy: 'TREND_FOLLOWING',
+    strategy: 'TREND_SURGE',
     candleOpenTime: 1700000000000,
     direction: 'LONG',
   };
@@ -289,10 +289,10 @@ describe('[FIX-2] analyzeStrategyFit — strategy analysis logic', () => {
     lastClose: 2985, bbUpper: 3100, bbLower: 2990,
   };
 
-  it('trending market harus rekomendasikan TREND_FOLLOWING atau SMART_MONEY_CONCEPTS', () => {
+  it('trending market harus rekomendasikan TREND_SURGE atau SMART_MONEY_CONCEPTS', () => {
     const result = analyzeStrategyFit(TRENDING_MARKET, 'ADAPTIVE_FUSION');
     assert.strictEqual(result.ok, true);
-    assert.ok(['TREND_FOLLOWING', 'SMART_MONEY_CONCEPTS'].includes(result.recommended));
+    assert.ok(['TREND_SURGE', 'SMART_MONEY_CONCEPTS'].includes(result.recommended));
   });
 
   it('ranging + BB oversold harus rekomendasikan MEAN_REVERSION', () => {
@@ -301,10 +301,12 @@ describe('[FIX-2] analyzeStrategyFit — strategy analysis logic', () => {
     assert.strictEqual(result.recommended, 'MEAN_REVERSION');
   });
 
-  it('BREAKOUT_RETEST boleh muncul di strategyScores', () => {
-    const result = analyzeStrategyFit(TRENDING_MARKET, 'BREAKOUT_RETEST');
-    assert.ok('BREAKOUT_RETEST' in result.strategyScores);
-    assert.ok(!result.blockedStrategies.includes('BREAKOUT_RETEST'));
+  it('BREAKOUT_STORM hanya muncul di strategyScores BTCUSDT', () => {
+    const result = analyzeStrategyFit(TRENDING_MARKET, 'BREAKOUT_STORM');
+    assert.ok('BREAKOUT_STORM' in result.strategyScores);
+    const alt = analyzeStrategyFit({ ...TRENDING_MARKET, symbol: 'ETHUSDT' }, 'ADAPTIVE_FUSION');
+    assert.ok(!('BREAKOUT_STORM' in alt.strategyScores));
+    assert.ok(!result.blockedStrategies.includes('BREAKOUT_STORM'));
   });
 
   it('response harus mengandung semua required fields', () => {
@@ -338,7 +340,7 @@ describe('[T5-SPRINT] strategyName null guard — warning, tidak crash', () => {
   });
 
   it('resolvedStrategy fallback ke indicators.strategy jika strategyName null', () => {
-    assert.strictEqual(resolveStrategy(null, { strategy: 'TREND_FOLLOWING' }), 'TREND_FOLLOWING');
+    assert.strictEqual(resolveStrategy(null, { strategy: 'TREND_SURGE' }), 'TREND_SURGE');
   });
 
   it('resolvedStrategy fallback ke indicators.firedByStrategy jika strategy juga null', () => {

@@ -30,7 +30,7 @@
 'use strict';
 
 const https = require("https");
-const { normalizeStrategyKey } = require("../../config/strategyKeyNormalizer");
+const { normalizeStrategyKey, isRetiredStrategy } = require("../../config/strategyKeyNormalizer");
 
 // ─── Pair Tier Constants ──────────────────────────────────────────────────────
 // v2.3 spec (PAIR_VOLATILITY.md): tier SEMI_VOLATILE baru ditambahkan sebagai
@@ -62,34 +62,29 @@ const LIQUID_PAIRS = new Set([
 const VOLATILE_PAIRS = new Set([]);
 
 // ─── Strategy Recommendations per Pair Tier ───────────────────────────────────
-// v2.3 spec (PAIR_VOLATILITY.md §6): VOLATILE & SEMI_VOLATILE merekomendasikan
-// MEAN_REVERSION + TREND_FOLLOWING (dengan regime filter ketat). SMART_MONEY_CONCEPTS
-// hanya diizinkan di LIQUID/STABLE (diblokir di SEMI_VOLATILE & VOLATILE).
+// Trend Surge is added only for BTCUSDT in classify().
 const STRATEGIES_BY_PAIR_TIER = Object.freeze({
   LIQUID: {
-    recommended: ['ADAPTIVE_FUSION', 'TREND_FOLLOWING', 'MEAN_REVERSION'],
-    cautious:    ['BREAKOUT_RETEST'],
+    recommended: ['ADAPTIVE_FUSION', 'MEAN_REVERSION'],
+    cautious:    ['BREAKOUT_STORM'],
     blocked:     [],
   },
   STABLE: {
     recommended: ['ADAPTIVE_FUSION', 'MEAN_REVERSION'],
-    cautious:    ['TREND_FOLLOWING', 'BREAKOUT_RETEST'],
+    cautious:    ['BREAKOUT_STORM'],
     blocked:     [],
   },
   SEMI_VOLATILE: {
-    // Transisi: TREND_FOLLOWING diizinkan (dengan regime filter wajib), AF diblokir karena
-    // voting-nya rentan over-trading di pair transisi. BREAKOUT_RETEST masih hati-hati.
-    recommended: ['MEAN_REVERSION', 'TREND_FOLLOWING'],
-    cautious:    ['BREAKOUT_RETEST'],
+    // AF diblokir karena
+    // voting-nya rentan over-trading di pair transisi. BREAKOUT_STORM masih hati-hati.
+    recommended: ['MEAN_REVERSION'],
+    cautious:    ['BREAKOUT_STORM'],
     blocked:     ['ADAPTIVE_FUSION'],
   },
   VOLATILE: {
-    // MEAN_REVERSION + TREND_FOLLOWING (dengan HTF regime filter ketat). AF & BREAKOUT_RETEST diblokir di altcoin
-
-    // hanya jika lolos triple-EMA regime filter (regimeFilterRequired=true).
-    recommended: ['MEAN_REVERSION', 'TREND_FOLLOWING'],
+    recommended: ['MEAN_REVERSION'],
     cautious:    [],
-    blocked:     ['ADAPTIVE_FUSION', 'BREAKOUT_RETEST'],
+    blocked:     ['ADAPTIVE_FUSION', 'BREAKOUT_STORM'],
   },
 });
 
@@ -835,8 +830,8 @@ class PairClassifier {
       riskLevel:            RISK_LEVEL[tier],
       confidence:           this.computeConfidence(classResult),
       dataPath:             path,
-      recommendedStrategies: strategies.recommended,
-      cautiousStrategies:    strategies.cautious,
+      recommendedStrategies: sym === "BTCUSDT" ? [...strategies.recommended, "TREND_SURGE"] : strategies.recommended,
+      cautiousStrategies:    sym === "BTCUSDT" ? strategies.cautious : [],
       blockedStrategies:     strategies.blocked,
       paramOverrides,
     };
@@ -854,6 +849,8 @@ class PairClassifier {
     const tier = this.determineTier(symbol, metrics);
     const upper = String(strategyKey || "").toUpperCase();
     const canonical = normalizeStrategyKey(upper);
+    if (isRetiredStrategy(canonical)) return true;
+    if (canonical === "TREND_SURGE" || canonical === "BREAKOUT_STORM") return String(symbol).toUpperCase().replace(/[^A-Z0-9]/g, "") !== "BTCUSDT";
     const blocked = this.getStrategiesForTier(tier).blocked;
     return blocked.includes(canonical) || blocked.includes(upper);
   }

@@ -74,23 +74,11 @@ const STRATEGY_TUNING_PROFILES = {
     ],
     forbidden: "rsiPeriod, rsiLongMin/Max, riskReward, emaFast/emaSlow (SL/TP come from hardcoded per-component ATR multipliers, NOT config)",
   },
-  TREND_FOLLOWING: {
-    family: "Trend Following (Donchian breakout + EMA trend + ATR)",
-    indicators: "Donchian channel breakout, EMA trend filter, ADX strength, ATR-based SL/TP.",
-    tunable: ["donchianPeriod", "emaFast", "emaSlow", "atrMultiplier", "riskReward", "adxMin"],
-    forbidden: "Smart-money structure params (CHoCH, FVG, order block, CVD)",
-  },
   MEAN_REVERSION: {
     family: "Mean Reversion (VWAP + RSI bands + Bollinger)",
     indicators: "VWAP deviation, RSI oversold/overbought bands, Bollinger Bands, ATR.",
     tunable: ["rsiPeriod", "rsiOversold", "rsiOverbought", "bbPeriod", "bbStdDev", "atrMultiplier", "riskReward"],
     forbidden: "Trend-breakout params (Donchian), smart-money structure params",
-  },
-  BREAKOUT_RETEST: {
-    family: "Breakout Retest (range detection + breakout + retest confirmation)",
-    indicators: "Range/consolidation detection, breakout level, retest tolerance, volume confirmation, ATR.",
-    tunable: ["breakoutLookback", "retestTolerancePct", "volSmaMultiplier", "atrMultiplier", "riskReward"],
-    forbidden: "RSI/mean-reversion params",
   },
 };
 

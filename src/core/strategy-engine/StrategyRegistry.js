@@ -2,12 +2,11 @@
  * StrategyRegistry.js — Factory Pattern for Strategy Management
  *
  * v2.1 — Umbrella architecture (race-to-confirm pools).
- * Canonical engine keys : SMART_MONEY_CONCEPTS · TREND_FOLLOWING · MEAN_REVERSION · BREAKOUT_RETEST
+ * Canonical engine keys : SMART_MONEY_CONCEPTS · TREND_SURGE · MEAN_REVERSION · BREAKOUT_STORM
  * Component aliases     : WYCKOFF / VOLUME_SPREAD_ANALYSIS → AF umbrella instance
- *                         MARKET_STRUCTURE / AUCTION_MARKET_THEORY → TS umbrella instance
+ *                         TREND_SURGE → standalone portfolio (P4-55)
  *                         SUPPLY_AND_DEMAND / STATISTICAL_ARBITRAGE → MD umbrella instance
- *                         ICT_STYLE_TRADING / LIQUIDATION_SQUEEZE → BS umbrella instance
- * Legacy ingress aliases normalize via strategyKeyNormalizer ACL → SMART_MONEY_CONCEPTS / TREND_FOLLOWING / MEAN_REVERSION / BREAKOUT_RETEST.
+ * Legacy ingress aliases normalize via strategyKeyNormalizer ACL → SMART_MONEY_CONCEPTS / TREND_SURGE / MEAN_REVERSION / BREAKOUT_STORM.
  *
  * GROK_AI_TRADING — experimental VAULT bonus (LLM entry engine). Registered
  * but NOT part of any tier race pool. Prefer GrokConfirm overlay in production.
@@ -19,9 +18,9 @@
  */
 
 const AdaptiveFusionUmbrella = require("./umbrellas/AdaptiveFusionUmbrella");
-const TrendSurgeUmbrella     = require("./umbrellas/TrendSurgeUmbrella");
+const TrendSurgeStrategy     = require("./implementations/TrendSurgeStrategy");
 const MeanDriftUmbrella      = require("./umbrellas/MeanDriftUmbrella");
-const BreakoutStormUmbrella  = require("./umbrellas/BreakoutStormUmbrella");
+const BreakoutStormStrategy  = require("./implementations/BreakoutStormStrategy");
 const GrokAiTradingStrategy  = require("./implementations/GrokAiTradingStrategy");
 const GrokNewsTradingStrategy = require("./implementations/GrokNewsTradingStrategy");
 
@@ -38,16 +37,16 @@ class StrategyRegistry {
   _registerBuiltInStrategies() {
     // ── Primary (umbrella engine) keys ────────────────────────────────────
     const af = new AdaptiveFusionUmbrella();
-    const ts = new TrendSurgeUmbrella();
+    const ts = new TrendSurgeStrategy();
     const md = new MeanDriftUmbrella();
-    const bs = new BreakoutStormUmbrella();
+    const bs = new BreakoutStormStrategy();
     const ga = new GrokAiTradingStrategy();
     const gn = new GrokNewsTradingStrategy();
 
     this.register("SMART_MONEY_CONCEPTS",          af);
-    this.register("TREND_FOLLOWING",           ts);
+    this.register("TREND_SURGE", ts);
     this.register("MEAN_REVERSION",           md);
-    this.register("BREAKOUT_RETEST",           bs);
+    this.register("BREAKOUT_STORM", bs);
     // Experimental — VAULT bonus; see config/strategies.js EXPERIMENTAL_STRATEGIES
     this.register("GROK_AI_TRADING", ga);
     // Dry-run-only — selected by the central dry-run execution policy.
@@ -56,12 +55,8 @@ class StrategyRegistry {
     // ── Component keys → same umbrella instances (race pools) ─────────────
     this.strategies.set("WYCKOFF", af);
     this.strategies.set("VOLUME_SPREAD_ANALYSIS",     af);
-    this.strategies.set("MARKET_STRUCTURE",      ts);
-    this.strategies.set("AUCTION_MARKET_THEORY",      ts);
     this.strategies.set("SUPPLY_AND_DEMAND",      md);
     this.strategies.set("STATISTICAL_ARBITRAGE",      md);
-    this.strategies.set("ICT_STYLE_TRADING",     bs);
-    this.strategies.set("LIQUIDATION_SQUEEZE",      bs);
 
     this.defaultKey = "SMART_MONEY_CONCEPTS";
   }

@@ -158,9 +158,9 @@ group("A — WalkForwardOptimizer", () => {
     }
   })();
 
-  // 24–25: SEARCH_SPACE is defined for all 4 strategies
-  assert(Object.keys(SEARCH_SPACE).length === 4, "T24: SEARCH_SPACE has 4 strategies");
-  assert(["SMART_MONEY_CONCEPTS","TREND_FOLLOWING","MEAN_REVERSION","BREAKOUT_RETEST"].every(k => k in SEARCH_SPACE), "T25: SEARCH_SPACE keys correct");
+  // 24–25: SEARCH_SPACE is defined for all 2 strategies
+  assert(Object.keys(SEARCH_SPACE).length === 2, "T24: SEARCH_SPACE has 2 strategies");
+  assert(["SMART_MONEY_CONCEPTS","MEAN_REVERSION"].every(k => k in SEARCH_SPACE), "T25: SEARCH_SPACE keys correct");
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

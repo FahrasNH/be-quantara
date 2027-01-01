@@ -1,0 +1,144 @@
+"use strict";
+
+const { strategyRegistry } = require("../../../core/strategy-engine");
+const { M5 } = require("../../../core/strategy-engine/ts/trendSurge");
+const { HOUR, DAY } = require("../../../core/strategy-engine/ts/breakoutStorm");
+const { loadPortfolioCandles } = require("../services/portfolioCandles");
+const portfolioStore = require("../../../infrastructure/db/paperPortfolioStore");
+
+function positionOf(order, key) {
+  const long = (order.sign ?? order.side) > 0;
+  const size = order.q ?? order.qty;
+  const entry = order.legs
+    ? order.legs.reduce((amount, leg) => amount + leg.qty * leg.price, 0) / size
+    : order.entry;
+  return {
+    strategyKey: key, side: long ? "LONG" : "SHORT", openTime: order.entryTime,
+    entry, size, sl: order.stop, tp: order.target ?? null, atr: order.atr ?? null,
+    leg: order.leg ?? "Swing", instrument: long ? "spot" : "linear_perpetual",
+  };
+}
+
+function closedTrade(trade, key) {
+  return {
+    ...positionOf(trade, key), closeTime: trade.closedAt, exitPrice: trade.exit,
+    reason: trade.why ?? trade.reason, fee: trade.fees ?? trade.fee,
+    // DB stores funding as a cost. R3-A reports signed receipts.
+    funding: trade.fund ?? -trade.funding, pnl: trade.gross, net: trade.pnl,
+  };
+}
+
+/** Only closed bars enter the same portfolio simulators used by backtest. */
+class PaperPortfolio {
+  constructor(engine, { store = portfolioStore, load = loadPortfolioCandles } = {}) {
+    this.engine = engine;
+    this.store = store;
+    this.load = load;
+    this.strategy = strategyRegistry.get(engine.config.strategyKey);
+    this.step = engine.config.strategyKey === "TREND_SURGE" ? M5 : HOUR;
+  }
+
+  async start(now = Date.now()) {
+    const { config, state } = this.engine;
+    if (config.dryRun !== true || config.symbol !== "BTCUSDT" || !this.strategy?.config.dryRunOnly) {
+      throw new Error("Portofolio hanya tersedia untuk dry-run BTCUSDT.");
+    }
+    if (!Number.isFinite(config.capital) || config.capital <= 0) throw new Error("Modal dry-run tidak valid.");
+    this.controller = new AbortController();
+    this.firstBar = Math.ceil(now / this.step) * this.step;
+    const prior = await this.store.load(config);
+    state.startCapital = state.capital = config.capital;
+    state.pendingOrder = null;
+    if (prior && !prior.reset) this.restore(prior);
+    this.nextBar = prior?.position || prior?.book?.pending ? prior.cursor : this.firstBar;
+    return [config.strategyLabel + " · " + config.profileId + " · BTCUSDT · DRY RUN"];
+  }
+
+  restore(snapshot) {
+    const { state, config } = this.engine;
+    if (snapshot.exchange !== config.exchange || snapshot.capital !== config.capital) {
+      if (snapshot.position || snapshot.book?.pending) {
+        throw new Error("Selesaikan posisi atau order dry-run sebelum mengganti exchange atau modal.");
+      }
+      return;
+    }
+    state.capital = snapshot.balance;
+    state.lastPrice = snapshot.price;
+    state.openPositions = snapshot.position ? [{ ...snapshot.position, dbId: snapshot.tradeId }] : [];
+    state.pendingOrder = snapshot.book.pending ?? null;
+  }
+
+  async tick(now = Date.now()) {
+    const { config, state, sessionId } = this.engine;
+    const signal = this.controller.signal;
+    const through = Math.floor(now / this.step) * this.step;
+    if (signal.aborted || through <= this.nextBar) return;
+    if (config.dryRun !== true || !state.running || !sessionId) throw new Error("Sesi dry-run tidak aktif.");
+
+    const prior = await this.store.load(config);
+    const sameBook = prior && !prior.reset && prior.exchange === config.exchange && prior.capital === config.capital;
+    const book = sameBook ? prior.book : null;
+    const from = Math.max(this.nextBar, prior?.cursor ?? 0);
+    if (through <= from) return;
+
+    // On restart, monitor old holdings through downtime without inventing
+    // new entries. Bound recovery work to one UTC day per tick.
+    const recovering = from < this.firstBar;
+    const until = recovering ? Math.min(through, from + DAY, this.firstBar)
+      : Math.min(through, from + this.step);
+    const inputs = await this.load(config, from, until, book, signal);
+    if (signal.aborted) return;
+    const run = allowEntry => this.strategy.runPortfolio(inputs, {
+      from, until, capital: config.capital, paper: true, resume: book, allowEntry,
+    });
+    let result = run(!recovering && !config.legacyMonitorOnly);
+    const newOrder = result.trades.find(t => t.entryTime >= from)
+      || (result.open?.entryTime >= from && result.open);
+    if (newOrder && !prior?.position) {
+      const { side } = positionOf(newOrder, config.strategyKey);
+      const group = this.engine.groupCoordinator ?? config.groupCoordinator;
+      const permit = await group?.canEnter(config.strategyKey, side);
+      const account = await this.engine._checkAccountOpenCap();
+      if (permit?.allowed === false || !account.allowed) {
+        this.engine._log("info", permit?.reason || account.reason);
+        result = run(false);
+      }
+    }
+    if (signal.aborted || !state.running) return;
+
+    const persist = async result => {
+      const position = result.open ? positionOf(result.open, config.strategyKey) : null;
+      const bars = inputs.bars || (position?.side === "SHORT" ? inputs.perpHours : inputs.spotHours);
+      const snapshot = {
+        cursor: until, book: result.checkpoint, position, price: bars.at(-1).close,
+        balance: result.balance, exchange: config.exchange, capital: config.capital,
+      };
+      const trades = result.trades.map(t => closedTrade(t, config.strategyKey));
+      const saved = await this.store.save(config, sessionId, prior, snapshot, trades);
+      return { saved, trades, position };
+    };
+    let committed = await persist(result);
+    if (!committed.saved) {
+      // A concurrent engine took the last slot. Advance time without
+      // replaying the rejected entry on the next tick.
+      if (signal.aborted || !state.running) return;
+      committed = await persist(run(false));
+    }
+    const { saved, trades, position } = committed;
+    this.nextBar = until;
+    this.restore(saved);
+    for (const trade of trades) {
+      state.trades.push(trade);
+      this.engine._log("trade", config.strategyLabel + " · " + trade.reason + " · PnL " + trade.net.toFixed(2));
+    }
+    if (position && saved.tradeId !== prior?.tradeId) {
+      this.engine._log("trade", config.strategyLabel + " · " + position.side + " · " + position.entry);
+    }
+    state.lastSignal = position?.side ?? null;
+    state.errors = 0;
+    this.engine._capTrades();
+    this.engine.emit("status", this.engine.getState());
+  }
+}
+
+module.exports = { PaperPortfolio, closedTrade };

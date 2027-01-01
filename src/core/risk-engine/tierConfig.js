@@ -35,7 +35,7 @@ const TIER_CONFIG = {
   FORGE: {
     label: "Forge",
     price: 24,
-    strategies: ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING"],
+    strategies: ["SMART_MONEY_CONCEPTS", "TREND_SURGE"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
@@ -52,7 +52,7 @@ const TIER_CONFIG = {
   MINT: {
     label: "Mint",
     price: 54,
-    strategies: ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION"],
+    strategies: ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
@@ -68,7 +68,7 @@ const TIER_CONFIG = {
   VAULT: {
     label: "Vault",
     price: 99,
-    strategies: ["SMART_MONEY_CONCEPTS", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"],
+    strategies: ["SMART_MONEY_CONCEPTS", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"],
     maxPositions: 1,
     // equal: true → 25% per strategi. dynamic (AI optimizer) menyusul di Fase 3.
     // Race-to-confirm: max 1 open position per symbol regardless of strategy count.

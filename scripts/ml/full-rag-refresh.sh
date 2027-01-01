@@ -29,7 +29,7 @@ for arg in "$@"; do
   esac
 done
 
-echo "==> [1/3] Dry-run seed count (all 12 LIVE strategies)"
+echo "==> [1/3] Dry-run seed count (six AF and MD components)"
 npm run ml:seed:dry-run
 
 echo ""

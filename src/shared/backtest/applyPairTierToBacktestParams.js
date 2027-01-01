@@ -5,7 +5,7 @@
  * critical difference vs older FE: do NOT also multiply `atrMult` by
  * slMultiplier. The engine already scales SL/TP via `pairSlMultiplier`
  * (RealStrategyBacktestService + BotEngine). Multiplying atrMult on top
- * double-applies the tier for TREND_FOLLOWING (atrMult → slAtrMult).
+ * double-applies the tier (atrMult → slAtrMult).
  *
  * @param {object} parametersIn
  * @param {object|null} classification - PairClassifier.classify() result

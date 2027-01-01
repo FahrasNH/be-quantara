@@ -187,7 +187,7 @@ function calcIndicators(candles, config = {}) {
     vwap:     calcVWAP(candles),  // O(n) cumulative — precomputed once (Mean Reversion confirmation)
     closes,
     volumes,
-    highs,   // S&R sejati pakai high/low, bukan close (BREAKOUT_RETEST Fix #1)
+    highs,   // S&R sejati pakai high/low, bukan close
     lows,
     opens,
     timestamps,
@@ -755,9 +755,7 @@ function detectSidewaysBreakout(htfCandles, config = {}) {
  */
 // Singleton agar BotEngine bisa mengambil metadata setelah signal
 let _adaptiveFusionInstance = null;
-let _trendFollowingInstance = null;
 let _meanReversionInstance = null;
-let _breakoutRetestInstance = null;
 function getAdaptiveFusionInstance() {
   if (!_adaptiveFusionInstance) {
     // Sprint 8: use umbrella (SMC + Wyckoff + VSA) so detectSignal runs 3-component voting
@@ -780,23 +778,6 @@ function getAdaptiveFusionMeta() {
 }
 
 /**
- * Singleton getter untuk TREND_FOLLOWING / Trend Surge umbrella
- * (TREND_FOLLOWING race bag: Trend Following + Dow Theory + Auction Market Theory —
- * same instance as backtest registry; Sprint 12 race-to-confirm).
- */
-function getTrendFollowingInstance() {
-  if (!_trendFollowingInstance) {
-    const { strategyRegistry } = require("../strategy-engine");
-    _trendFollowingInstance = strategyRegistry.get("TREND_FOLLOWING");
-    if (!_trendFollowingInstance) {
-      const TrendSurgeUmbrella = require("../strategy-engine/umbrellas/TrendSurgeUmbrella");
-      _trendFollowingInstance = new TrendSurgeUmbrella();
-    }
-  }
-  return _trendFollowingInstance;
-}
-
-/**
  * Singleton getter untuk MEAN_REVERSION strategy
  */
 function getMeanReversionInstance() {
@@ -807,21 +788,10 @@ function getMeanReversionInstance() {
   return _meanReversionInstance;
 }
 
-function getBreakoutRetestInstance() {
-  if (!_breakoutRetestInstance) {
-    const BreakoutTradingStrategy = require("../strategy-engine/implementations/BreakoutTradingStrategy");
-    _breakoutRetestInstance = new BreakoutTradingStrategy();
-  }
-  return _breakoutRetestInstance;
-}
-
-/** Last BREAKOUT_RETEST signal meta (for structure SL / enrichment). */
-function getBreakoutRetestMeta() {
-  return _breakoutRetestInstance ? _breakoutRetestInstance.getLastSignalMeta() : null;
-}
-
 function detectSignal(indicators, i, config = {}, higherTfIndicators = null) {
-  const signalType = config.signalType || "TREND_FOLLOWING";
+  const signalType = config.signalType || "SMART_MONEY_CONCEPTS";
+  const { isRetiredStrategy, isPortfolioStrategy } = require("../../config/strategyKeyNormalizer");
+  if (isPortfolioStrategy(signalType) || isRetiredStrategy(signalType)) return null;
 
   switch (signalType) {
     case "PDF_SCALPING":    return detectSignalPdfScalping(indicators, i, config);
@@ -834,22 +804,10 @@ function detectSignal(indicators, i, config = {}, higherTfIndicators = null) {
       return afs.detectSignal(indicators, i, config);
     }
 
-    // TREND_FOLLOWING — Multi-TF trend following with Donchian + ADX (FORGE tier)
-    case "TREND_FOLLOWING": {
-      const tf = getTrendFollowingInstance();
-      return tf.detectSignal(indicators, i, config);
-    }
-
     // MEAN_REVERSION — layered BB+RSI → ADX gate → OB/FVG (MINT tier)
     case "MEAN_REVERSION": {
       const mr = getMeanReversionInstance();
       return mr.detectSignal(indicators, i, config);
-    }
-
-    // BREAKOUT_RETEST — level breakout + retest confirmation (VAULT tier)
-    case "BREAKOUT_RETEST": {
-      const br = getBreakoutRetestInstance();
-      return br.detectSignal(indicators, i, config);
     }
 
     // SMART_MONEY_CONCEPTS — SMC sequence engine (legacy BotEngine path)
@@ -1056,9 +1014,6 @@ module.exports = {
   detectSignalPdfSwing,
   detectSignalLegacy,
   getAdaptiveFusionMeta,
-  getBreakoutRetestMeta,
-  getBreakoutRetestInstance,
-  getTrendFollowingInstance,
   getMeanReversionInstance,
   calcPositionSize,
   calcSidewaysRange,

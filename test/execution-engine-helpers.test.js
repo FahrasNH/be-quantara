@@ -47,7 +47,7 @@ t("fmtPx uses more decimals for cheap coins", () => {
 t("isMeanReversionKey + GROK_CONFIRM_STRATEGIES", () => {
   assert.strictEqual(isMeanReversionKey("MEAN_REVERSION"), true);
   assert.strictEqual(isMeanReversionKey("mr"), true);
-  assert.strictEqual(isMeanReversionKey("TREND_FOLLOWING"), false);
+  assert.strictEqual(isMeanReversionKey("WYCKOFF"), false);
   assert.ok(GROK_CONFIRM_STRATEGIES.has("ADAPTIVE_FUSION"));
 });
 
@@ -92,7 +92,7 @@ t("filterOrphanTradesForEngine: leader vs member ownership", () => {
   const rows = [
     { id: 1, indicators: JSON.stringify({ strategy: "SMART_MONEY_CONCEPTS" }) },
     { id: 2, indicators: null },
-    { id: 3, indicators: JSON.stringify({ strategy: "TREND_FOLLOWING" }) },
+    { id: 3, indicators: JSON.stringify({ strategy: "WYCKOFF" }) },
   ];
   const leader = filterOrphanTradesForEngine(rows, {
     groupKey: "g1", strategyKey: "SMART_MONEY_CONCEPTS", isGroupLeader: true,
@@ -100,7 +100,7 @@ t("filterOrphanTradesForEngine: leader vs member ownership", () => {
   assert.deepStrictEqual(leader.map((r) => r.id), [1, 2]);
 
   const member = filterOrphanTradesForEngine(rows, {
-    groupKey: "g1", strategyKey: "TREND_FOLLOWING", isGroupLeader: false,
+    groupKey: "g1", strategyKey: "WYCKOFF", isGroupLeader: false,
   });
   assert.deepStrictEqual(member.map((r) => r.id), [3]);
 

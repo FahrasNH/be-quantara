@@ -1,7 +1,7 @@
 /**
  * swingBtcPlanner.js — pure, deterministic Swing BTC profile planner.
  *
- * Implements the plan API from docs/SWING_TREND_FOLLOWING_BTC_IMPLEMENTATION.md:
+ * Swing leg planning for the BTC portfolio.
  *   - profile/reason validation (fail-closed),
  *   - stop = clamp(atrStopMultiple × ATR4H, minStopPct..maxStopPct of entry),
  *   - target = takeProfitPct of entry,

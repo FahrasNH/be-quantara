@@ -162,6 +162,16 @@ const SCHEMA_SQL = `
     PRIMARY KEY (exchange, symbol, "interval", timestamp)
   );
 
+  -- One paper checkpoint per bot and profile. No credentials or live orders.
+  CREATE TABLE IF NOT EXISTS paper_portfolios (
+    user_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    strategy_key TEXT NOT NULL,
+    next_bar BIGINT NOT NULL,
+    snapshot JSONB NOT NULL,
+    PRIMARY KEY (user_id, bot_id, strategy_key)
+  );
+
   CREATE TABLE IF NOT EXISTS logs (
     id         SERIAL PRIMARY KEY,
     session_id INTEGER REFERENCES bot_sessions(id) ON DELETE CASCADE,
@@ -470,7 +480,7 @@ function parseSession(row) {
 
 // ── Trades ────────────────────────────────────
 
-async function insertTrade({ sessionId, exchange, symbol, side, entryPrice, sl, tp, size, openTime, atr, dryRun, orderId, indicators, strategyName, isPartial, winningComponent, signalDelayMs, pairTier, entryContext }) {
+async function insertTrade({ sessionId, exchange, symbol, side, entryPrice, sl, tp, size, openTime, atr, dryRun, orderId, indicators, strategyName, isPartial, winningComponent, signalDelayMs, pairTier, entryContext }, client = pool) {
   // Prefer winning-racer / firedByStrategy over umbrella engine keys.
   const { resolvePersistedStrategyKey } = require("#modules/analytics/domain/tradeAttribution.js");
   const resolvedStrategy = resolvePersistedStrategyKey({
@@ -489,7 +499,7 @@ async function insertTrade({ sessionId, exchange, symbol, side, entryPrice, sl, 
   const resolvedSignalDelay = Number.isFinite(signalDelayMs) ? Math.max(0, Math.round(signalDelayMs)) : 0;
   const entryCtxJson = entryContext != null ? JSON.stringify(entryContext) : null;
 
-  const { rows } = await pool.query(
+  const { rows } = await client.query(
     `INSERT INTO trades
        (session_id, exchange, symbol, side, entry_price, sl, tp, size, open_time, atr, dry_run, order_id, indicators, strategy_name, status, is_partial,
         winning_component, signal_delay_ms, pair_tier, entry_context)
@@ -524,7 +534,7 @@ async function insertTrade({ sessionId, exchange, symbol, side, entryPrice, sl, 
  * Backfill `trades.strategy_name` from indicators.winningComponent / firedByStrategy
  * and normalize legacy Gen1 / abbrev values → Gen2 canonical keys.
  * Best-effort; rows without attribution metadata can only normalize to the
- * umbrella engine (SMART_MONEY_CONCEPTS / TREND_FOLLOWING / …) — per-racer identity is accepted as lost.
+ * umbrella engine (SMART_MONEY_CONCEPTS / MEAN_REVERSION) — per-racer identity is accepted as lost.
  * @returns {{ scanned: number, updated: number }}
  */
 async function backfillTradeStrategyNames({ limit = 5000 } = {}) {
@@ -620,7 +630,7 @@ async function getAdminTradeSymbols() {
   return rows.map((r) => r.symbol);
 }
 
-async function closeTrade(tradeId, { exitPrice, pnl, pnlPct, fee, funding, reason, closeTime, exitContext }) {
+async function closeTrade(tradeId, { exitPrice, pnl, pnlPct, fee, funding, reason, closeTime, exitContext }, client = pool) {
   const feeVal     = fee ?? 0;
   const fundingVal = funding ?? 0;
   const pnlGross   = pnl ?? 0;
@@ -629,7 +639,7 @@ async function closeTrade(tradeId, { exitPrice, pnl, pnlPct, fee, funding, reaso
 
   // Ambil entry_price + size untuk: (a) BUG-002 menghitung pnl_pct dari notional,
   // (b) BUG-003 mendeteksi zero-fill (exit == entry & pnl gross == 0).
-  const { rows: trows } = await pool.query(
+  const { rows: trows } = await client.query(
     `SELECT entry_price, size FROM trades WHERE id = $1`,
     [tradeId]
   );
@@ -659,7 +669,7 @@ async function closeTrade(tradeId, { exitPrice, pnl, pnlPct, fee, funding, reaso
   // restart, atau akun ber-netting yang dibaca banyak engine) mencoba menutup
   // trade yang sama, hanya penulis PERTAMA yang berlaku; sisanya no-op.
   // Mengembalikan { applied } agar pemanggil melewati log/notifikasi/stats ganda.
-  const { rowCount } = await pool.query(
+  const { rowCount } = await client.query(
     `UPDATE trades
      SET exit_price = $2, pnl = $3, pnl_pct = $4, fee = $5, funding = $6, reason = $7, close_time = $8, status = $9,
          exit_context = COALESCE($10::jsonb, exit_context)

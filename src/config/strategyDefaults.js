@@ -13,7 +13,7 @@
 // ─────────────────────────────────────────────
 
 const {
-  normalizeStrategyKey,
+  normalizeStrategyKey, isRetiredStrategy,
 } = require("./strategyKeyNormalizer");
 const { getHtfMode } = require("./htfMode");
 
@@ -236,51 +236,6 @@ const AF_COMPONENT_BASE = {
   risk:    "Rendah-Sedang",
 };
 
-/** Shared TS component geometry (no Donchian/ADX/TF race flags). */
-const TS_COMPONENT_BASE = {
-  emaFast:       9,
-  emaSlow:       21,
-  emaTrend:      50,
-
-  rsiPeriod:     14,
-  rsiOverbought: 70,
-  rsiOversold:   30,
-  rsiLongMin:    35,
-  rsiLongMax:    75,
-  rsiShortMin:   25,
-  rsiShortMax:   65,
-
-  atrPeriod:     14,
-  atrMultiplier: 1.5,
-  riskReward:    2.0,
-  atrMinMult:    0.5,
-  atrMaxMult:    8.0,
-
-  higherTf:      "1h",
-  htfEmaFast:    9,
-  htfEmaSlow:    21,
-  sidewaysThresholdPct: 0.25,
-
-  volSmaMultiplier: 1.0,
-
-  riskPerTrade:        0.05,
-  maxDailyLossPct:     0.06,
-  maxTradesPerDay:     4,
-  cooldownAfterLoss:   5,
-  maxConsecLoss:       3,
-
-  leverage:      2,
-  interval:      "5m",
-  checkInterval: 60_000,
-
-  enabledComponents: ["Scalping", "Intraday", "Swing"],
-  typeOverrides: { ...STANDARD_LEG_TYPE_OVERRIDES },
-
-  trades:  "8-15 trade/hari",
-  winrate: "~54-58%",
-  risk:    "Sedang",
-};
-
 /** Shared MD component geometry (no BB/ADX/MR-specific knobs). */
 const MD_COMPONENT_BASE = {
   emaFast:       9,
@@ -326,52 +281,20 @@ const MD_COMPONENT_BASE = {
   risk:    "Rendah",
 };
 
-/** Shared BS component geometry (no breakout/retest BR-specific knobs). */
-const BS_COMPONENT_BASE = {
-  emaFast:       9,
-  emaSlow:       21,
-  emaTrend:      50,
-
-  rsiPeriod:     14,
-  rsiOverbought: 70,
-  rsiOversold:   30,
-  rsiLongMin:    40,
-  rsiLongMax:    70,
-  rsiShortMin:   30,
-  rsiShortMax:   60,
-
-  atrPeriod:     14,
-  atrMultiplier: 1.5,
-  riskReward:    3.0,
-  atrMinMult:    0.2,
-  atrMaxMult:    5.0,
-
-  higherTf:      "4h",
-  htfEmaFast:    9,
-  htfEmaSlow:    21,
-  sidewaysThresholdPct: 0.25,
-
-  volSmaMultiplier: 1.0,
-
-  riskPerTrade:        0.05,
-  maxDailyLossPct:     0.08,
-  maxTradesPerDay:     5,
-  cooldownAfterLoss:   5,
-  maxConsecLoss:       3,
-
-  leverage:      1,
-  interval:      "15m",
-  checkInterval: 900_000,
-
-  enabledComponents: ["Scalping", "Intraday", "Swing"],
-  typeOverrides: { ...STANDARD_LEG_TYPE_OVERRIDES },
-
-  trades:  "2-7 trade/hari",
-  winrate: "~51-56%",
-  risk:    "Sedang-Tinggi",
-};
-
+const trendSurge = require("./trendSurgeProfile");
+const breakoutStorm = require("./breakoutStormProfile");
 const STRATEGIES = {
+  TREND_SURGE: {
+    ...trendSurge, signalType: trendSurge.name, dryRunOnly: true,
+    interval: "5m", higherTf: "1d", riskPerTrade: trendSurge.risk, leverage: 1,
+    enabledComponents: ["Intraday", "Swing"], maxPositions: 1, maxTradesPerDay: 4,
+  },
+  BREAKOUT_STORM: {
+    ...breakoutStorm, signalType: breakoutStorm.name, dryRunOnly: true,
+    interval: "1h", higherTf: "1d", riskPerTrade: breakoutStorm.riskPerPosition, leverage: 1,
+    enabledComponents: ["Swing"], maxPositions: 1, maxTradesPerDay: 1,
+  },
+
 
   // ─────────────────────────────────────────────
   // GROK_NEWS_TRADING — Dry-run-only macro-news experiment
@@ -420,119 +343,6 @@ const STRATEGIES = {
     trades:             "Event-driven (fresh Tier A/B news only)",
     winrate:            "N/A — dry-run validation",
     risk:               "Controlled / event-driven",
-  },
-
-  // ─────────────────────────────────────────────
-  // TREND_FOLLOWING — Multi-TF Momentum (FORGE Tier)
-  // ─────────────────────────────────────────────
-  TREND_FOLLOWING: {
-    name:          "TREND_FOLLOWING",
-    label:         "Trend Momentum",
-    description:   "Multi-TF MACD + RSI momentum. 3-layer confirmation (HTF/MTF/Entry).",
-
-    emaFast:       9,
-    emaSlow:       21,
-    emaTrend:      50,
-
-    rsiPeriod:     14,
-
-    atrPeriod:     14,
-    atrMultiplier: 1.5,
-    riskReward:    2.0,
-    atrMinMult:    0.5,
-    atrMaxMult:    8.0,
-
-    // A 4h regime is materially less noisy than 1h for the low-TF legs.
-    // The middle layer remains 1h via the per-leg overrides below.
-    higherTf:      "4h",
-    htfEmaFast:    9,
-    htfEmaSlow:    21,
-    sidewaysThresholdPct: 0.25,
-
-    volSmaMultiplier: 1.0,
-
-    riskPerTrade:     0.05,
-    maxDailyLossPct:  0.06,
-    maxTradesPerDay:  4,
-    cooldownAfterLoss: 5,
-    maxConsecLoss:    3,
-
-    tpMode:        "fixed",
-
-    leverage:      2,
-    interval:      "5m",
-    checkInterval: 60000,
-
-    grokConfirmMinEntry: 7,
-    grokConfirmMinTp:    7,
-
-    signalType:    "TREND_FOLLOWING",
-
-    enabledComponents: ["Scalping", "Intraday", "Swing"],
-    // Spread DEFAULT (incl. Scalping atrGateRelative) — do not hardcode absolute-only floors.
-    typeOverrides: {
-      ...STANDARD_LEG_TYPE_OVERRIDES,
-      Scalping: {
-        ...STANDARD_LEG_TYPE_OVERRIDES.Scalping,
-        tsSessionFilter: false,
-        // Edge repair: do not chase the breakout close. Wait for a causal
-        // 1-ATR pullback into the breakout zone, then use a wider 2/4 ATR
-        // geometry so 5m noise does not dominate the 4h trend signal.
-        higherTf: "4h",
-        tfMtfInterval: "1h",
-        tfRequireStrongTrend: true,
-        adxMinStrength: 30,
-        retestEntryEnabled: true,
-        retestPullbackAtr: 1.0,
-        retestTtlBars: 12,
-        slAtrMult: 2.0,
-        tpAtrMult: 4.0,
-        makerEntry: true,
-      },
-      Intraday: {
-        ...STANDARD_LEG_TYPE_OVERRIDES.Intraday,
-        // Same stack as Scalping, with a shallower retest and stricter ADX
-        // because 15m entries otherwise admit too many late breakouts.
-        higherTf: "4h",
-        tfMtfInterval: "1h",
-        tfRequireStrongTrend: true,
-        adxMinStrength: 35,
-        retestEntryEnabled: true,
-        retestPullbackAtr: 0.5,
-        retestTtlBars: 12,
-        slAtrMult: 1.5,
-        tpAtrMult: 3.0,
-        makerEntry: true,
-      },
-      Swing: { ...STANDARD_LEG_TYPE_OVERRIDES.Swing, adxMinStrength: 20 },
-    },
-
-    // A retest fill is routed through the post-only/maker path in live mode;
-    // the backtest uses the same maker fee schedule for the resting entry.
-    entryMode:      "maker",
-
-    adxMinStrength:    25,
-    donchianPeriod:    20,
-    htfRatio:          12,
-    mtfRatio:          3,
-    minVolRatio:       1.0,
-    // Only the first close crossing of a Donchian channel is tradeable.
-    // Set false only for a controlled ablation/backward-compatibility run.
-    tfRequireFreshBreakout: true,
-    // Causal MTF layer is enabled by default; set false only for an ablation.
-    tfMtfLayerEnabled: true,
-    // Optional candle-quality control; zero preserves the base breakout rule.
-    tfMinBreakoutBodyAtr: 0,
-    tfHtfLayerEnabled: true,
-
-    tsCombinationMode: "race",
-    tsUseStructureGate: false,
-    tsUseVwapPrecision: false,
-    vwapAtrMult: 0.5,
-
-    trades:        "8-15 trade/hari",
-    winrate:       "~54-58%",
-    risk:          "Sedang",
   },
 
   // ─────────────────────────────────────────────
@@ -614,86 +424,6 @@ const STRATEGIES = {
     trades:        "5-15 trade/minggu",
     winrate:       "~55-60%",
     risk:          "Rendah",
-  },
-
-  // ─────────────────────────────────────────────
-  // BREAKOUT_RETEST — Breakout + Retest (VAULT Tier)
-  // ─────────────────────────────────────────────
-  BREAKOUT_RETEST: {
-    name:          "BREAKOUT_RETEST",
-    label:         "Breakout + Retest",
-    description:   "Breakout level S&R dengan konfirmasi retest. RR 1:4, cocok market konsolidasi.",
-
-    emaFast:       9,
-    emaSlow:       21,
-    emaTrend:      50,
-
-    rsiPeriod:     14,
-    rsiOverbought: 70,
-    rsiOversold:   30,
-    rsiLongMin:    40,
-    rsiLongMax:    70,
-    rsiShortMin:   30,
-    rsiShortMax:   60,
-
-    atrPeriod:     14,
-    atrMultiplier: 1.5,
-    riskReward:    3.0,
-    atrMinMult:    0.2,
-    atrMaxMult:    5.0,
-
-    higherTf:      "4h",
-    htfEmaFast:    9,
-    htfEmaSlow:    21,
-    sidewaysThresholdPct: 0.25,
-
-    volSmaMultiplier: 1.0,
-
-    riskPerTrade:     0.05,
-    maxDailyLossPct:  0.08,
-    maxTradesPerDay:  5,
-    cooldownAfterLoss: 5,
-    maxConsecLoss:    3,
-
-    leverage:      1,
-    interval:      "15m",
-    checkInterval: 900000,
-
-    grokConfirmMinEntry: 8,
-    grokConfirmMinTp:    7,
-
-    signalType:    "BREAKOUT_RETEST",
-
-    enabledComponents: ["Scalping", "Intraday", "Swing"],
-    typeOverrides: {
-      ...STANDARD_LEG_TYPE_OVERRIDES,
-      Scalping: { ...STANDARD_LEG_TYPE_OVERRIDES.Scalping, brSessionFilter: false },
-    },
-
-    lookbackBars:          20,
-    volumeMultiplier:      1.5,
-    maxVolumeRatio:        3.55,
-    retestWindow:          96,
-    minRetestBars:         16,
-    minRejectionWickRatio: 0.5,
-    minRetestDepthAtr:     0.17,
-    maxRetestDepthAtr:     0.72,
-    minDisplacementAtr:    0.30,
-    blockedMarketConds:    ["COILED_BREAKOUT", "SQUEEZE_BREAKOUT", "DRY_SQUEEZE"],
-    bbPeriod:              20,
-    bbStdDev:              2.0,
-    squeezeLookback:       10,
-    squeezeThreshold:      0.75,
-    minBbWidthPct:         0.0076,
-    minAtrPct:             0.25,
-    requireConsolidation:  true,
-    preferredTpMode:       "full",
-    minSlAtrFloor:         1.5,
-    maxPlannedRR:          2.5,
-
-    trades:        "2-7 trade/hari",
-    winrate:       "~51-56%",
-    risk:          "Sedang-Tinggi",
   },
 
   // ─────────────────────────────────────────────
@@ -806,23 +536,11 @@ STRATEGIES.ADAPTIVE_FUSION = {
   afCombinationMode: "race",
   afEnabledComponents: ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"],
 };
-STRATEGIES.TREND_SURGE = {
-  name: "TREND_SURGE",
-  label: "Trend Surge",
-  description: "Umbrella: TREND_FOLLOWING + Dow Theory + AMT race-to-confirm.",
-  tsCombinationMode: "race",
-};
 STRATEGIES.MEAN_DRIFT = {
   name: "MEAN_DRIFT",
   label: "Mean Drift",
   description: "Umbrella: Mean Reversion + Supply/Demand + Stat Arb race-to-confirm.",
   mdCombinationMode: "race",
-};
-STRATEGIES.BREAKOUT_STORM = {
-  name: "BREAKOUT_STORM",
-  label: "Breakout Storm",
-  description: "Umbrella: Breakout + ICT + Liquidation/Squeeze race-to-confirm.",
-  bsCombinationMode: "race",
 };
 
 // ─── Component keys — tier COMPONENT_BASE + component-specific knobs ─────────
@@ -1027,133 +745,6 @@ STRATEGIES.VOLUME_SPREAD_ANALYSIS = {
   swingScanBars: 50,
   mismatchConfidencePenalty: 0.25,
 };
-STRATEGIES.MARKET_STRUCTURE = {
-  ...TS_COMPONENT_BASE,
-  name: "MARKET_STRUCTURE",
-  label: "Dow Theory",
-  signalType: "TREND_FOLLOWING",
-
-  leftLook: 2,
-  rightLook: 2,
-  scanBars: 80,
-  minSwingPairs: 2,
-  entryPullbackPct: 0.35,
-  entryAtrMult: 0.75,
-  // DOW is a trend-following pullback model: do not enter while the
-  // configured HTF is SIDEWAYS, and require the entry candle to retest HL/LH.
-  msAllowHtfSideways: false,
-  msRequireLevelRetest: true,
-  msLevelTouchAtrMult: 0.5,
-  // A newly confirmed fractal is not yet a mature continuation setup. The
-  // Intraday leg waits one additional closed HTF bar after confirmation and
-  // requires entry-TF trend acceptance. Values remain per-leg so research can
-  // ablate them without changing the shared DOW component contract.
-  msMinBarsAfterConfirmation: 0,
-  msRequireLocalTrendAlignment: false,
-  msLocalTrendSlopeLookback: 1,
-  msUseStructureStop: false,
-  msStructureBufferAtr: 0.25,
-  msMinStopAtr: 0.75,
-  msMaxStopAtr: 2.5,
-  typeOverrides: {
-    ...STANDARD_LEG_TYPE_OVERRIDES,
-    Scalping: {
-      ...STANDARD_LEG_TYPE_OVERRIDES.Scalping,
-      msSessionFilter: false,
-      msAllowHtfSideways: false,
-      msRequireLevelRetest: true,
-      // Full-tape research shows negative gross expectancy before fees; keep
-      // DOW Scalping out of live/backtest defaults until a separate 5m edge is
-      // proven. Override msEnabled=true only for controlled research runs.
-      msEnabled: false,
-    },
-    Intraday: {
-      ...STANDARD_LEG_TYPE_OVERRIDES.Intraday,
-      msAllowHtfSideways: false,
-      msRequireLevelRetest: true,
-      msMinBarsAfterConfirmation: 1,
-      msRequireLocalTrendAlignment: true,
-      msLocalTrendSlopeLookback: 2,
-      // Structural-stop wiring is available for controlled research, but the
-      // corrected full-tape replay did not validate it as an edge improvement.
-      // Keep live/default Intraday on the proven entry-ATR geometry until a
-      // walk-forward run supports promoting the structural stop.
-      msUseStructureStop: false,
-      msStructureBufferAtr: 0.25,
-      msMinStopAtr: 0.75,
-      msMaxStopAtr: 2.5,
-    },
-    Swing: {
-      ...STANDARD_LEG_TYPE_OVERRIDES.Swing,
-      msAllowHtfSideways: false,
-      msRequireLevelRetest: true,
-    },
-  },
-};
-STRATEGIES.AUCTION_MARKET_THEORY = {
-  ...TS_COMPONENT_BASE,
-  name: "AUCTION_MARKET_THEORY",
-  label: "Auction Market Theory",
-  signalType: "TREND_FOLLOWING",
-
-  bins: 20,
-  valueAreaPct: 0.7,
-  vwapAtrMult: 0.5,
-  vwapTolerancePct: 0.005,
-  minSessionBars: 20,
-  minSessionBarsSwing: 6,
-  // A VWAP cross is only tradeable after closed-candle acceptance. These
-  // guards remove one-bar level touches/churn from all AMT entry paths.
-  // The planned reward must also clear a conservative round-trip cost multiple
-  // in both backtest and live execution.
-  minEdgeFeeMultiple: 5,
-  amtEntryQualityGate: true,
-  amtHtfAlignGate: true,
-  amtMinBodyAtr: 0.15,
-  amtMinVolumeRatio: 0.8,
-  amtMinVwapDistanceAtr: 0.1,
-  amtEdgeAtrMult: 0.25,
-  // A valid auction edge must be swept, not merely approached. VAH fades are
-  // opt-in until a dedicated failed-auction detector is available.
-  amtEdgePenetrationAtr: 0.1,
-  amtVahRejectEnabled: false,
-  // AMT Scalping is temporarily hidden across backtest, dry-run, and live.
-  amtScalpingShelved: true,
-  typeOverrides: {
-    ...STANDARD_LEG_TYPE_OVERRIDES,
-    Scalping: {
-      ...STANDARD_LEG_TYPE_OVERRIDES.Scalping,
-      amtSessionFilter: false,
-      amtScalpingShelved: true,
-      // BTC 5m AMT is fee-bound below this volatility floor; keep one
-      // auction attempt per UTC day instead of recycling the same session.
-      atrMinMult: 0.75,
-      maxTradesPerDay: 1,
-      amtMinBodyAtr: 0.2,
-      amtMinVolumeRatio: 1.0,
-    },
-    Intraday: {
-      ...STANDARD_LEG_TYPE_OVERRIDES.Intraday,
-      // The 15m edge needs enough range to pay Binance round-trip friction.
-      atrMinMult: 0.6,
-      maxTradesPerDay: 1,
-      amtMinBodyAtr: 0.15,
-      amtMinVolumeRatio: 0.9,
-    },
-    Swing: {
-      ...STANDARD_LEG_TYPE_OVERRIDES.Swing,
-      maxTradesPerDay: 1,
-      // Keep the empirically stable half-week context floor. A six-bar
-      // fallback admits too many early-week profiles and is fee-negative on
-      // the long-history BTC replay.
-      minSessionBars: 20,
-      // Weekly AMT needs a real displacement candle; low-body 4h touches were
-      // mostly fee drag and did not separate acceptance from noise.
-      amtMinBodyAtr: 1.0,
-      amtMinVolumeRatio: 0.8,
-    },
-  },
-};
 STRATEGIES.SUPPLY_AND_DEMAND = {
   ...MD_COMPONENT_BASE,
   name: "SUPPLY_AND_DEMAND",
@@ -1203,54 +794,13 @@ STRATEGIES.STATISTICAL_ARBITRAGE = {
     Scalping: { ...STANDARD_LEG_TYPE_OVERRIDES.Scalping, saSessionFilter: false },
   },
 };
-STRATEGIES.ICT_STYLE_TRADING = {
-  ...BS_COMPONENT_BASE,
-  name: "ICT_STYLE_TRADING",
-  label: "ICT-style trading",
-  signalType: "BREAKOUT_RETEST",
-
-  bsIctSessionLookback: 20,
-  bsIctVolumeMult: 1.25,
-  bsIctRaidConfirmBars: 1,
-  bsIctBaseConfidence: 0.7,
-  bsIctOutsideKzConfidence: 0.45,
-  bsIctRequireKillZone: false,
-  bsIctMinWickBeyondPct: 0.0005,
-  typeOverrides: {
-    ...STANDARD_LEG_TYPE_OVERRIDES,
-    Scalping: { ...STANDARD_LEG_TYPE_OVERRIDES.Scalping, ictSessionFilter: false },
-  },
-};
-STRATEGIES.LIQUIDATION_SQUEEZE = {
-  ...BS_COMPONENT_BASE,
-  name: "LIQUIDATION_SQUEEZE",
-  label: "Liquidation/Squeeze Trading",
-  signalType: "BREAKOUT_RETEST",
-
-  bsLsOiLookback: 20,
-  bsLsExtremeFundingLong: 0.0005,
-  bsLsExtremeFundingShort: -0.0005,
-  bsLsOiChangeConfirmPct: 1.0,
-  bsLsWickLookback: 20,
-  bsLsWickVolMult: 1.2,
-  bsLsMinWickBodyRatio: 1.5,
-  bsLsBaseConfidence: 0.55,
-  bsLsFundingBoost: 0.2,
-  bsLsOiBoost: 0.15,
-  bsLsDisplacementOnlyConfidence: 0.5,
-  bsLsMaxConfidence: 0.92,
-  typeOverrides: {
-    ...STANDARD_LEG_TYPE_OVERRIDES,
-    Scalping: { ...STANDARD_LEG_TYPE_OVERRIDES.Scalping, lsSessionFilter: false },
-  },
-};
-
 const DEFAULT_STRATEGY_KEY = "SMART_MONEY_CONCEPTS";
 
 /** Merge canonical engine defaults with umbrella-only overrides when key is an alias. */
 function resolveStrategyDefaults(strategyKey) {
   const raw = String(strategyKey || DEFAULT_STRATEGY_KEY).toUpperCase();
   const canonical = normalizeStrategyKey(raw);
+  if (isRetiredStrategy(canonical)) return null;
   const engine = STRATEGIES[canonical] || STRATEGIES[DEFAULT_STRATEGY_KEY];
   const htfMode = getHtfMode(canonical);
   if (raw !== canonical && STRATEGIES[raw]) {
@@ -1281,9 +831,7 @@ module.exports = {
   listStrategies,
   STRATEGIES,
   AF_COMPONENT_BASE,
-  TS_COMPONENT_BASE,
   MD_COMPONENT_BASE,
-  BS_COMPONENT_BASE,
   DEFAULT_LEG_TYPE_OVERRIDES,
   SCALP_GEOMETRY,
   INTRADAY_HOLD,

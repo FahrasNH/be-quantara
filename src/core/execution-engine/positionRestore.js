@@ -11,10 +11,16 @@
  * @param {{ groupKey?: string, strategyKey?: string, isGroupLeader?: boolean }} cfg
  */
 function filterOrphanTradesForEngine(orphans, cfg = {}) {
-  if (!cfg.groupKey || !cfg.strategyKey) return orphans;
+  const { isPortfolioStrategy, isRetiredStrategy } = require("../../config/strategyKeyNormalizer");
   return orphans.filter((row) => {
     let stratOfTrade = null;
     try { stratOfTrade = row.indicators ? JSON.parse(row.indicators)?.strategy : null; } catch { /* ignore */ }
+    if (row.dry_run != null && cfg.dryRun != null && Boolean(Number(row.dry_run)) !== cfg.dryRun) return false;
+    if (isPortfolioStrategy(row.strategy_name || stratOfTrade)) return false;
+    // The group leader can manage existing stops for an archived strategy.
+    // Never spawn its old entry engine.
+    if (isRetiredStrategy(row.strategy_name || stratOfTrade)) return !!cfg.isGroupLeader;
+    if (!cfg.groupKey || !cfg.strategyKey) return true;
     if (stratOfTrade === null) return !!cfg.isGroupLeader;
     return stratOfTrade === cfg.strategyKey;
   });

@@ -3,7 +3,7 @@
 #
 # Usage:
 #   ./scripts/ml/deploy-rag-staging-remote.sh --from-walkforward --all-live --skip-train
-#   RSYNC=1 ./scripts/ml/deploy-rag-staging-remote.sh --from-walkforward --tf-all
+#   RSYNC=1 ./scripts/ml/deploy-rag-staging-remote.sh --from-walkforward --smc-all
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

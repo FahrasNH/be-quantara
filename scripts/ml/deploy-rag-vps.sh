@@ -16,9 +16,9 @@
 # Args:
 #   --env staging|dev       Target environment (required unless DEPLOY_ENV set)
 #   --from-walkforward      Seed TradeEmbedding from tmp/*-walkforward CSV (recommended)
-#   --all-live|--seed-all   All 12 LIVE strategies (36 dirs)
-#   --af-all|--ts-all|--md-all|--bs-all   Umbrella presets
-#   --tf-all|--smc-all|...  Single-strategy presets (see walkforward-dir-presets.js)
+#   --all-live|--seed-all   All 6 AF and MD components (18 dirs)
+#   --af-all|--md-all   Umbrella presets
+#   --smc-all|...  Single-strategy presets (see walkforward-dir-presets.js)
 #   --skip-train            Skip ml:train-win-predictor on VPS (model already in git)
 #   --skip-rsync            CSVs already on VPS; skip laptop → VPS rsync
 #   --local                 Force local-only mode (no ssh) — use when already on VPS
@@ -53,7 +53,7 @@ for arg in "$@"; do
     --local) FORCE_LOCAL=true ;;
     --min=*) MIN_TRADES="${arg#*=}" ;;
     --from-walkforward) FROM_WALKFORWARD=true ;;
-    --all-live|--seed-all|--af-all|--ts-all|--md-all|--bs-all|--tf-all|--smc-all|--wyckoff-all|--vsa-all|--ms-all|--amt-all|--mr-all|--snd-all|--sa-all|--br-all|--ict-all|--ls-all|--dir=*|--strategy=*)
+    --all-live|--seed-all|--af-all|--md-all|--smc-all|--wyckoff-all|--vsa-all|--mr-all|--snd-all|--sa-all|--dir=*|--strategy=*)
       WF_ARGS="${WF_ARGS} ${arg}"
       EXTRA_ARGS+=("$arg")
       ;;
@@ -151,7 +151,7 @@ print_rsync_from_laptop() {
   echo "  cd ${REMOTE_BE} && npm run ml:deploy:${DEPLOY_ENV}"
   echo ""
   echo "Or seed only what exists on VPS with a narrower preset, e.g.:"
-  echo "  npm run ml:seed -- --min=${MIN_TRADES} --ts-all"
+  echo "  npm run ml:seed -- --min=${MIN_TRADES} --af-all"
 }
 
 count_tmp_dirs() {

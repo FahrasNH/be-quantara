@@ -4,7 +4,7 @@
  * Profiles are RESEARCH_ONLY and disabled by default. Activation requires:
  *   - an explicit profileId opt-in (backtest opts/config or BotEngine config),
  *   - the BTC_SWING_PROFILE_ENABLED=true feature flag, and
- *   - eligibility (TREND_FOLLOWING, Swing leg only, BTCUSD/BTCUSDT canonical).
+ *   - eligibility (TREND_SURGE, Swing leg only, BTCUSD/BTCUSDT canonical).
  *
  * Without an explicit profileId (or with the flag off) every existing code path
  * keeps its legacy behaviour unchanged. The planner itself is pure and
@@ -24,10 +24,9 @@ const SWING_BTC_SYMBOL_ALLOW_LIST = Object.freeze(["BTCUSD", "BTCUSDT"]);
 
 /**
  * Shared eligibility / execution rules for the research Swing BTC profiles.
- * Values follow docs/SWING_TREND_FOLLOWING_BTC_IMPLEMENTATION.md.
  */
 const SHARED_PROFILE_RULES = Object.freeze({
-  strategyKey: "TREND_FOLLOWING",
+  strategyKey: "TREND_SURGE",
   tradeType: "Swing",
   symbolAllowList: SWING_BTC_SYMBOL_ALLOW_LIST,
   entryTimeframe: "4h",

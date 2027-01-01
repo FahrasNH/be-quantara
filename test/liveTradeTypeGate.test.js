@@ -13,7 +13,7 @@ const {
 test("LIVE-GATE: Scalping is not live-eligible (any strategy)", () => {
   assert.equal(isTypeLiveEligible("SMART_MONEY_CONCEPTS", "Scalping"), false);
   assert.equal(isTypeLiveEligible("ADAPTIVE_FUSION", "Scalping"), false);
-  assert.equal(isTypeLiveEligible("TREND_FOLLOWING", "Scalping"), false);
+  assert.equal(isTypeLiveEligible("WYCKOFF", "Scalping"), false);
 });
 
 test("LIVE-GATE: SMART_MONEY_CONCEPTS dry-run only until walk-forward re-validates (Sprint 22)", () => {
@@ -29,8 +29,8 @@ test("LIVE-GATE: VOLUME_SPREAD_ANALYSIS dry-run only — Sprint 23 walk-forward 
 });
 
 test("LIVE-GATE: other strategies keep Intraday + Swing live-eligible", () => {
-  assert.equal(isTypeLiveEligible("TREND_FOLLOWING", "Intraday"), true);
-  assert.equal(isTypeLiveEligible("TREND_FOLLOWING", "Swing"), true);
+  assert.equal(isTypeLiveEligible("WYCKOFF", "Intraday"), true);
+  assert.equal(isTypeLiveEligible("WYCKOFF", "Swing"), true);
   assert.deepEqual(DEFAULT_LIVE_ELIGIBLE_TYPES, ["Intraday", "Swing"]);
 });
 

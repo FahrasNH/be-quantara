@@ -14,7 +14,7 @@
  *
  * This gate is consulted ONLY on the real-live path (dryRun === false). Dry-run
  * normally exercises every eligible leg so users can observe them without
- * risking funds; temporary strategy-wide shelves (such as AMT Scalping) are
+ * risking funds; temporary strategy-wide shelves are
  * enforced separately by the runtime availability gate. Backtest does not
  * import this module at all.
  *
@@ -23,6 +23,7 @@
  */
 
 // Types that may trade REAL money by default (all strategies).
+const { isPortfolioStrategy, isRetiredStrategy } = require("./strategyKeyNormalizer");
 const DEFAULT_LIVE_ELIGIBLE_TYPES = ["Intraday", "Swing"];
 
 // Optional per-strategy overrides (keyed by any strategy/engine key). Empty =
@@ -36,12 +37,12 @@ const PER_STRATEGY_LIVE_ELIGIBLE_TYPES = {
 };
 
 /**
- * @param {string} strategyKey - e.g. "SMART_MONEY_CONCEPTS" / "TREND_FOLLOWING"
+ * @param {string} strategyKey - e.g. "SMART_MONEY_CONCEPTS" / "MEAN_REVERSION"
  * @param {string} type - "Scalping" | "Intraday" | "Swing"
  * @returns {boolean} true if this (strategy, type) leg may trade real money.
  */
 function isTypeLiveEligible(strategyKey, type) {
-  if (!type) return false;
+  if (!type || isPortfolioStrategy(strategyKey) || isRetiredStrategy(strategyKey)) return false;
   const eligible =
     PER_STRATEGY_LIVE_ELIGIBLE_TYPES[strategyKey] || DEFAULT_LIVE_ELIGIBLE_TYPES;
   return eligible.includes(type);

@@ -6,20 +6,8 @@
  * Each strategy has distinct entry-trigger vocabulary (not generic across all).
  * mapBacktestTrade routes trade.entryMeta via resolveEntryReasons().
  *
- * Supported strategies & their reason variability:
- * - SMART_MONEY_CONCEPTS: Hard-gate (sweep+CHoCH+FVG=prerequisites) → low variance
- * - WYCKOFF: Multi-item checklist → very low variance
- * - VOLUME_SPREAD_ANALYSIS: 4 patterns × 3 locations → medium variance
- * - TREND_FOLLOWING: 3-layer checklist → very low variance
- * - MARKET_STRUCTURE: 4-layer checklist → very low variance
- * - AUCTION_MARKET_THEORY: 1-of-4 mutually-exclusive → low variance
- * - MEAN_REVERSION: Hybrid (hard entry + soft regime/confluence) → HIGHEST variance
- * - BREAKOUT_RETEST: 3-phase sequential → very low variance
- *
- * Umbrellas use race-to-confirm: exactly ONE component wins per bar.
- * Trade attribution shows winning component key (SMART_MONEY_CONCEPTS, WYCKOFF, etc).
- *
- * Umbrella_Component scheme: AF_* / TS_* / MEAN_REVERSION / BREAKOUT_RETEST (see strategyReasonFormatters.js).
+ * Active portfolio profiles keep their own names. Earlier component
+ * names are retained only for reading archived backtests.
  */
 
 const { formatDuration } = require("../../../infrastructure/db/database");
@@ -79,12 +67,14 @@ const COMPONENT_TO_ENGINE = {
   SMART_MONEY_CONCEPTS: "SMART_MONEY_CONCEPTS",
   WYCKOFF: "SMART_MONEY_CONCEPTS",
   VOLUME_SPREAD_ANALYSIS: "SMART_MONEY_CONCEPTS",
+  TREND_SURGE: "TREND_SURGE",
   TREND_FOLLOWING: "TREND_FOLLOWING",
   MARKET_STRUCTURE: "TREND_FOLLOWING",
   AUCTION_MARKET_THEORY: "TREND_FOLLOWING",
   MEAN_REVERSION: "MEAN_REVERSION",
   SUPPLY_AND_DEMAND: "MEAN_REVERSION",
   STATISTICAL_ARBITRAGE: "MEAN_REVERSION",
+  BREAKOUT_STORM: "BREAKOUT_STORM",
   BREAKOUT_RETEST: "BREAKOUT_RETEST",
   ICT_STYLE_TRADING: "BREAKOUT_RETEST",
   LIQUIDATION_SQUEEZE: "BREAKOUT_RETEST",
@@ -92,18 +82,18 @@ const COMPONENT_TO_ENGINE = {
 
 /**
  * Umbrella engine → user-facing umbrella name (what user selected in UI).
- * E.g., SMART_MONEY_CONCEPTS → "Adaptive Fusion", TREND_FOLLOWING → "Trend Surge"
  */
 const UMBRELLA_DISPLAY_NAMES = {
   SMART_MONEY_CONCEPTS: "Adaptive Fusion",
-  TREND_FOLLOWING: "Trend Surge",
+  TREND_SURGE: "Trend Surge",
+  TREND_FOLLOWING: "Trend Following",
   MEAN_REVERSION: "Mean Drift",
-  BREAKOUT_RETEST: "Breakout Storm",
+  BREAKOUT_STORM: "Breakout Storm",
+  BREAKOUT_RETEST: "Breakout Retest",
 };
 
 /**
  * Get the umbrella display name for any strategy/component key.
- * Wyckoff / VSA / SMC → "Adaptive Fusion"; Dow / AMT / TF → "Trend Surge"; etc.
  */
 function getStrategyLabel(key) {
   if (!key) return NA;
@@ -219,7 +209,7 @@ function mapBacktestTrade(trade, ctx, index) {
   const entry = numOrNa(trade.entry ?? trade.entryPrice, { min: 0, max: 1e12 });
   const exit = numOrNa(trade.exit ?? trade.exitPrice, { min: 0, max: 1e12 });
   const fee = Number(trade.fee ?? 0);
-  const funding = Number(trade.funding ?? 0);
+  const funding = Number(trade.fundingCost ?? trade.funding ?? 0);
   const grossPnl = trade.grossPnl != null
     ? Number(trade.grossPnl)
     : Number(trade.pnl ?? 0) + fee;
@@ -318,6 +308,12 @@ function mapBacktestTrade(trade, ctx, index) {
     // Preserve for Dynamic ML sheet routing (resolveTradeMlStrategyKey order)
     winningComponent: trade.winningComponent ?? null,
     strategyKey: trade.strategyKey ?? strategyKeyForReasons ?? null,
+    profileId: trade.profileId ?? NA,
+    portfolioLeg: trade.tradeType ?? NA,
+    instrument: trade.instrument ?? NA,
+    regime: trade.regime ?? NA,
+    decisionTime: trade.decisionTime ?? NA,
+    orderType: trade.orderType ?? NA,
     status: "Closed",
     entryPrice: entry,
     exitPrice: exit,

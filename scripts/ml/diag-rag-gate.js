@@ -8,7 +8,7 @@
  *   npm run ml:diag
  *   npm run ml:diag -- --strategy ADAPTIVE_FUSION --symbol BTCUSDT
  *   npm run ml:diag -- --strategy TREND_SURGE --symbol ETHUSDT
- *   npm run ml:diag -- --strategy TREND_FOLLOWING --symbol BTCUSDT
+ *   npm run ml:diag -- --strategy SMART_MONEY_CONCEPTS --symbol BTCUSDT
  */
 
 require("dotenv").config();
@@ -117,7 +117,7 @@ async function main() {
   if (!hasModel) console.log("FIX: commit data/models/win-predictor.json + pm2 reload");
   if (neighborCount === 0 && embeddingCount > 0) {
     console.log("FIX: strategyKey/symbol filter mismatch — embeddings must use component keys, not umbrella");
-    console.log("     e.g. TREND_FOLLOWING not TREND_SURGE; SMART_MONEY_CONCEPTS not ADAPTIVE_FUSION");
+    console.log("     e.g. SMART_MONEY_CONCEPTS not ADAPTIVE_FUSION");
   }
 
   const ok = (hasModel || embeddingCount >= 5) && (neighborCount > 0 || embeddingCount === 0);

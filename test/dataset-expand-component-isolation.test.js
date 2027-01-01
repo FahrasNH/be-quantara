@@ -15,20 +15,14 @@ const { STRATEGIES } = require("../src/config/strategyDefaults");
 
 const PRIMARY_ISOLATION = {
   SMART_MONEY_CONCEPTS: { af: ["SMART_MONEY_CONCEPTS"] },
-  TREND_FOLLOWING: { ts: ["TREND_FOLLOWING"] },
   MEAN_REVERSION: { md: ["MEAN_REVERSION"] },
-  BREAKOUT_RETEST: { bs: ["BREAKOUT_RETEST"] },
 };
 
 const SECONDARY_ISOLATION = {
   WYCKOFF: { af: ["WYCKOFF"] },
   VOLUME_SPREAD_ANALYSIS: { af: ["VOLUME_SPREAD_ANALYSIS"] },
-  MARKET_STRUCTURE: { ts: ["MARKET_STRUCTURE"] },
-  AUCTION_MARKET_THEORY: { ts: ["AUCTION_MARKET_THEORY"] },
   SUPPLY_AND_DEMAND: { md: ["SUPPLY_AND_DEMAND"] },
   STATISTICAL_ARBITRAGE: { md: ["STATISTICAL_ARBITRAGE"] },
-  ICT_STYLE_TRADING: { bs: ["ICT_STYLE_TRADING"] },
-  LIQUIDATION_SQUEEZE: { bs: ["LIQUIDATION_SQUEEZE"] },
 };
 
 describe("ensureDatasetComponentIsolation", () => {
@@ -48,7 +42,7 @@ describe("ensureDatasetComponentIsolation", () => {
     assert.deepEqual(cfg.selectedComponents, racers);
   });
 
-  test("all 12 dataset-expand keys pin their own racer when unset", () => {
+  test("all 6 dataset-expand keys pin their own racer when unset", () => {
     for (const { key } of DATASET_EXPAND_STRATEGIES) {
       const cfg = ensureDatasetComponentIsolation(key, {});
       assert.deepEqual(cfg.selectedComponents, [key], `${key} selectedComponents`);
@@ -85,7 +79,7 @@ describe("buildConfig BE SSOT parity (no FE geometry override)", () => {
     assert.equal(cfg.typeOverrides, undefined);
   });
 
-  test("buildConfig for each of 12 keys isolates + leaves geometry to BE SSOT", () => {
+  test("buildConfig for each of 6 keys isolates + leaves geometry to BE SSOT", () => {
     for (const { key } of DATASET_EXPAND_STRATEGIES) {
       const cfg = buildConfig(key, "Scalping", false);
       assert.deepEqual(cfg.selectedComponents, [key], `${key} isolation`);
@@ -107,21 +101,9 @@ describe("buildConfig BE SSOT parity (no FE geometry override)", () => {
     assert.equal(smc.smcFvgMinGap, 0.0015);
     assert.equal(smc.smcDispVolMult, 1.8);
 
-    const tf = STRATEGIES.TREND_FOLLOWING;
-    assert.equal(tf.adxMinStrength, 25);
-    assert.equal(tf.atrMultiplier, 1.5);
-    assert.equal(tf.htfTrendStrengthMin, undefined);
-
     const mr = STRATEGIES.MEAN_REVERSION;
     assert.equal(mr.bbStdDevA, 1.5);
     assert.equal(mr.bbStdDevB, 2.0);
     assert.equal(mr.minVolRatio, 0.7);
-
-    const br = STRATEGIES.BREAKOUT_RETEST;
-    assert.equal(br.lookbackBars, 20);
-    assert.equal(br.maxVolumeRatio, 3.55);
-    assert.equal(br.minRetestBars, 16);
-    assert.equal(br.minBbWidthPct, 0.0076);
-    assert.equal(br.minAtrPct, 0.25);
   });
 });

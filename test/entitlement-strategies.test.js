@@ -16,24 +16,24 @@ console.log("\n🎫 entitlement strategy-mode Unit Tests\n");
 
 // ── isStrategyLiveReady ─────────────────────────────────────────────────────
 t("ADAPTIVE_FUSION live-ready", isStrategyLiveReady("ADAPTIVE_FUSION") === true);
-t("TREND_FOLLOWING live-ready", isStrategyLiveReady("TREND_FOLLOWING") === true);
+t("TREND_SURGE dry-run only", isStrategyLiveReady("TREND_SURGE") === false);
 t("MEAN_REVERSION live-ready", isStrategyLiveReady("MEAN_REVERSION") === true);
-t("AC-07: BREAKOUT_RETEST NOT live-ready (dry-run only)", isStrategyLiveReady("BREAKOUT_RETEST") === false);
+t("AC-07: BREAKOUT_STORM NOT live-ready (dry-run only)", isStrategyLiveReady("BREAKOUT_STORM") === false);
 
 // ── filterStrategiesByMode ──────────────────────────────────────────────────
-const vault = ["ADAPTIVE_FUSION", "TREND_FOLLOWING", "MEAN_REVERSION", "BREAKOUT_RETEST"];
+const vault = ["ADAPTIVE_FUSION", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
 
 {
   const dry = filterStrategiesByMode(vault, "dry");
-  t("dry mode → complete 12-strategy component pool",
+  t("dry mode → complete 8-strategy component pool",
     JSON.stringify(dry) === JSON.stringify(getAllDryRunComponentPool()));
 }
 {
   const live = filterStrategiesByMode(vault, "live");
-  t("AC-07: live mode → BR di-exclude (3 strategi)", live.length === 3);
-  t("live mode → BR tidak ada", !live.includes("BREAKOUT_RETEST"));
-  t("live mode → AF/TM/MR tetap ada",
-    live.includes("ADAPTIVE_FUSION") && live.includes("TREND_FOLLOWING") && live.includes("MEAN_REVERSION"));
+  t("AC-07: live mode → portfolios excluded", live.length === 2);
+  t("live mode → BR tidak ada", !live.includes("BREAKOUT_STORM"));
+  t("live mode → AF/MR tetap ada",
+    live.includes("ADAPTIVE_FUSION") && !live.includes("TREND_SURGE") && live.includes("MEAN_REVERSION"));
 }
 {
   t("filter mengembalikan salinan (tidak mutasi input)",

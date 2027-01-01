@@ -24,11 +24,11 @@ module.exports = function createBotsRouter(helpers) {
   const { assertStrategyAllowed, getStrategyEntitlements, getTierStrategies, getUserTier, shouldAutoEnableGrokConfirm, getGrokConfirmEntitlement } = require("../../users/services/entitlement");
   // Cap account-wide posisi terbuka per-tier (fix meter "8/4").
   const { getMaxConcurrentPositions, getMaxActiveBots, getTierConfig } = require("../../../core/risk-engine/tierConfig");
-  const { ingressNormalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
+  const { ingressNormalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
   const {
     DRY_RUN_NEWS_STRATEGY_KEY,
     DRY_RUN_COMPONENT_STRATEGIES,
-    isDryRunMode,
+    isDryRunMode, forSymbol,
   } = require("../../../config/dryRunNewsStrategy");
   const { mergeBotStartOverrides } = require("../services/botConfigMerge");
   const db = require("../../../infrastructure/db/database");
@@ -39,7 +39,7 @@ module.exports = function createBotsRouter(helpers) {
   const MULTI_STRATEGY_ENABLED = process.env.MULTI_STRATEGY_ENABLED !== "false";
 
   // ── Patch middleware/domain (Quantara Patch v1.0) ──────────────────────────
-  const { strategyGuard } = require("../../../shared/middleware/strategyGuard");
+  const { strategyGuard, strategyProblem } = require("../../../shared/middleware/strategyGuard");
   const { strategyChangeLimiter, emergencyStopConfirmGuard } = require("../../../shared/middleware/strategyRateLimiter");
   const { analyzeStrategyFit } = require("../../../core/analytics-engine/strategyAnalysis");
   const { getMarketSnapshot, getPairTierMetrics } = require("../../research/services/MarketSnapshotService");
@@ -169,7 +169,7 @@ module.exports = function createBotsRouter(helpers) {
       const liveSg = live.strategyGroup ?? botRecord.strategyGroup ?? [];
       const effectiveSg = liveSg.length > 0
         ? liveSg
-        : (botRecord.dryRun ? tierStrategies : []);
+        : [];
       // Posisi: utamakan live (sudah di-enrich unrealizedPL/mark). Bila engine baru
       // warm-up & belum memuat posisinya, fallback ke DB → posisi tetap tampil.
       const livePositions = Array.isArray(live.openPositions) ? live.openPositions : [];
@@ -213,9 +213,9 @@ module.exports = function createBotsRouter(helpers) {
     // agar bot yang running=true (menunggu auto-resume) tetap menampilkan posisinya.
     const openPositions = await readDbOpenPositions(true);
     const unrealizedPnL = sumUnrealizedPnL(openPositions);
-    const dbSg = Array.isArray(botRecord.strategyGroup) && botRecord.strategyGroup.length > 0
-      ? botRecord.strategyGroup
-      : (botRecord.dryRun ? tierStrategies : []);
+    const dbSg = botRecord.dryRun && botRecord.strategyGroup?.length
+      ? forSymbol(tierStrategies, botRecord.symbol)
+      : (botRecord.strategyGroup || []).filter(key => !isRetiredStrategy(key));
     const historicalPnL = closedPnlMap ? (closedPnlMap.get(botRecord.symbol) ?? 0) : 0;
     return {
       ...botRecord,
@@ -522,7 +522,7 @@ module.exports = function createBotsRouter(helpers) {
 
       let strategies;
       if (useMulti) {
-        strategies = await getTierStrategies(userId, mode);
+        strategies = forSymbol(await getTierStrategies(userId, mode), symbol);
         if (!strategies.length) {
           return res.status(400).json({
             ok: false,
@@ -534,6 +534,8 @@ module.exports = function createBotsRouter(helpers) {
           explicitStrategyKey || "SMART_MONEY_CONCEPTS",
           { source: "bots-afs.create", mode: isLive ? "live" : "dry" },
         );
+        const problem = strategyProblem(strategyKey, !isLive, symbol);
+        if (problem) return res.status(403).json({ ok: false, ...problem });
         try {
           if (isLive) await assertStrategyAllowed(userId, strategyKey);
         } catch (e) {
@@ -628,7 +630,7 @@ module.exports = function createBotsRouter(helpers) {
       const tpModeRaw = req.body.tpMode;
       const tpMode = tpModeRaw === "partial" ? "partial" : "full"; // whitelist
       // FE lama mengirim strategyKey; FE baru (multi-strategy) tidak. Bedakan keduanya.
-      const explicitStrategyKey = req.body.strategyKey;
+      const requestedStrategy = req.body.strategyKey;
       // Read the existing bot before choosing the execution mode. When the FE
       // omits dryRun, the persisted bot mode remains authoritative.
       let bot = await prisma.bot.findUnique({
@@ -640,15 +642,20 @@ module.exports = function createBotsRouter(helpers) {
       const mode = effectiveDryRun ? "dry" : "live";
       const legacyMonitorOnly = !isAllowedSymbol(symbol);
 
+      if (!requestedStrategy && !bot?.strategyGroup?.length && isRetiredStrategy(bot?.strategyKey)) {
+        return res.status(409).json({ ok: false, code: "STRATEGY_RETIRED",
+          message: "Strategi bot ini sudah dihapus. Pilih strategi aktif sebelum memulai." });
+      }
+      const savedSingle = !bot?.strategyGroup?.length && isPortfolioStrategy(bot?.strategyKey);
+      const explicitStrategyKey = requestedStrategy || (savedSingle ? bot.strategyKey : null);
       // ── Tentukan jalur eksekusi: multi-strategy (otomatis dari tier) vs legacy ──
       // Multi aktif bila flag ON DAN FE tidak memilih strategi manual. Ini
-      // berlaku untuk dry-run dan live; dry-run default-nya menjalankan 12
-      // component strategy untuk observasi.
+      // berlaku untuk dry-run dan live.
       const useMulti = MULTI_STRATEGY_ENABLED && !explicitStrategyKey;
 
       let strategies;
       if (useMulti) {
-        strategies = await getTierStrategies(userId, mode);
+        strategies = forSymbol(await getTierStrategies(userId, mode), symbol);
         if (!strategies.length) {
           return res.status(400).json({
             ok: false,
@@ -659,9 +666,14 @@ module.exports = function createBotsRouter(helpers) {
       } else {
         // Legacy: entitlement check untuk strategi tunggal yang dipilih.
         const strategyKey = ingressNormalizeStrategyKey(explicitStrategyKey || "SMART_MONEY_CONCEPTS", {
-          source: "bots-afs.create",
+          source: "bots-afs.start",
           mode: effectiveDryRun ? "dry" : "live",
         });
+        const problem = strategyProblem(strategyKey, effectiveDryRun, symbol);
+        if (problem) return res.status(403).json({ ok: false, ...problem });
+        if (effectiveDryRun && strategyKey !== DRY_RUN_NEWS_STRATEGY_KEY && !DRY_RUN_COMPONENT_STRATEGIES.includes(strategyKey)) {
+          return res.status(400).json({ ok: false, code: "DRY_RUN_STRATEGY_INVALID", message: "Strategi dry-run tidak dikenal." });
+        }
         try {
           if (!effectiveDryRun) await assertStrategyAllowed(userId, strategyKey);
         } catch (e) {
@@ -707,9 +719,6 @@ module.exports = function createBotsRouter(helpers) {
         }
       }
 
-      // Pair-tier strategy blocking is live-only. Dry-run keeps all 12
-      // component strategies so the observation run remains comparable.
-
       // Build strategy warning if pair tier is not LIQUID
       let strategyWarning = pairClass.tier !== "LIQUID"
         ? `${symbol} adalah pair ${pairClass.tier} (risiko ${pairClass.riskLevel}). SL diperlebar ${tierOverrides.slMultiplier}×, ukuran posisi dikurangi ke ${Math.round(tierOverrides.positionSizeAdjustment * 100)}%.`
@@ -718,7 +727,7 @@ module.exports = function createBotsRouter(helpers) {
         strategyWarning = `${symbol} di luar allowlist platform — mode monitor-only (tidak buka posisi baru). Tutup posisi lalu hapus bot.`;
       }
 
-      const capitalPerStrategy = (capital || 500) / strategies.length;
+      const capitalPerStrategy = (capital || bot?.capital || 500) / strategies.length;
 
       if (legacyMonitorOnly && !bot) {
         return res.status(400).json({
@@ -778,48 +787,19 @@ module.exports = function createBotsRouter(helpers) {
         });
       }
 
-      // Sprint 14 HALT: never arm BREAKOUT_RETEST live, even when
-      // strategyKey is omitted from body (existing bot or multi-tier path).
-      {
-        const { isBsBrHaltedKey } = require("../../../config/strategies");
-        const dryMode = botData.dryRun === true;
-        const haltedInPool = strategies.filter((s) => isBsBrHaltedKey(s));
-        if (!dryMode && haltedInPool.length) {
-          return res.status(403).json({
-            ok: false,
-            statusCode: 403,
-            message:
-              `Strategi ${haltedInPool.join(", ")} di-HALT (Sprint 14: expectancy negatif). ` +
-              `Hanya Dry Run / backtest sampai re-test gate lolos.`,
-            code: "STRATEGY_DRYRUN_ONLY",
-            strategies: haltedInPool,
-          });
-        }
-        if (bot && !dryMode && isBsBrHaltedKey(bot.strategyKey)) {
-          return res.status(403).json({
-            ok: false,
-            statusCode: 403,
-            message:
-              `Bot ${symbol} memakai ${bot.strategyKey} yang di-HALT (Sprint 14). ` +
-              `Ubah strategy atau jalankan Dry Run saja.`,
-            code: "STRATEGY_DRYRUN_ONLY",
-            strategy: bot.strategyKey,
-          });
-        }
-      }
-
       // ── Resolve exchange + credentials (dibutuhkan gate margin & start) ──────
       const { getExchangeCredentials } = require("../services/userExchange");
       const { getConnectedExchange } = require("../services/ExchangeService");
       const connectedExchange = await getConnectedExchange(userId);
-      const creds = await getExchangeCredentials(userId, connectedExchange || "bitget");
+      const publicPortfolio = effectiveDryRun && !useMulti && isPortfolioStrategy(strategies[0]);
+      const creds = publicPortfolio ? null : await getExchangeCredentials(userId, connectedExchange || "bitget");
 
       const decryptedApiKey     = creds?.apiKey;
       const decryptedApiSecret  = creds?.apiSecret;
       const decryptedPassphrase = creds?.apiPassphrase;
       const exchangeType = (connectedExchange || "bitget").toLowerCase();
 
-      if (!decryptedApiKey || !decryptedApiSecret) {
+      if (!publicPortfolio && (!decryptedApiKey || !decryptedApiSecret)) {
         return res.status(400).json({
           ok: false,
           statusCode: 400,
@@ -827,7 +807,7 @@ module.exports = function createBotsRouter(helpers) {
         });
       }
 
-      if (exchangeType === "okx" && !decryptedPassphrase) {
+      if (!publicPortfolio && exchangeType === "okx" && !decryptedPassphrase) {
         return res.status(400).json({
           ok: false,
           statusCode: 400,
@@ -1155,12 +1135,6 @@ module.exports = function createBotsRouter(helpers) {
         source: "bots-afs.strategy",
         mode: "live",
       });
-      try {
-        await assertStrategyAllowed(userId, canonicalKey);
-      } catch (e) {
-        return res.status(e.status).json(e.body);
-      }
-
       const bot = await prisma.bot.findUnique({
         where: { userId_symbol: { userId, symbol } },
       });
@@ -1171,6 +1145,18 @@ module.exports = function createBotsRouter(helpers) {
           statusCode: 404,
           message: "Bot not found",
         });
+      }
+
+      const problem = strategyProblem(canonicalKey, bot.dryRun, symbol);
+      if (problem) return res.status(403).json({ ok: false, ...problem });
+      if (bot.dryRun && canonicalKey !== DRY_RUN_NEWS_STRATEGY_KEY
+        && !DRY_RUN_COMPONENT_STRATEGIES.includes(canonicalKey)) {
+        return res.status(400).json({ ok: false, code: "DRY_RUN_STRATEGY_INVALID", message: "Strategi tidak tersedia untuk Dry Run." });
+      }
+      try {
+        if (!bot.dryRun) await assertStrategyAllowed(userId, canonicalKey);
+      } catch (e) {
+        return res.status(e.status).json(e.body);
       }
 
       // Bot yang RUNNING tidak boleh ganti strategi secara live: hanya field
@@ -1191,7 +1177,7 @@ module.exports = function createBotsRouter(helpers) {
       // Update strategy in DB
       const updated = await prisma.bot.update({
         where: { userId_symbol: { userId, symbol } },
-        data: { strategyKey: canonicalKey },
+        data: { strategyKey: canonicalKey, strategyGroup: [], capitalPerStrategy: 0 },
       });
 
       // Buang instance lama (stopped) agar start berikutnya membangun BotEngine
@@ -1225,7 +1211,7 @@ module.exports = function createBotsRouter(helpers) {
   router.patch(
     "/:symbol/config",
     validateSymbolFormat,
-    strategyGuard, // memblok BREAKOUT_RETEST bila strategyKey dikirim
+    strategyGuard,
     asyncHandler(async (req, res) => {
       const userId = req.userId;
       const { symbol } = req.params;
@@ -1265,10 +1251,8 @@ module.exports = function createBotsRouter(helpers) {
 
       // A paper bot normally runs the complete component pool. Keep legacy
       // single-strategy records compatible while they are edited.
-      if (bot.dryRun) {
-        const group = Array.isArray(bot.strategyGroup) && bot.strategyGroup.length > 0
-          ? bot.strategyGroup
-          : DRY_RUN_COMPONENT_STRATEGIES;
+      if (bot.dryRun && bot.strategyGroup?.length) {
+        const group = forSymbol(await getTierStrategies(userId, "dry"), symbol);
         data.strategyKey = group[0];
         data.strategyGroup = [...group];
       }
@@ -1282,6 +1266,8 @@ module.exports = function createBotsRouter(helpers) {
           source: "bots-afs.config",
           mode: bot.dryRun ? "dry" : "live",
         });
+        const problem = strategyProblem(canonicalKey, bot.dryRun, symbol);
+        if (problem) return res.status(403).json({ ok: false, ...problem });
         if (bot.dryRun && canonicalKey !== DRY_RUN_NEWS_STRATEGY_KEY
           && !DRY_RUN_COMPONENT_STRATEGIES.includes(canonicalKey)) {
           return res.status(400).json({
@@ -1297,6 +1283,8 @@ module.exports = function createBotsRouter(helpers) {
           return res.status(e.status).json(e.body);
         }
         data.strategyKey = canonicalKey;
+        data.strategyGroup = [];
+        data.capitalPerStrategy = 0;
       }
 
       // Validasi capital bila dikirim
@@ -1310,6 +1298,10 @@ module.exports = function createBotsRouter(helpers) {
           return res.status(400).json({ ok: false, statusCode: 400, message: "capital melebihi batas maksimum $1,000,000" });
         }
         data.capital = cap;
+      }
+
+      if (data.strategyGroup?.length) {
+        data.capitalPerStrategy = (data.capital ?? bot.capital) / data.strategyGroup.length;
       }
 
       // Validasi tpMode bila dikirim
@@ -1596,8 +1588,7 @@ module.exports = function createBotsRouter(helpers) {
     const { tier, allowed, locked } = await getStrategyEntitlements(req.userId);
     const { grokConfirmAvailable, grokConfirmIncluded } = await getGrokConfirmEntitlement(req.userId);
 
-    // TASK 3.2: tandai status tiap strategi. Pada flow Multi-Strategy per Coin,
-    // SEMUA strategi tier berjalan otomatis — ini hanya untuk display (bukan pilihan).
+    // The UI offers single portfolio choices from the dry-run pool.
     const toStrategyInfo = (key) => {
       const s = strategyRegistry.get(key);
       const base = s
@@ -1611,7 +1602,7 @@ module.exports = function createBotsRouter(helpers) {
 
     const cfg = getTierConfig(tier);
     const equalWeight = cfg?.capitalAllocation?.equal;
-    const count = allowed.length || 1;
+    const count = allowed.filter(isStrategyLiveReady).length || 1;
 
     res.json({
       ok: true,
@@ -1622,8 +1613,9 @@ module.exports = function createBotsRouter(helpers) {
       autoRun: true,
       capitalAllocation: equalWeight ? `${(100 / count).toFixed(0)}% each` : "custom",
       maxPositionsPerSymbol: cfg?.maxPositionsPerSymbol ?? count,
-      note: "All strategies run automatically. No manual selection required.",
+      note: "Automatic pools depend on mode and symbol. BTCUSDT dry-run also supports individual portfolios.",
       strategies: allowed.map(toStrategyInfo),
+      dryRunStrategies: (await getTierStrategies(req.userId, "dry")).map(toStrategyInfo),
       locked: locked.map(({ key, requiredTier }) => ({
         ...toStrategyInfo(key),
         requiredTier,

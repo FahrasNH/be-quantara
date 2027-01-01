@@ -66,30 +66,30 @@ console.log("\n📋 Multi-Strategy Acceptance Tests (TC-001..TC-008)\n");
 
 // ── TC-004: firedByStrategy terisi setiap trade ─────────────────────────────
 {
-  const a = buildTradeAttribution({ strategyKey: "TREND_FOLLOWING", sl: 97, tp: 106, slDist: 3, tpDist: 6, atr: 2 });
-  t("TC-004: firedByStrategy terisi", a.firedByStrategy === "TREND_FOLLOWING");
+  const a = buildTradeAttribution({ strategyKey: "WYCKOFF", sl: 97, tp: 106, slDist: 3, tpDist: 6, atr: 2 });
+  t("TC-004: firedByStrategy terisi", a.firedByStrategy === "WYCKOFF");
 }
 
 // ── TC-005: SL/TP match config strategi yang fire (bukan default) ───────────
 {
   // BR override: slDist 2.5, tpDist 7.5 (atr 2) → multiplier 1.25 / 3.75 (bukan default 1.5/3)
-  const a = buildTradeAttribution({ strategyKey: "BREAKOUT_RETEST", sl: 97.5, tp: 107.5, slDist: 2.5, tpDist: 7.5, atr: 2 });
+  const a = buildTradeAttribution({ strategyKey: "BREAKOUT_STORM", sl: 97.5, tp: 107.5, slDist: 2.5, tpDist: 7.5, atr: 2 });
   t("TC-005: SL/TP multiplier ikut config strategi (1.25/3.75)", a.slMultiplier === 1.25 && a.tpMultiplier === 3.75);
 }
 
 // ── TC-006: BR tidak bisa live (strategyGuard + entitlement) ────────────────
 {
-  t("TC-006: BREAKOUT_RETEST ada di DRY_RUN_ONLY_STRATEGIES", DRY_RUN_ONLY_STRATEGIES.has("BREAKOUT_RETEST"));
-  t("TC-006: isStrategyLiveReady(BREAKOUT_RETEST) = false", isStrategyLiveReady("BREAKOUT_RETEST") === false);
+  t("TC-006: BREAKOUT_STORM ada di DRY_RUN_ONLY_STRATEGIES", DRY_RUN_ONLY_STRATEGIES.has("BREAKOUT_STORM"));
+  t("TC-006: isStrategyLiveReady(BREAKOUT_STORM) = false", isStrategyLiveReady("BREAKOUT_STORM") === false);
 
-  const live = runGuard({ strategyKey: "BREAKOUT_RETEST", dryRun: false });
-  t("TC-006: strategyGuard blokir BREAKOUT_RETEST live (403)", live.statusCode === 403 && !live.nexted);
+  const live = runGuard({ strategyKey: "BREAKOUT_STORM", dryRun: false });
+  t("TC-006: strategyGuard blokir BREAKOUT_STORM live (403)", live.statusCode === 403 && !live.nexted);
 
-  const dry = runGuard({ strategyKey: "BREAKOUT_RETEST", dryRun: true });
-  t("TC-006: strategyGuard izinkan BREAKOUT_RETEST dry-run", dry.nexted === true);
+  const dry = runGuard({ strategyKey: "BREAKOUT_STORM", dryRun: true });
+  t("TC-006: strategyGuard izinkan BREAKOUT_STORM dry-run", dry.nexted === true);
 
-  const liveSet = filterStrategiesByMode(["SMART_MONEY_CONCEPTS", "BREAKOUT_RETEST"], "live");
-  t("TC-006: filter live mode exclude BREAKOUT_RETEST", !liveSet.includes("BREAKOUT_RETEST"));
+  const liveSet = filterStrategiesByMode(["SMART_MONEY_CONCEPTS", "BREAKOUT_STORM"], "live");
+  t("TC-006: filter live mode exclude BREAKOUT_STORM", !liveSet.includes("BREAKOUT_STORM"));
 }
 
 // ── TC-007: Tier downgrade → koordinator stop strategi tak diizinkan ────────
@@ -100,14 +100,14 @@ console.log("\n📋 Multi-Strategy Acceptance Tests (TC-001..TC-008)\n");
     const factory = (k, cfg) => { const e = makeFakeEngine(k, cfg, ac); engines[k] = e; return e; };
     const coord = new MultiStrategyCoordinator({
       userId: "tc7", symbol: "BTCUSDT",
-      strategies: ["ADAPTIVE_FUSION", "TREND_FOLLOWING", "MEAN_REVERSION"],
+      strategies: ["ADAPTIVE_FUSION", "WYCKOFF", "MEAN_REVERSION"],
       totalCapital: 90, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
     await coord.start();
     t("TC-007: awal 3 engine (MINT)", coord.engines.size === 3);
 
     // Simulasi downgrade ke FORGE (AF+TM) → MR harus dihentikan.
-    const stopped = await coord.reconcileStrategies(["ADAPTIVE_FUSION", "TREND_FOLLOWING"]);
+    const stopped = await coord.reconcileStrategies(["ADAPTIVE_FUSION", "WYCKOFF"]);
     t("TC-007: reconcile menghentikan MEAN_REVERSION", stopped.includes("MEAN_REVERSION"));
     t("TC-007: tersisa 2 engine setelah downgrade", coord.engines.size === 2);
     t("TC-007: engine MR benar-benar stop", engines.MEAN_REVERSION.state.running === false);

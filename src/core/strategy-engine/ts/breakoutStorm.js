@@ -183,25 +183,29 @@ function markEquity(high, low, timestamp, state) {
 }
 
 function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options = {}) {
-  const { from, until, capital = 1000, enableFees = true, enableSlippage = true } = options;
+  const { from, until, capital = 1000, enableFees = true, enableSlippage = true,
+    paper = false, resume = null, allowEntry = true } = options;
+  const step = paper ? HOUR : DAY;
+  const firstDay = Math.floor(from / DAY) * DAY;
+  const lastDay = Math.floor((until - 1) / DAY) * DAY;
   if (!Number.isFinite(capital) || capital <= 0 || !Number.isSafeInteger(from) ||
-      !Number.isSafeInteger(until) || from >= until || from % DAY || until % DAY) {
+      !Number.isSafeInteger(until) || from >= until || from % step || until % step) {
     throw new RangeError("Breakout Storm membutuhkan modal positif dan rentang UTC harian yang valid.");
   }
 
   // Exchanges can omit intervals without OHLCV. Rebuild only small sparse gaps
   // as flat, zero-volume bars so time indexing stays aligned; larger gaps fail.
-  const dailyBars = validateBars(daily, DAY, from - 400 * DAY, until, "spot 1d", {
-    fillSparseGaps: true,
+  const dailyBars = validateBars(daily, DAY, firstDay - 400 * DAY, paper ? lastDay : until, "spot 1d", {
+    fillSparseGaps: !paper,
     maxConsecutiveSyntheticBars: 1,
   });
-  const executableSpot = validateBars(spotHours, HOUR, from, until, "spot 1h", { fillSparseGaps: true });
-  const executablePerp = validateBars(perpHours, HOUR, from, until, "perpetual 1h", { fillSparseGaps: true });
+  const executableSpot = validateBars(spotHours, HOUR, from, until, "spot 1h", { fillSparseGaps: !paper });
+  const executablePerp = validateBars(perpHours, HOUR, from, until, "perpetual 1h", { fillSparseGaps: !paper });
   const fundingEvents = (funding || [])
     .filter(item => Number.isSafeInteger(item.timestamp) && Number.isFinite(item.fundingRate))
     .filter(item => item.timestamp >= from && item.timestamp < until)
     .sort((a, b) => a.timestamp - b.timestamp);
-  if (enableFees && !fundingEvents.length) throw new Error("Riwayat funding BTCUSDT tidak tersedia untuk rentang backtest ini.");
+  if (!paper && enableFees && !fundingEvents.length) throw new Error("Riwayat funding BTCUSDT tidak tersedia untuk rentang backtest ini.");
 
   const signals = buildDailySignals(dailyBars);
   const dailyIndex = new Map(dailyBars.map((bar, i) => [bar.timestamp, i]));
@@ -220,7 +224,7 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
   const perpFee = enableFees ? PROFILE.perpFee : 0;
   const entrySlip = enableSlippage ? PROFILE.entrySlippage : 0;
   const exitSlip = enableSlippage ? PROFILE.exitSlippage : 0;
-  const state = { cash: capital, peak: capital, maxDrawdown: 0, drawdownAt: null, position: null };
+  const state = resume ? structuredClone(resume) : { cash: capital, peak: capital, maxDrawdown: 0, drawdownAt: null, position: null };
   const trades = [];
   const equity = [{ timestamp: from, balance: capital, regime: "Transition" }];
   let fundingEventsApplied = 0;
@@ -403,54 +407,57 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
   }
 
   const lastHourly = executableSpot.at(-1)?.timestamp;
-  for (let day = from; day < until; day += DAY) {
-    const dayIndex = dailyIndex.get(day);
-    if (dayIndex == null || dayIndex === 0) throw new Error(`Data spot 1d hilang pada ${new Date(day).toISOString()}.`);
-    const dayBar = dailyBars[dayIndex];
-    const signal = { ...signals[dayIndex - 1] };
-    const firstSpotHour = spotByTime.get(day);
-    const firstPerpHour = perpByTime.get(day);
-    if (!firstSpotHour || !firstPerpHour) throw new Error(`Data eksekusi BTCUSDT hilang pada ${new Date(day).toISOString()}.`);
-
-    // Funding settles at the timestamp of the first hourly candle before the
-    // open-of-day stop/channel decision, matching the research event order.
-    applyFunding(day);
-    const wasOpenAtDayStart = !!state.position;
-    if (state.position?.side === 1) {
-      if (dayBar.open <= state.position.stop) closePosition(dayBar.open, day, "gap_stop");
-      else if (signal.sell) {
-        markEquity(positionEquity(dayBar.open), positionEquity(dayBar.open), day, state);
-        closePosition(dayBar.open, day, "10d_channel");
-      }
-      else if (!state.position.confirmed) {
-        if (signal.close > state.position.level && signal.volumeRatio >= PROFILE.volumeRatioMin) {
-          state.position.confirmed = true;
-          openLong(dayBar.open, day, { ...signal, riskBudget: PROFILE.riskPerPosition }, "add");
-        } else if (state.position.bars >= PROFILE.probeTimeoutDays) {
+  for (let day = firstDay; day < until; day += DAY) {
+    const fromHour = Math.max(day, from);
+    const endHour = Math.min(day + DAY, until);
+    // Only yesterday's completed daily candle is needed. On paper, the
+    // midnight spot hour supplies the open without peeking at today's close.
+    const index = dailyIndex.get(day - DAY);
+    if (index == null) throw new Error("Data harian Breakout Storm tidak lengkap.");
+    const signal = signals[index];
+    if (day === fromHour) {
+      const firstPerpHour = perpByTime.get(day);
+      const dayBar = paper ? spotByTime.get(day) : dailyBars[index + 1];
+      // Funding settles at the timestamp of the first hourly candle before the
+      // open-of-day stop/channel decision, matching the research event order.
+      applyFunding(day);
+      const wasOpenAtDayStart = !!state.position;
+      if (state.position?.side === 1) {
+        if (dayBar.open <= state.position.stop) closePosition(dayBar.open, day, "gap_stop");
+        else if (signal.sell) {
           markEquity(positionEquity(dayBar.open), positionEquity(dayBar.open), day, state);
-          closePosition(dayBar.open, day, "probe_timeout");
+          closePosition(dayBar.open, day, "10d_channel");
+        }
+        else if (!state.position.confirmed) {
+          if (signal.close > state.position.level && signal.volumeRatio >= PROFILE.volumeRatioMin) {
+            state.position.confirmed = true;
+            if (allowEntry) openLong(dayBar.open, day, { ...signal, riskBudget: PROFILE.riskPerPosition }, "add");
+          } else if (state.position.bars >= PROFILE.probeTimeoutDays) {
+            markEquity(positionEquity(dayBar.open), positionEquity(dayBar.open), day, state);
+            closePosition(dayBar.open, day, "probe_timeout");
+          }
+        }
+      } else if (state.position?.side === -1) {
+        const perpOpen = firstPerpHour.open;
+        if (perpOpen >= state.position.stop) closePosition(perpOpen, day, "gap_stop");
+        else if (signal.cover) {
+          markEquity(positionEquity(perpOpen), positionEquity(perpOpen), day, state);
+          closePosition(perpOpen, day, "10d_channel");
         }
       }
-    } else if (state.position?.side === -1) {
-      const perpOpen = firstPerpHour.open;
-      if (perpOpen >= state.position.stop) closePosition(perpOpen, day, "gap_stop");
-      else if (signal.cover) {
-        markEquity(positionEquity(perpOpen), positionEquity(perpOpen), day, state);
-        closePosition(perpOpen, day, "10d_channel");
-      }
-    }
-    const closedAtOpen = wasOpenAtDayStart && !state.position;
+      const closedAtOpen = wasOpenAtDayStart && !state.position;
 
-    if (!state.position && !closedAtOpen) {
-      const basicRisk = PROFILE.riskPerPosition;
-      if (signal.early || signal.breakout) {
-        openLong(dayBar.open, day, { ...signal, riskBudget: basicRisk }, signal.early ? "probe" : "break");
-      } else if (signal.breakdown && day >= Date.parse("2020-01-01T00:00:00.000Z")) {
-        openShort(firstPerpHour.open, day, { ...signal, riskBudget: basicRisk });
+      if (allowEntry && !state.position && !closedAtOpen) {
+        const basicRisk = PROFILE.riskPerPosition;
+        if (signal.early || signal.breakout) {
+          openLong(dayBar.open, day, { ...signal, riskBudget: basicRisk }, signal.early ? "probe" : "break");
+        } else if (signal.breakdown && day >= Date.parse("2020-01-01T00:00:00.000Z")) {
+          openShort(firstPerpHour.open, day, { ...signal, riskBudget: basicRisk });
+        }
       }
     }
 
-    for (let hour = day; hour < day + DAY; hour += HOUR) {
+    for (let hour = fromHour; hour < endHour; hour += HOUR) {
       const spotBar = spotByTime.get(hour);
       const perpBar = perpByTime.get(hour);
       if (!spotBar || !perpBar) throw new Error(`Data eksekusi BTCUSDT 1h hilang pada ${new Date(hour).toISOString()}.`);
@@ -481,23 +488,27 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     }
 
     if (state.position) {
-      const lastSpot = spotByTime.get(day + DAY - HOUR);
-      const lastPerp = perpByTime.get(day + DAY - HOUR);
+      const lastSpot = spotByTime.get(endHour - HOUR);
+      const lastPerp = perpByTime.get(endHour - HOUR);
       const lastBar = state.position.side === 1 ? lastSpot : lastPerp;
-      state.position.bars++;
+      if (endHour === day + DAY) state.position.bars++;
       equity.push({
-        timestamp: day + DAY,
+        timestamp: endHour,
         balance: positionEquity(lastBar.close),
         regime: signal.regime,
       });
     } else {
-      equity.push({ timestamp: day + DAY, balance: state.cash, regime: signal.regime });
+      equity.push({ timestamp: endHour, balance: state.cash, regime: signal.regime });
     }
-    if (day + DAY >= until && state.position) {
+    if (!paper && day + DAY >= until && state.position) {
       const lastBar = state.position.side === 1 ? spotByTime.get(lastHourly) : perpByTime.get(lastHourly);
       closePosition(lastBar.close, until, "period_end");
       equity[equity.length - 1].balance = state.cash;
     }
+  }
+
+  if (paper) {
+    return { trades, balance: equity.at(-1).balance, open: state.position, checkpoint: state };
   }
 
   const finalCapital = state.cash;
