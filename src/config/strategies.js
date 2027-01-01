@@ -88,8 +88,6 @@ const TIER_COMPONENT_MAP = {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const { TIER_ORDER } = require("../core/risk-engine/tierConfig");
-
 /**
  * Get active component keys for a given tier.
  */
@@ -98,27 +96,19 @@ function getActiveComponentsForTier(tier) {
 }
 
 /**
- * Accumulate race-pool component keys from FOUNDRY through the given tier
- * (inclusive). Used for dry-run multi-strategy execution — tier entitlement
- * unlocks component racers, not just umbrella engine keys.
+ * Return only the dry-run component pool assigned to this tier. Mean Drift's
+ * own component race remains inside Mint; strategies from lower tiers do not
+ * carry forward.
  * @param {string} tier
  * @returns {string[]}
  */
-function getComponentPoolUpToTier(tier) {
-  const idx = TIER_ORDER.indexOf(tier);
-  const endIdx = idx >= 0 ? idx : 0;
-  const pool = [];
-  const seen = new Set();
-  for (let i = 0; i <= endIdx; i++) {
-    for (const key of TIER_COMPONENT_MAP[TIER_ORDER[i]]?.active || []) {
-      if (!seen.has(key)) {
-        seen.add(key);
-        pool.push(key);
-      }
-    }
-  }
-  return pool;
+function getComponentPoolForTier(tier) {
+  return getActiveComponentsForTier(tier).slice();
 }
+
+// Compatibility alias for any older internal caller. Despite the historical
+// name, this now returns the selected tier's pool only.
+const getComponentPoolUpToTier = getComponentPoolForTier;
 
 function getAllDryRunComponentPool() {
   return LIVE_COMPONENT_KEYS.slice();
@@ -279,6 +269,7 @@ module.exports = {
   getGen1DeprecationStats,
   resetGen1DeprecationStats,
   getActiveComponentsForTier,
+  getComponentPoolForTier,
   getComponentPoolUpToTier,
   getAllDryRunComponentPool,
   isActiveComponent,

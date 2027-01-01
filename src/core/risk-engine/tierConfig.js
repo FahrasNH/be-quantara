@@ -15,8 +15,7 @@ const TIER_CONFIG = {
     price: 9,
     strategies: ["AF_BOS_DISPLACEMENT"],
     maxPositions: 1,
-    // Multi-Strategy per Coin: equal-weight capital + race-to-confirm
-    // (max 1 open position per symbol; strategies compete for the slot).
+    // One strategy per tier; retain one-open-position-per-symbol safety.
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
     // Cap JUMLAH posisi terbuka serentak LINTAS-AKUN (semua koin/strategi digabung).
@@ -35,7 +34,7 @@ const TIER_CONFIG = {
   FORGE: {
     label: "Forge",
     price: 24,
-    strategies: ["AF_BOS_DISPLACEMENT", "TREND_SURGE"],
+    strategies: ["TREND_SURGE"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
@@ -52,7 +51,7 @@ const TIER_CONFIG = {
   MINT: {
     label: "Mint",
     price: 54,
-    strategies: ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION"],
+    strategies: ["MEAN_REVERSION"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
@@ -68,10 +67,9 @@ const TIER_CONFIG = {
   VAULT: {
     label: "Vault",
     price: 99,
-    strategies: ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"],
+    strategies: ["BREAKOUT_STORM"],
     maxPositions: 1,
-    // equal: true → 25% per strategi. dynamic (AI optimizer) menyusul di Fase 3.
-    // Race-to-confirm: max 1 open position per symbol regardless of strategy count.
+    // One portfolio strategy receives the tier's configured capital.
     capitalAllocation: { equal: true /* dynamic: false */ },
     maxPositionsPerSymbol: 1,
     // Cap account-wide posisi terbuka serentak (per-tier account open-position cap).

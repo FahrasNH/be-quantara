@@ -18,8 +18,16 @@ for (const tier of TIER_ORDER) {
   t(`${tier}: maxPositions = 1`, c.maxPositions === 1);
 }
 
-// VAULT: 4 strategies race, but still max 1 open position per symbol
-t("VAULT still has 4 strategies", TIER_CONFIG.VAULT.strategies.length === 4);
+// Each subscription tier owns one portfolio; Mean Drift's internal race is
+// accounted for in the dry-run component map rather than tier inheritance.
+for (const [tier, expected] of Object.entries({
+  FOUNDRY: ["AF_BOS_DISPLACEMENT"],
+  FORGE: ["TREND_SURGE"],
+  MINT: ["MEAN_REVERSION"],
+  VAULT: ["BREAKOUT_STORM"],
+})) {
+  t(`${tier} unlocks only its own strategy`, JSON.stringify(TIER_CONFIG[tier].strategies) === JSON.stringify(expected));
+}
 t("VAULT maxPositionsPerSymbol = 1", TIER_CONFIG.VAULT.maxPositionsPerSymbol === 1);
 
 console.log(`\n  TESTS: ${pass} passed, ${fail} failed (${pass + fail} total)`);

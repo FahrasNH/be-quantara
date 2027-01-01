@@ -23,7 +23,7 @@ t("MEAN_REVERSION live-ready", isStrategyLiveReady("MEAN_REVERSION") === true);
 t("AC-07: BREAKOUT_STORM NOT live-ready (dry-run only)", isStrategyLiveReady("BREAKOUT_STORM") === false);
 
 // ── filterStrategiesByMode ──────────────────────────────────────────────────
-const vault = ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM"];
+const vault = ["BREAKOUT_STORM"];
 
 {
   const dry = filterStrategiesByMode(vault, "dry");
@@ -32,10 +32,10 @@ const vault = ["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT
 }
 {
   const live = filterStrategiesByMode(vault, "live");
-  t("AC-07: live mode → paper-only portfolios excluded", live.length === 1);
+  t("AC-07: live mode → Vault's paper-only strategy is excluded", live.length === 0);
   t("live mode → BR tidak ada", !live.includes("BREAKOUT_STORM"));
-  t("live mode → only production Mean Reversion remains",
-    !live.includes("AF_BOS_DISPLACEMENT") && !live.includes("TREND_SURGE") && live.includes("MEAN_REVERSION"));
+  t("Mint's own Mean Reversion strategy remains live-ready",
+    filterStrategiesByMode(["MEAN_REVERSION"], "live").includes("MEAN_REVERSION"));
 }
 {
   t("filter mengembalikan salinan (tidak mutasi input)",

@@ -9,7 +9,7 @@ const { canUseStrategy, getTierConfig, migrateLegacyTier } = require("../../../c
 // Sumber kebenaran strategi yang belum boleh live (single source of truth).
 const { DRY_RUN_ONLY_STRATEGIES } = require("../../../shared/middleware/strategyGuard");
 const {
-  getComponentPoolUpToTier,
+  getComponentPoolForTier,
 } = require("../../../config/strategies");
 const { isRetiredStrategy, ingressNormalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
 const { DRY_RUN_COMPONENT_STRATEGIES } = require("../../../config/dryRunNewsStrategy");
@@ -45,8 +45,8 @@ function filterStrategiesByMode(strategies, mode) {
 
 /**
  * Resolve which strategy keys to spawn for auto multi-strategy execution.
- * Live: umbrella keys from tierConfig (1–4). Dry-run: cumulative component
- * strategies unlocked through the user's active tier.
+ * Live: the single portfolio strategy assigned in tierConfig. Dry-run: only
+ * the active tier's component pool (Mean Drift retains its internal race).
  *
  * @param {string} tier
  * @param {("dry"|"live")} mode
@@ -56,7 +56,7 @@ function resolveExecutionStrategies(tier, mode) {
   if (mode === "live") {
     return filterStrategiesByMode(getTierConfig(tier)?.strategies, mode);
   }
-  return filterStrategiesByMode(getComponentPoolUpToTier(tier), mode);
+  return filterStrategiesByMode(getComponentPoolForTier(tier), mode);
 }
 
 /**

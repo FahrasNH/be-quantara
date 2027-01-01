@@ -11,14 +11,15 @@ const {
 } = require("../src/services/entitlement");
 const { resolveStrategyDefaults } = require("../src/config/strategyDefaults");
 const {
-  getComponentPoolUpToTier,
+  getComponentPoolForTier,
 } = require("../src/config/strategies");
 const { strategyProblem } = require("../src/shared/middleware/strategyGuard");
 const { resolveRuntimeStrategyKey } = require("../src/config/dryRunNewsStrategy");
 
 test("FOUNDRY dry-run is limited to strategies unlocked by its tier", () => {
   const keys = resolveExecutionStrategies("FOUNDRY", "dry");
-  assert.deepEqual(keys, getComponentPoolUpToTier("FOUNDRY"));
+  assert.deepEqual(keys, getComponentPoolForTier("FOUNDRY"));
+  assert.deepEqual(keys, ["AF_BOS_DISPLACEMENT"]);
 });
 
 test("FOUNDRY live has no strategy until Adaptive Fusion is approved for live orders", () => {
@@ -26,21 +27,27 @@ test("FOUNDRY live has no strategy until Adaptive Fusion is approved for live or
   assert.deepEqual(keys, []);
 });
 
-test("VAULT dry-run includes the cumulative component pool unlocked by Vault", () => {
+test("VAULT dry-run uses only Breakout Storm", () => {
   const keys = resolveExecutionStrategies("VAULT", "dry");
-  assert.deepEqual(keys, getComponentPoolUpToTier("VAULT"));
+  assert.deepEqual(keys, getComponentPoolForTier("VAULT"));
+  assert.deepEqual(keys, ["BREAKOUT_STORM"]);
 });
 
-test("getComponentPoolUpToTier accumulates tiers", () => {
-  assert.deepEqual(getComponentPoolUpToTier("FOUNDRY"), ["AF_BOS_DISPLACEMENT"]);
-  assert.deepEqual(getComponentPoolUpToTier("FORGE"), ["AF_BOS_DISPLACEMENT", "TREND_SURGE"]);
+test("each dry-run tier receives only its own pool", () => {
+  assert.deepEqual(getComponentPoolForTier("FOUNDRY"), ["AF_BOS_DISPLACEMENT"]);
+  assert.deepEqual(getComponentPoolForTier("FORGE"), ["TREND_SURGE"]);
+  assert.deepEqual(getComponentPoolForTier("MINT"), ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
+  assert.deepEqual(getComponentPoolForTier("VAULT"), ["BREAKOUT_STORM"]);
+  assert.deepEqual(resolveExecutionStrategies("FORGE", "dry"), ["TREND_SURGE"]);
+  assert.deepEqual(resolveExecutionStrategies("MINT", "dry"), ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
+  assert.deepEqual(resolveExecutionStrategies("VAULT", "live"), []);
 });
 
 test("removed Foundry strategies are rejected while the historical umbrella maps to the new profile", () => {
   for (const key of ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS"]) {
     assert.equal(strategyProblem(key, true, "BTCUSDT")?.code, "STRATEGY_RETIRED");
     assert.throws(() => resolveRuntimeStrategyKey(key, true, "BTCUSDT"), /dihapus/);
-    assert.ok(!getComponentPoolUpToTier("FOUNDRY").includes(key));
+    assert.ok(!getComponentPoolForTier("FOUNDRY").includes(key));
   }
   assert.equal(resolveRuntimeStrategyKey("ADAPTIVE_FUSION", true, "BTCUSDT"), "AF_BOS_DISPLACEMENT");
   assert.equal(strategyProblem("ADAPTIVE_FUSION", true, "BTCUSDT"), null);
