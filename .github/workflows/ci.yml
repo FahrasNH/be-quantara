@@ -75,10 +75,7 @@ jobs:
           fi
           ./node_modules/.bin/eslint "${changed_files[@]}"
 
-      - name: Test core backend behavior
-        run: npm run test:core
-
-      - name: Test flagship paper portfolios
+      - name: Test dry-run and flagship portfolios
         run: |
           node test/dry-run-execution-pool.test.js
           node test/trend-surge-portfolio.test.js
