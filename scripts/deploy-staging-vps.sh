@@ -33,7 +33,15 @@ git fetch origin "${GIT_BRANCH}"
 # Deploy server: selaraskan ke origin (hindari merge conflict dari file lokal/manual)
 echo "==> git reset --hard origin/${GIT_BRANCH}..."
 git merge --abort 2>/dev/null || true
-git reset --hard "origin/${GIT_BRANCH}"
+if [[ -n "${DEPLOY_SHA:-}" ]]; then
+  if ! git merge-base --is-ancestor "${DEPLOY_SHA}" "origin/${GIT_BRANCH}"; then
+    echo "ERROR: DEPLOY_SHA is not reachable from origin/${GIT_BRANCH}."
+    exit 1
+  fi
+  git reset --hard "${DEPLOY_SHA}"
+else
+  git reset --hard "origin/${GIT_BRANCH}"
+fi
 
 bash scripts/ensure-allowed-exchanges.sh .env
 

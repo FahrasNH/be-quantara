@@ -27,8 +27,18 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
-echo "==> git pull origin ${GIT_BRANCH}..."
-git pull origin "${GIT_BRANCH}"
+if [[ -n "${DEPLOY_SHA:-}" ]]; then
+  echo "==> Fetch ${GIT_BRANCH} and deploy validated SHA ${DEPLOY_SHA}..."
+  git fetch origin "${GIT_BRANCH}"
+  if ! git merge-base --is-ancestor "${DEPLOY_SHA}" "origin/${GIT_BRANCH}"; then
+    echo "ERROR: DEPLOY_SHA is not reachable from origin/${GIT_BRANCH}."
+    exit 1
+  fi
+  git reset --hard "${DEPLOY_SHA}"
+else
+  echo "==> git pull origin ${GIT_BRANCH}..."
+  git pull origin "${GIT_BRANCH}"
+fi
 
 bash scripts/ensure-allowed-exchanges.sh .env
 

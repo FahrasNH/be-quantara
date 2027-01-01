@@ -1,0 +1,173 @@
+name: CI / Deploy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy from its matching branch
+        required: true
+        type: choice
+        options:
+          - development
+          - staging
+          - production
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Validate, lint changes, and test
+    runs-on: ubuntu-latest
+    concurrency:
+      group: be-ci-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      DATABASE_URL: postgresql://quantara_ci:quantara_ci@127.0.0.1:5432/quantara_ci?schema=public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Check Node entry points
+        run: |
+          for file in index.js server.js src/server/app.js ecosystem.config.js; do
+            node --check "$file"
+          done
+
+      - name: Lint changed JavaScript files
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base_sha="$BASE_SHA"
+          if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            base_sha="$(git rev-parse HEAD^ 2>/dev/null || true)"
+          fi
+
+          if [[ -n "$base_sha" ]]; then
+            mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$base_sha" "$GITHUB_SHA" -- '*.js' '*.jsx')
+          else
+            mapfile -t files < <(git ls-files '*.js' '*.jsx')
+          fi
+
+          changed_files=()
+          for file in "${files[@]}"; do
+            [[ -f "$file" ]] && changed_files+=("$file")
+          done
+          if ((${#changed_files[@]} == 0)); then
+            echo "No changed JavaScript files to lint."
+            exit 0
+          fi
+          ./node_modules/.bin/eslint "${changed_files[@]}"
+
+      - name: Test
+        run: npm test
+
+  deploy:
+    name: Deploy backend
+    needs: ci
+    if: >-
+      (github.event_name == 'push' &&
+       (github.ref_name == 'development' || github.ref_name == 'staging')) ||
+      (github.event_name == 'workflow_dispatch' &&
+       ((inputs.environment == 'production' && github.ref == 'refs/heads/main') ||
+        (inputs.environment == 'staging' && github.ref == 'refs/heads/staging') ||
+        (inputs.environment == 'development' && github.ref == 'refs/heads/development')))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: be-deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.ref_name }}
+      cancel-in-progress: false
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.ref_name }}
+    env:
+      DEPLOY_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.ref_name }}
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up SSH, deploy the validated SHA, and check backend health
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_SSH_HOST:?Add DEPLOY_SSH_HOST to this GitHub environment}"
+          : "${DEPLOY_SSH_USER:?Add DEPLOY_SSH_USER to this GitHub environment}"
+          : "${DEPLOY_SSH_PRIVATE_KEY:?Add DEPLOY_SSH_PRIVATE_KEY to this GitHub environment}"
+          : "${DEPLOY_SSH_KNOWN_HOSTS:?Add DEPLOY_SSH_KNOWN_HOSTS to this GitHub environment}"
+
+          case "$DEPLOY_ENV" in
+            development)
+              deploy_branch=development
+              remote_be=/opt/quantara-dev/be
+              deploy_script=scripts/deploy-development-vps.sh
+              health_port=3002
+              ;;
+            staging)
+              deploy_branch=staging
+              remote_be=/opt/quantara-staging/be
+              deploy_script=scripts/deploy-staging-vps.sh
+              health_port=3001
+              ;;
+            production)
+              deploy_branch=main
+              remote_be=/opt/quantara-prod/be
+              deploy_script=scripts/deploy-production-vps.sh
+              health_port=3000
+              ;;
+            *)
+              echo "Unsupported deployment environment: ${DEPLOY_ENV}" >&2
+              exit 1
+              ;;
+          esac
+
+          current_sha="$(git ls-remote origin "refs/heads/${deploy_branch}" | awk 'NR == 1 { print $1 }')"
+          if [[ "$current_sha" != "$GITHUB_SHA" ]]; then
+            echo "Skipping stale deploy: ${deploy_branch} has moved past ${GITHUB_SHA}."
+            exit 0
+          fi
+
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          ssh-add "$HOME/.ssh/id_ed25519" >/dev/null
+
+          target="${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$target" true
+          remote_command="cd '${remote_be}' && GIT_BRANCH='${deploy_branch}' DEPLOY_SHA='${GITHUB_SHA}' bash '${deploy_script}'"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$target" "$remote_command"
+
+          ready=false
+          for attempt in {1..12}; do
+            if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$target" \
+              "curl -fsS --max-time 5 http://127.0.0.1:${health_port}/api/v1/health >/dev/null"; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != true ]]; then
+            echo "Backend health check failed on port ${health_port}." >&2
+            exit 1
+          fi
