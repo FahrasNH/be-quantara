@@ -878,7 +878,8 @@ module.exports = function createBacktestRouter(context) {
 
     const sym = (pair || symbol || "").toUpperCase();
     const strategyKey = normalizeStrategyKey(String(strategyKeyRaw || "ADAPTIVE_FUSION").trim().toUpperCase());
-    if (isRetiredStrategy(strategyKey) || parameters?.selectedComponents?.some?.(isRetiredStrategy) || !STRATEGIES[strategyKey]) {
+    const isResearchOnlyProfile = strategyKey === "AF_BOS_DISPLACEMENT";
+    if (isRetiredStrategy(strategyKey) || parameters?.selectedComponents?.some?.(isRetiredStrategy) || (!STRATEGIES[strategyKey] && !isResearchOnlyProfile)) {
       return res.status(400).json({ ok: false, error: "Strategi tidak tersedia." });
     }
     if (isPortfolioStrategy(strategyKey) && sym !== "BTCUSDT") {
@@ -893,8 +894,8 @@ module.exports = function createBacktestRouter(context) {
       return res.status(400).json({ ok: false, error: `Invalid tpMode: ${tpMode}. Allowed: fixed, partial, auto` });
     }
 
-    const strategyCfg = resolveStrategyDefaults(strategyKey);
-    if (!strategyCfg && !["SMART_MONEY_CONCEPTS"].includes(strategyKey)) {
+    const strategyCfg = isResearchOnlyProfile ? null : resolveStrategyDefaults(strategyKey);
+    if (!strategyCfg && !["SMART_MONEY_CONCEPTS"].includes(strategyKey) && !isResearchOnlyProfile) {
       return res.status(400).json({ ok: false, error: `Unknown strategy: ${strategyKey}` });
     }
 

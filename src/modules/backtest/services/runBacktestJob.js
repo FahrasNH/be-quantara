@@ -341,6 +341,17 @@ async function runBacktestJob(job, userId, opts) {
     return runBreakoutStormJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
   }
 
+  // Research-only Adaptive Fusion candidate. This key is intentionally not
+  // registered in StrategyRegistry or any live/dry-run tier map.
+  if (strategyKey === "AF_BOS_DISPLACEMENT") {
+    const { runAdaptiveFusionBosDisplacementJob, validateResearchRequest } = require("./adaptiveFusionBosDisplacementBacktest");
+    const problem = validateResearchRequest({ ...opts, strategyKey });
+    if (problem) throw new Error(problem);
+    job.status = "running";
+    assertHeapHeadroom(job);
+    return runAdaptiveFusionBosDisplacementJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
+  }
+
   let parameters = applyStrategyJobDefaults(strategyKey, parametersIn);
   parameters = await ensurePairTierOnParameters(parameters, {
     symbol: sym,
