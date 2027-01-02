@@ -23,19 +23,21 @@ t("MEAN_REVERSION dry-run only", isStrategyLiveReady("MEAN_REVERSION") === false
 t("AC-07: BREAKOUT_STORM NOT live-ready (dry-run only)", isStrategyLiveReady("BREAKOUT_STORM") === false);
 
 // ── filterStrategiesByMode ──────────────────────────────────────────────────
-const vault = ["BREAKOUT_STORM"];
+const mint = ["BREAKOUT_STORM"];
+const vault = ["MEAN_REVERSION"];
 
 {
-  const dry = filterStrategiesByMode(vault, "dry");
+  const dry = filterStrategiesByMode(mint, "dry");
   t("dry mode → preserves only supplied tier strategies",
-    JSON.stringify(dry) === JSON.stringify(vault));
+    JSON.stringify(dry) === JSON.stringify(mint));
 }
 {
-  const live = filterStrategiesByMode(vault, "live");
-  t("AC-07: live mode → Vault's paper-only strategy is excluded", live.length === 0);
-  t("live mode → BR tidak ada", !live.includes("BREAKOUT_STORM"));
-  t("Mint's Mean Drift profile is excluded from live mode",
-    !filterStrategiesByMode(["MEAN_REVERSION"], "live").includes("MEAN_REVERSION"));
+  const mintLive = filterStrategiesByMode(mint, "live");
+  const vaultLive = filterStrategiesByMode(vault, "live");
+  t("AC-07: live mode → Mint's paper-only strategy is excluded", mintLive.length === 0);
+  t("live mode → BR tidak ada", !mintLive.includes("BREAKOUT_STORM"));
+  t("Vault's Mean Drift profile is excluded from live mode", vaultLive.length === 0);
+  t("live mode → Mean Drift tidak ada", !vaultLive.includes("MEAN_REVERSION"));
 }
 {
   t("filter mengembalikan salinan (tidak mutasi input)",

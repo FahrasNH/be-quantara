@@ -1,5 +1,5 @@
 /**
- * MeanDriftUmbrella.js — MINT Tier umbrella strategy
+ * MeanDriftUmbrella.js — VAULT Tier umbrella strategy
  *
  * Umbrella key : MEAN_REVERSION (tier access bag — not a fusion mechanism)
  * The portfolio path is the fixed Mean Drift R5 simulator shared by backtest

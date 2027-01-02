@@ -37,9 +37,9 @@ function flatSeries(n, v) {
 
 console.log("\n═══ Sprint 10/11 catalog + race pools ═══");
 
-test("MINT exposes one Mean Drift R5 portfolio", () => {
-  assert.deepStrictEqual(TIER_COMPONENT_MAP.MINT.active, ["MEAN_REVERSION"]);
-  assert.strictEqual(TIER_COMPONENT_MAP.MINT.combination.mode, "single");
+test("VAULT exposes one Mean Drift R5 portfolio", () => {
+  assert.deepStrictEqual(TIER_COMPONENT_MAP.VAULT.active, ["MEAN_REVERSION"]);
+  assert.strictEqual(TIER_COMPONENT_MAP.VAULT.combination.mode, "single");
 });
 
 test("old Mean Drift components are not active catalog entries", () => {

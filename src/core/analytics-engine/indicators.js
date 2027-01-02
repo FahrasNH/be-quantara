@@ -776,7 +776,7 @@ function detectSignal(indicators, i, config = {}, higherTfIndicators = null) {
     case "PDF_DAYTRADING":  return detectSignalPdfDayTrading(indicators, i, config);
     case "PDF_SWING":       return detectSignalPdfSwing(indicators, i, config);
 
-    // MEAN_REVERSION — layered BB+RSI → ADX gate → OB/FVG (MINT tier)
+    // MEAN_REVERSION — layered BB+RSI → ADX gate → OB/FVG (VAULT tier)
     case "MEAN_REVERSION": {
       const mr = getMeanReversionInstance();
       return mr.detectSignal(indicators, i, config);

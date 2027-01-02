@@ -27,19 +27,25 @@ test("FOUNDRY live has no strategy until Adaptive Fusion is approved for live or
   assert.deepEqual(keys, []);
 });
 
-test("VAULT dry-run uses only Breakout Storm", () => {
+test("MINT dry-run uses only Breakout Storm", () => {
+  const keys = resolveExecutionStrategies("MINT", "dry");
+  assert.deepEqual(keys, getComponentPoolForTier("MINT"));
+  assert.deepEqual(keys, ["BREAKOUT_STORM"]);
+});
+
+test("VAULT dry-run uses only Mean Drift R5", () => {
   const keys = resolveExecutionStrategies("VAULT", "dry");
   assert.deepEqual(keys, getComponentPoolForTier("VAULT"));
-  assert.deepEqual(keys, ["BREAKOUT_STORM"]);
+  assert.deepEqual(keys, ["MEAN_REVERSION"]);
 });
 
 test("each dry-run tier receives only its own pool", () => {
   assert.deepEqual(getComponentPoolForTier("FOUNDRY"), ["AF_BOS_DISPLACEMENT"]);
   assert.deepEqual(getComponentPoolForTier("FORGE"), ["TREND_SURGE"]);
-  assert.deepEqual(getComponentPoolForTier("MINT"), ["MEAN_REVERSION"]);
-  assert.deepEqual(getComponentPoolForTier("VAULT"), ["BREAKOUT_STORM"]);
+  assert.deepEqual(getComponentPoolForTier("MINT"), ["BREAKOUT_STORM"]);
+  assert.deepEqual(getComponentPoolForTier("VAULT"), ["MEAN_REVERSION"]);
   assert.deepEqual(resolveExecutionStrategies("FORGE", "dry"), ["TREND_SURGE"]);
-  assert.deepEqual(resolveExecutionStrategies("MINT", "dry"), ["MEAN_REVERSION"]);
+  assert.deepEqual(resolveExecutionStrategies("MINT", "dry"), ["BREAKOUT_STORM"]);
   assert.deepEqual(resolveExecutionStrategies("VAULT", "live"), []);
 });
 

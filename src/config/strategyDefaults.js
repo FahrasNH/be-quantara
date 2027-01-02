@@ -165,7 +165,7 @@ const STRATEGIES = {
   },
 
   // ─────────────────────────────────────────────
-  // MEAN_REVERSION — Mean Drift R5 (MINT Tier)
+  // MEAN_REVERSION — Mean Drift R5 (VAULT Tier)
   // ─────────────────────────────────────────────
   MEAN_REVERSION: {
     name:          "MEAN_REVERSION",

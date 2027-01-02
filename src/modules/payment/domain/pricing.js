@@ -17,10 +17,10 @@ const { TIER_ORDER } = require("../../../core/risk-engine/tierConfig");
 // Monthly price per tier, IDR. Yearly = monthly × 10 (i.e. 2 months free).
 // These feed both the SubscriptionTier seed and every Payment.grossAmount.
 const TIER_PRICING_IDR = {
-  FOUNDRY: 149_000,
-  FORGE:   399_000,
-  MINT:    899_000,
-  VAULT:   1_599_000,
+  FOUNDRY: 199_000,
+  FORGE:   499_000,
+  MINT:    999_000,
+  VAULT:   1_999_000,
 };
 
 const YEARLY_MONTHS = 10; // pay for 10 months, get 12

@@ -23,8 +23,8 @@ for (const tier of TIER_ORDER) {
 for (const [tier, expected] of Object.entries({
   FOUNDRY: ["AF_BOS_DISPLACEMENT"],
   FORGE: ["TREND_SURGE"],
-  MINT: ["MEAN_REVERSION"],
-  VAULT: ["BREAKOUT_STORM"],
+  MINT: ["BREAKOUT_STORM"],
+  VAULT: ["MEAN_REVERSION"],
 })) {
   t(`${tier} unlocks only its own strategy`, JSON.stringify(TIER_CONFIG[tier].strategies) === JSON.stringify(expected));
 }

@@ -158,11 +158,11 @@ console.log("\n═══ MD-SUB-03: Pipeline integration ═══");
 
 test("TIER_COMPONENT_MAP MINT/VAULT use one fixed portfolio each", () => {
   const mint = TIER_COMPONENT_MAP.MINT;
-  assert.deepStrictEqual(mint.active, ["MEAN_REVERSION"]);
+  assert.deepStrictEqual(mint.active, ["BREAKOUT_STORM"]);
   assert.strictEqual(mint.combination.mode, "single");
-  assert.deepStrictEqual(mint.combination.participants, ["MEAN_REVERSION"]);
+  assert.deepStrictEqual(mint.combination.participants, ["BREAKOUT_STORM"]);
   const vault = TIER_COMPONENT_MAP.VAULT;
-  assert.deepStrictEqual(vault.active, ["BREAKOUT_STORM"]);
+  assert.deepStrictEqual(vault.active, ["MEAN_REVERSION"]);
   assert.deepStrictEqual(vault.halted, undefined);
   assert.strictEqual(vault.combination.mode, "single");
 });

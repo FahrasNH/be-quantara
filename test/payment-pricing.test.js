@@ -15,9 +15,9 @@ const t = (name, fn) => {
 console.log("\n💳 Payment pricing & voucher math\n");
 
 // ── getTierPrice ─────────────────────────────────────────────────────────────
-t("FOUNDRY monthly = 149_000", () => assert.strictEqual(pricing.getTierPrice("FOUNDRY", "MONTHLY"), 149_000));
-t("VAULT monthly = 1_599_000", () => assert.strictEqual(pricing.getTierPrice("VAULT", "MONTHLY"), 1_599_000));
-t("FOUNDRY yearly = monthly × 10", () => assert.strictEqual(pricing.getTierPrice("FOUNDRY", "YEARLY"), 1_490_000));
+t("FOUNDRY monthly = 199_000", () => assert.strictEqual(pricing.getTierPrice("FOUNDRY", "MONTHLY"), 199_000));
+t("VAULT monthly = 1_999_000", () => assert.strictEqual(pricing.getTierPrice("VAULT", "MONTHLY"), 1_999_000));
+t("FOUNDRY yearly = monthly × 10", () => assert.strictEqual(pricing.getTierPrice("FOUNDRY", "YEARLY"), 1_990_000));
 t("default cycle is MONTHLY", () => assert.strictEqual(pricing.getTierPrice("MINT"), pricing.getTierPrice("MINT", "MONTHLY")));
 t("unknown tier throws", () => assert.throws(() => pricing.getTierPrice("BOGUS")));
 t("unknown cycle throws", () => assert.throws(() => pricing.getTierPrice("MINT", "WEEKLY")));
@@ -30,11 +30,11 @@ t("PERCENT capped by maxDiscount", () =>
 t("PERCENT > 100 clamped to 100%", () =>
   assert.strictEqual(pricing.computeDiscount({ type: "PERCENT", value: 999 }, 500_000), 500_000));
 t("FIXED 50_000 off", () =>
-  assert.strictEqual(pricing.computeDiscount({ type: "FIXED", value: 50_000 }, 149_000), 50_000));
+  assert.strictEqual(pricing.computeDiscount({ type: "FIXED", value: 50_000 }, 199_000), 50_000));
 t("discount never exceeds gross", () =>
-  assert.strictEqual(pricing.computeDiscount({ type: "FIXED", value: 999_999 }, 149_000), 149_000));
+  assert.strictEqual(pricing.computeDiscount({ type: "FIXED", value: 999_999 }, 199_000), 199_000));
 t("unknown voucher type → 0", () =>
-  assert.strictEqual(pricing.computeDiscount({ type: "WAT", value: 10 }, 149_000), 0));
+  assert.strictEqual(pricing.computeDiscount({ type: "WAT", value: 10 }, 199_000), 0));
 
 // ── validateVoucher ──────────────────────────────────────────────────────────
 const now = new Date("2026-06-25T00:00:00Z");
@@ -70,7 +70,7 @@ t("per-user cap reached → VOUCHER_ALREADY_USED", () =>
 t("tier not applicable → VOUCHER_NOT_APPLICABLE_TO_TIER", () =>
   assert.strictEqual(pricing.validateVoucher({ voucher: V({ applicableTiers: ["VAULT"] }), grossAmount: 1_000_000, tier: "MINT", now }).reason, "VOUCHER_NOT_APPLICABLE_TO_TIER"));
 t("min purchase not met → VOUCHER_MIN_PURCHASE_NOT_MET", () =>
-  assert.strictEqual(pricing.validateVoucher({ voucher: V({ minPurchase: 500_000 }), grossAmount: 149_000, tier: "MINT", now }).reason, "VOUCHER_MIN_PURCHASE_NOT_MET"));
+  assert.strictEqual(pricing.validateVoucher({ voucher: V({ minPurchase: 500_000 }), grossAmount: 199_000, tier: "MINT", now }).reason, "VOUCHER_MIN_PURCHASE_NOT_MET"));
 t("unlimited maxUses (null) allowed", () => {
   const r = pricing.validateVoucher({ voucher: V({ maxUses: null, currentUses: 9999 }), grossAmount: 1_000_000, tier: "MINT", now });
   assert.strictEqual(r.valid, true);
@@ -79,14 +79,14 @@ t("unlimited maxUses (null) allowed", () => {
 // ── quote ────────────────────────────────────────────────────────────────────
 t("quote without voucher → full price", () => {
   const q = pricing.quote({ tier: "FORGE", billingCycle: "MONTHLY" });
-  assert.strictEqual(q.grossAmount, 399_000);
-  assert.strictEqual(q.finalAmount, 399_000);
+  assert.strictEqual(q.grossAmount, 499_000);
+  assert.strictEqual(q.finalAmount, 499_000);
   assert.strictEqual(q.discountAmount, 0);
 });
 t("quote with valid voucher applies discount", () => {
   const q = pricing.quote({ tier: "FORGE", voucher: V(), now });
-  assert.strictEqual(q.discountAmount, 39_900);
-  assert.strictEqual(q.finalAmount, 359_100);
+  assert.strictEqual(q.discountAmount, 49_900);
+  assert.strictEqual(q.finalAmount, 449_100);
   assert.strictEqual(q.voucher.valid, true);
 });
 

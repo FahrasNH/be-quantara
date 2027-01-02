@@ -64,9 +64,9 @@ Legacy `src/services/*` and `src/server/services/*` paths remain as **shims** po
 ### Strategy engines
 
 Adaptive Fusion runs Smart Money Concepts, Wyckoff and Volume Spread Analysis.
-Mean Drift runs Mean Reversion, Supply and Demand and Statistical Arbitrage.
-Trend Surge and Breakout Storm each use one portfolio engine. Each coin has
-one shared position slot. The experimental Grok engines remain separate.
+Mean Drift runs the fixed R5 portfolio engine. Trend Surge and Breakout Storm
+each use one portfolio engine. Each coin has one shared position slot. The
+experimental Grok engines remain separate.
 
 ### Subscription / tier gating
 
@@ -89,22 +89,20 @@ presets and backtest jobs cannot execute those components.
 
 ## 2. Execution modes and tier access
 
-Dry-run runs only the cumulative component strategies unlocked by the user's
+Dry-run runs only the one fixed portfolio strategy assigned to the user's
 active tier. BTC portfolios are included only for BTCUSDT. The configured
-capital is per strategy; the bot's total capital is the per-strategy amount
-multiplied by the number of eligible strategies. The first confirmed position
+capital is assigned to that tier portfolio, and the first confirmed position
 takes the shared slot.
 
-| Tier | Engines added | Cumulative count on BTCUSDT |
+| Tier | Assigned portfolio | BTCUSDT portfolio count |
 | --- | --- | --- |
-| Foundry | Adaptive Fusion components | 3 |
-| Forge | Trend Surge | 4 |
-| Mint | Mean Drift components | 7 |
-| Vault | Breakout Storm | 8 |
+| Foundry | Adaptive Fusion | 1 |
+| Forge | Trend Surge | 1 |
+| Mint | Breakout Storm | 1 |
+| Vault | Mean Drift R5 | 1 |
 
-Backtest and dry-run use the entered amount as capital per strategy. The tier
-total is that amount multiplied by the number of eligible strategies. Live
-capital keeps its existing account-total allocation behavior.
+Backtest and dry-run use the entered amount as the capital for the assigned
+portfolio. Live capital keeps its existing account-total allocation behavior.
 
 Live execution excludes both BTC portfolios. The API enforces this when
 creating, editing and starting a bot. The runtime also checks the symbol
@@ -230,12 +228,22 @@ before accepting fresh entries. A manual close invalidates the old checkpoint.
 
 ---
 
-## 6. Strategy Config — Mean Drift (MEAN_REVERSION)
+## 6. Strategy Config — Mean Drift R5 (MEAN_REVERSION / VAULT)
 
-**Source of truth:** `src/config/strategies.js` + `src/core/strategy-engine/umbrellas/MeanDriftUmbrella.js`
-+ racer implementations (`MeanReversionStrategy`, `SupplyDemandStrategy`, `StatisticalArbitrageStrategy`).
+**Active source of truth:** `src/config/strategies.js`,
+`src/modules/backtest/services/meanDriftBacktest.js`, and
+`src/core/strategy-engine/ts/meanDriftR5.js`.
 
-### 6.1 Component model (Sprint 10 — Race-to-Confirm)
+Mean Drift R5 is a fixed BTCUSDT portfolio profile: daily EMA30/SMA100
+direction and ATR14-normalized drift signals, hourly execution and stop checks,
+3% equity risk cap, 50% notional cap, and 2 ATR stops. It is available only in
+backtest and dry-run; it is not enabled for live orders. The VAULT tier owns
+this portfolio.
+
+The following component-race notes are retained as historical implementation
+context only; they are not part of the active R5 runtime.
+
+### 6.1 Legacy component model (archived)
 
 | Slot | Key | Catalog label | Role | Implementation |
 |------|-----|---------------|------|----------------|
@@ -246,7 +254,7 @@ before accepting fresh entries. A manual close invalidates the old checkpoint.
 **ARCHITECTURE DECISION (Sprint 10):** Race-to-Confirm replaces the earlier MEAN_REVERSION-only
 layered pipeline as the default umbrella mode.
 
-- Umbrella `MEAN_REVERSION` is a **tier access bag** (MINT unlocks the pool), not a fusion mechanism.
+- Umbrella `MEAN_REVERSION` is a **tier access bag** (VAULT unlocks the pool), not a fusion mechanism.
 - Active racers (from Advance `selectedComponents` / `mdActiveRacers`, default all three)
   evaluate in parallel on the same bar.
 - Same-bar winner = highest confidence; ties break `MEAN_REVERSION` → `SUPPLY_AND_DEMAND` → `STATISTICAL_ARBITRAGE`.
@@ -254,7 +262,7 @@ layered pipeline as the default umbrella mode.
 - Max 1 position/symbol enforced by BotEngine / backtest engines.
 - Rollback: `mdCombinationMode: "pipeline"` restores MEAN_REVERSION-only with internal layers.
 
-### 6.2 ADX overlay inside MEAN_REVERSION (NOT a race participant)
+### 6.2 Legacy ADX overlay (archived)
 
 The **ADX Trend Strength Filter** (`md/adxRegimeGate.js`) is a **universal risk overlay
 inside the MEAN_REVERSION racer only** — it is **not** a selectable strategy, not in
@@ -277,7 +285,7 @@ Config knobs: `mdAdxGateEnabled`, `mdObFvgEnabled`, `mdAdxBalanceMax`, `mdAdxImb
 HTF EMA regime filter (`htfRegimeFilter.meanReversionRegimeFilter`) remains complementary
 in BotEngine / backtest — separate from entry-TF ADX overlay.
 
-### 6.3 SUPPLY_AND_DEMAND / STATISTICAL_ARBITRAGE racers (Sprint 10)
+### 6.3 Legacy SUPPLY_AND_DEMAND / STATISTICAL_ARBITRAGE racers (archived)
 
 - **SUPPLY_AND_DEMAND (Supply and Demand):** zone-based demand/supply OB retest entries; attributed
   independently when it wins the race.

@@ -12,7 +12,7 @@ const { ingressNormalizeStrategyKey } = require("../../config/strategyKeyNormali
 const TIER_CONFIG = {
   FOUNDRY: {
     label: "Foundry",
-    price: 9,
+    price: 12,
     strategies: ["AF_BOS_DISPLACEMENT"],
     maxPositions: 1,
     // One strategy per tier; retain one-open-position-per-symbol safety.
@@ -33,7 +33,7 @@ const TIER_CONFIG = {
 
   FORGE: {
     label: "Forge",
-    price: 24,
+    price: 29,
     strategies: ["TREND_SURGE"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
@@ -50,8 +50,8 @@ const TIER_CONFIG = {
 
   MINT: {
     label: "Mint",
-    price: 54,
-    strategies: ["MEAN_REVERSION"],
+    price: 69,
+    strategies: ["BREAKOUT_STORM"],
     maxPositions: 1,
     capitalAllocation: { equal: true },
     maxPositionsPerSymbol: 1,
@@ -66,8 +66,8 @@ const TIER_CONFIG = {
 
   VAULT: {
     label: "Vault",
-    price: 99,
-    strategies: ["BREAKOUT_STORM"],
+    price: 129,
+    strategies: ["MEAN_REVERSION"],
     maxPositions: 1,
     // One portfolio strategy receives the tier's configured capital.
     capitalAllocation: { equal: true /* dynamic: false */ },

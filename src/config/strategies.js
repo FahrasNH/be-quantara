@@ -70,16 +70,16 @@ const TIER_COMPONENT_MAP = {
     combination: { mode: "single", participants: ["TREND_SURGE"] },
   },
   MINT: {
-    active: ["MEAN_REVERSION"],
-    umbrella: "MEAN_DRIFT",
-    abbrev: "MD",
-    combination: { mode: "single", participants: ["MEAN_REVERSION"] },
-  },
-  VAULT: {
     active: ["BREAKOUT_STORM"],
     umbrella: "BREAKOUT_STORM",
     abbrev: "BS",
     combination: { mode: "single", participants: ["BREAKOUT_STORM"] },
+  },
+  VAULT: {
+    active: ["MEAN_REVERSION"],
+    umbrella: "MEAN_DRIFT",
+    abbrev: "MD",
+    combination: { mode: "single", participants: ["MEAN_REVERSION"] },
   },
 };
 
@@ -117,8 +117,8 @@ function isActiveComponent(key) {
 const STRATEGY_CATALOG_BASE = {
   AF_BOS_DISPLACEMENT: { label: "Adaptive Fusion", umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "engine", status: "dry-run-only", tier: "FOUNDRY" },
   TREND_SURGE: { label: "Trend Surge", umbrella: "Trend Surge", umbrellaAbbrev: "TS", role: "engine", status: "dry-run-only", tier: "FORGE" },
-  MEAN_REVERSION: { label: "Mean Drift", umbrella: "Mean Drift", umbrellaAbbrev: "MD", role: "engine", status: "dry-run-only", tier: "MINT" },
-  BREAKOUT_STORM: { label: "Breakout Storm", umbrella: "Breakout Storm", umbrellaAbbrev: "BS", role: "engine", status: "dry-run-only", tier: "VAULT" },
+  MEAN_REVERSION: { label: "Mean Drift", umbrella: "Mean Drift", umbrellaAbbrev: "MD", role: "engine", status: "dry-run-only", tier: "VAULT" },
+  BREAKOUT_STORM: { label: "Breakout Storm", umbrella: "Breakout Storm", umbrellaAbbrev: "BS", role: "engine", status: "dry-run-only", tier: "MINT" },
 };
 
 /** Merge Trading Strategy Recap.pdf Konsep/Indicator/trade-type SSOT into catalog rows. */

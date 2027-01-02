@@ -8,8 +8,8 @@
  *
  *   Adaptive Fusion (FOUNDRY): SMART_MONEY_CONCEPTS | WYCKOFF | VOLUME_SPREAD_ANALYSIS
  *   Trend Surge     (FORGE):   TREND_FOLLOWING  | MARKET_STRUCTURE      | AUCTION_MARKET_THEORY
- *   Mean Drift      (MINT):    MEAN_REVERSION  | SUPPLY_AND_DEMAND      | STATISTICAL_ARBITRAGE
- *   Breakout Storm  (VAULT):   BREAKOUT_RETEST  | ICT_STYLE_TRADING     | LIQUIDATION_SQUEEZE
+ *   Mean Drift      (VAULT):   MEAN_REVERSION  | SUPPLY_AND_DEMAND      | STATISTICAL_ARBITRAGE
+ *   Breakout Storm  (MINT):    BREAKOUT_RETEST  | ICT_STYLE_TRADING     | LIQUIDATION_SQUEEZE
  *
  * Legacy ingress aliases normalised via strategyKeyNormalizer ACL.
  *

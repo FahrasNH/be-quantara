@@ -6,7 +6,7 @@
  *   - 4 SubscriptionTier rows (FOUNDRY/FORGE/MINT/VAULT) mirrored from
  *     core/risk-engine/tierConfig.js + modules/payment/domain/pricing.js (IDR prices).
  *   - 2 sample vouchers: WELCOME10 (10% off, max Rp100k) and LAUNCH50K
- *     (Rp50k off, min purchase Rp149k).
+ *     (Rp50k off, min purchase Rp199k).
  *
  * Usage:
  *   node scripts/seed-payment.js
@@ -74,10 +74,10 @@ async function seedVouchers() {
     },
     {
       code: "LAUNCH50K",
-      description: "Rp50.000 off (min purchase Rp149.000)",
+      description: "Rp50.000 off (min purchase Rp199.000)",
       type: "FIXED",
       value: 50_000,
-      minPurchase: 149_000,
+      minPurchase: 199_000,
       maxUses: 500,
       maxUsesPerUser: 1,
       applicableTiers: [],
