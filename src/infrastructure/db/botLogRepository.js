@@ -22,11 +22,14 @@ async function persistBotLog({ botId, level, message, metadata = null }) {
 /**
  * Ambil log gabungan semua bot milik user, kronologis (terbaru di akhir).
  */
-async function getUserBotLogs(userId, limit = 800) {
+async function getUserBotLogs(userId, limit = 800, symbols = null) {
   const take = Math.min(Math.max(parseInt(limit, 10) || 200, 1), 1000);
 
   const bots = await prisma.bot.findMany({
-    where:  { userId },
+    where: {
+      userId,
+      ...(Array.isArray(symbols) && symbols.length ? { symbol: { in: symbols } } : {}),
+    },
     select: { id: true, symbol: true },
   });
 

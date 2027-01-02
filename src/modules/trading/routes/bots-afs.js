@@ -101,7 +101,7 @@ module.exports = function createBotsRouter(helpers) {
       tier = "FOUNDRY";
     }
     const cap = getMaxActiveBots(tier);
-    const count = await prisma.bot.count({ where: { userId } });
+    const count = await prisma.bot.count({ where: { userId, symbol: { in: ALLOWED_SYMBOLS } } });
     if (isNewBot && count >= cap) {
       const label = getTierConfig(tier)?.label ?? tier;
       return {
@@ -262,7 +262,7 @@ module.exports = function createBotsRouter(helpers) {
       const userId = req.userId;
 
       const bots = await prisma.bot.findMany({
-        where: { userId },
+        where: { userId, symbol: { in: ALLOWED_SYMBOLS } },
         select: {
           id: true,
           symbol: true,
@@ -314,7 +314,7 @@ module.exports = function createBotsRouter(helpers) {
     "/logs",
     asyncHandler(async (req, res) => {
       const limit = Math.min(parseInt(req.query.limit, 10) || 200, 1000);
-      const logs  = await getUserBotLogs(req.userId, limit);
+      const logs  = await getUserBotLogs(req.userId, limit, ALLOWED_SYMBOLS);
 
       res.json({ ok: true, count: logs.length, logs });
     })
@@ -366,7 +366,7 @@ module.exports = function createBotsRouter(helpers) {
         const tier = await getUserTier(userId);
         maxConcurrentPositions = getMaxConcurrentPositions(tier);
         maxActiveBots = getMaxActiveBots(tier);
-        botCount = await prisma.bot.count({ where: { userId } });
+        botCount = await prisma.bot.count({ where: { userId, symbol: { in: ALLOWED_SYMBOLS } } });
       } catch (_e) {
         maxConcurrentPositions = getMaxConcurrentPositions(undefined);
         maxActiveBots = getMaxActiveBots(undefined);

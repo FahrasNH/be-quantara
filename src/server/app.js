@@ -77,6 +77,7 @@ const { getMaxConcurrentPositions } = require("#core/risk-engine/tierConfig.js")
 // + filter strategi. Dipakai di createBot*/resume agar override SELALU diterapkan,
 // tidak peduli bot dibuat lewat start manual atau auto-resume.
 const { pairClassifier } = require("../infrastructure/classification/PairClassifier");
+const { isAllowedSymbol } = require("../shared/constants/allowedSymbols");
 
 // ── CORS & Security ────────────────────────────────────────────────────────
 // Domain produksi dibaca dari env (cfg.corsOrigins). Localhost ditangani terpisah.
@@ -656,6 +657,7 @@ wss.on("connection", (ws, req) => {
   getAllBots(wsUserId).forEach((instance) => {
     const symbol = instance.config?.symbol;
     if (!symbol) return;
+    if (!isAllowedSymbol(symbol)) return;
     if (ws.readyState === 1) {
       try {
         ws.send(JSON.stringify({ type: "status", symbol, data: instance.getState() }));
@@ -699,6 +701,7 @@ wss.on("connection", (ws, req) => {
 const _wsStatusDebounce = new Map(); // symbol → { timer, payload }
 
 function _broadcastToClients(botUserId, symbol, payload) {
+  if (!isAllowedSymbol(symbol)) return;
   wss.clients.forEach((client) => {
     if (
       client.readyState === 1 &&
