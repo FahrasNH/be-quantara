@@ -5,6 +5,22 @@ const { M5 } = require("../../../core/strategy-engine/ts/trendSurge");
 const { HOUR, DAY } = require("../../../core/strategy-engine/ts/breakoutStorm");
 const { loadPortfolioCandles } = require("../services/portfolioCandles");
 const portfolioStore = require("../../../infrastructure/db/paperPortfolioStore");
+const meanDriftR3 = require("../../../core/strategy-engine/ts/meanDriftR3");
+
+const LEGACY_MEAN_DRIFT_PROFILE = meanDriftR3.PROFILE.id;
+
+const legacyMeanDrift = {
+  runPortfolio(inputs, options = {}) {
+    const result = meanDriftR3.simulateMeanDriftR3(inputs, {
+      ...options,
+      paper: true,
+      allowEntry: false,
+      enableFees: true,
+      enableSlippage: true,
+    });
+    return result;
+  },
+};
 
 function positionOf(order, key) {
   const long = (order.sign ?? order.side) > 0;
@@ -23,8 +39,8 @@ function closedTrade(trade, key) {
   return {
     ...positionOf(trade, key), closeTime: trade.closedAt, exitPrice: trade.exit,
     reason: trade.why ?? trade.reason, fee: trade.fees ?? trade.fee,
-    // DB stores funding as a cost. R3-A reports signed receipts.
-    funding: trade.fund ?? -trade.funding, pnl: trade.gross, net: trade.pnl,
+    // The simulator reports signed funding flows; the DB stores funding costs.
+    funding: -(trade.fund ?? trade.funding ?? 0), pnl: trade.gross, net: trade.pnl,
   };
 }
 
@@ -35,6 +51,7 @@ class PaperPortfolio {
     this.store = store;
     this.load = load;
     this.strategy = strategyRegistry.get(engine.config.strategyKey);
+    this.profileId = engine.config.profileId || this.strategy?.config?.profileId || null;
     this.step = engine.config.strategyKey === "TREND_SURGE" ? M5 : HOUR;
   }
 
@@ -47,6 +64,12 @@ class PaperPortfolio {
     this.controller = new AbortController();
     this.firstBar = Math.ceil(now / this.step) * this.step;
     const prior = await this.store.load(config);
+    const priorProfileId = prior?.profileId
+      || (prior?.book?.signalState?.fourHourGroup ? LEGACY_MEAN_DRIFT_PROFILE : null);
+    if (prior?.position && priorProfileId && priorProfileId !== this.profileId
+        && priorProfileId !== LEGACY_MEAN_DRIFT_PROFILE) {
+      throw new Error("Posisi portofolio dry-run berasal dari profil yang tidak dikenal. Selesaikan posisi sebelum mengganti profil.");
+    }
     state.startCapital = state.capital = config.capital;
     state.pendingOrder = null;
     if (prior && !prior.reset) this.restore(prior);
@@ -78,6 +101,16 @@ class PaperPortfolio {
     const prior = await this.store.load(config);
     const sameBook = prior && !prior.reset && prior.exchange === config.exchange && prior.capital === config.capital;
     const book = sameBook ? prior.book : null;
+    const priorProfileId = prior?.profileId
+      || (prior?.book?.signalState?.fourHourGroup ? LEGACY_MEAN_DRIFT_PROFILE : this.profileId);
+    const legacyPosition = Boolean(prior?.position && priorProfileId === LEGACY_MEAN_DRIFT_PROFILE
+      && priorProfileId !== this.profileId);
+    const strategy = legacyPosition ? legacyMeanDrift : this.strategy;
+    const resume = legacyPosition ? book : (priorProfileId !== this.profileId ? null : book);
+    const runCapital = config.strategyKey === "MEAN_REVERSION" && prior && !prior.position
+      && priorProfileId !== this.profileId && Number.isFinite(Number(prior.balance))
+      ? Number(prior.balance)
+      : config.capital;
     const from = Math.max(this.nextBar, prior?.cursor ?? 0);
     if (through <= from) return;
 
@@ -88,8 +121,8 @@ class PaperPortfolio {
       : Math.min(through, from + this.step);
     const inputs = await this.load(config, from, until, book, signal);
     if (signal.aborted) return;
-    const run = allowEntry => this.strategy.runPortfolio(inputs, {
-      from, until, capital: config.capital, paper: true, resume: book, allowEntry,
+    const run = allowEntry => strategy.runPortfolio(inputs, {
+      from, until, capital: runCapital, paper: true, resume, allowEntry: legacyPosition ? false : allowEntry,
     });
     let result = run(!recovering && !config.legacyMonitorOnly);
     const newOrder = result.trades.find(t => t.entryTime >= from)
@@ -112,6 +145,7 @@ class PaperPortfolio {
       const snapshot = {
         cursor: until, book: result.checkpoint, position, price: bars.at(-1).close,
         balance: result.balance, exchange: config.exchange, capital: config.capital,
+        profileId: legacyPosition ? LEGACY_MEAN_DRIFT_PROFILE : this.profileId,
       };
       const trades = result.trades.map(t => closedTrade(t, config.strategyKey));
       const saved = await this.store.save(config, sessionId, prior, snapshot, trades);

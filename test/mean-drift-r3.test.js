@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const meanDrift = require("../src/core/strategy-engine/ts/meanDriftR3");
+const activeMeanDrift = require("../src/core/strategy-engine/ts/meanDriftR5");
 const { strategyRegistry } = require("../src/core/strategy-engine");
 const { isPortfolioStrategy, isRetiredStrategy } = require("../src/config/strategyKeyNormalizer");
 const {
@@ -35,8 +36,9 @@ function bars(from, until) {
   return output;
 }
 
-test("Mean Drift R3 has one fixed BTCUSDT dry-run portfolio profile", () => {
-  assert.equal(meanDrift.PROFILE.id, PROFILE_ID);
+test("Mean Drift R5 is the active fixed BTCUSDT dry-run portfolio profile", () => {
+  assert.equal(activeMeanDrift.PROFILE.id, PROFILE_ID);
+  assert.equal(activeMeanDrift.PROFILE.risk, 0.03);
   assert.equal(isPortfolioStrategy("MEAN_REVERSION"), true);
   assert.equal(isRetiredStrategy("SUPPLY_AND_DEMAND"), true);
   assert.equal(isRetiredStrategy("STATISTICAL_ARBITRAGE"), true);

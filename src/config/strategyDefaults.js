@@ -165,13 +165,13 @@ const STRATEGIES = {
   },
 
   // ─────────────────────────────────────────────
-  // MEAN_REVERSION — BB Extremes (MINT Tier)
+  // MEAN_REVERSION — Mean Drift R5 (MINT Tier)
   // ─────────────────────────────────────────────
   MEAN_REVERSION: {
     name:          "MEAN_REVERSION",
     label:         "Mean Drift",
-    description:   "MD-EMA20-4H-R3 · BTCUSDT daily trend + 4h mean retest, executed on the next 1h open. Backtest and dry-run only.",
-    profileId:     "MD-EMA20-4H-R3",
+    description:   "MD-EMA30-1D-R5 · BTCUSDT daily momentum with hourly stop checks. Backtest and dry-run only.",
+    profileId:     "MD-EMA30-1D-R5",
     dryRunOnly:    true,
 
     emaFast:       9,
@@ -199,7 +199,7 @@ const STRATEGIES = {
 
     volSmaMultiplier: 0.8,
 
-    riskPerTrade:     0.05,
+    riskPerTrade:     0.03,
     maxDailyLossPct:  0.03,
     maxTradesPerDay:  3,
     cooldownAfterLoss: 15,
@@ -321,8 +321,8 @@ STRATEGIES.AF_BOS_DISPLACEMENT = {
 STRATEGIES.MEAN_DRIFT = {
   name: "MEAN_DRIFT",
   label: "Mean Drift",
-  description: "MD-EMA20-4H-R3 · satu profil BTCUSDT untuk backtest dan dry-run.",
-  profileId: "MD-EMA20-4H-R3",
+  description: "MD-EMA30-1D-R5 · satu profil BTCUSDT untuk backtest dan dry-run.",
+  profileId: "MD-EMA30-1D-R5",
   dryRunOnly: true,
 };
 

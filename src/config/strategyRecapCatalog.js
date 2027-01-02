@@ -34,12 +34,12 @@ const STRATEGY_RECAP_CATALOG = {
   },
   MEAN_REVERSION: {
     pdfName: "Mean Drift",
-    concept: "Daily EMA20/100 direction, 4h EMA20 retest, next-hour BTCUSDT execution.",
-    indicators: "EMA20/100 1d, EMA20 + Wilder ATR14 4h, 2% equity risk cap, 50% notional cap, ATR stop and regime drift exit.",
+    concept: "Daily BTCUSDT drift momentum normalized by ATR, with hourly execution and stop checks.",
+    indicators: "EMA30 lagged, SMA100 direction, Wilder ATR14, 3% equity risk cap, 50% notional cap, 2 ATR stop, fees, slippage and historical funding.",
     pdfTradeType: "Swing",
     runtimeTradeTypes: ["Swing"],
     recapStatus: "dry-run-only",
-    recapNotes: "MD-EMA20-4H-R3 fixed profile. Backtest and BTCUSDT dry-run only; not enabled for live orders. App history begins 1 January 2020.",
+    recapNotes: "MD-EMA30-1D-R5 fixed profile. Backtest and BTCUSDT dry-run only; not enabled for live orders. Spot history begins in 2017 and perpetual/funding history begins in 2020.",
   },
   SUPPLY_AND_DEMAND: {
     pdfName: "Supply and Demand",

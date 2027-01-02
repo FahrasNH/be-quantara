@@ -37,7 +37,7 @@ const COMPONENT_STRATEGIES = {
   AF_BOS_DISPLACEMENT: "AF_BOS_DISPLACEMENT",
   TREND_SURGE: "TREND_SURGE",
 
-  // MEAN_DRIFT — one fixed R3 portfolio strategy.
+  // MEAN_DRIFT — one fixed R5 portfolio strategy.
   MEAN_REVERSION: "MEAN_REVERSION",
 
   BREAKOUT_STORM: "BREAKOUT_STORM",

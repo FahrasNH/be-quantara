@@ -305,6 +305,7 @@ class BotEngine extends EventEmitter {
     };
 
     if (runtimeDryRun) this.config.dryRun = true;
+    if (runtimeStrategyKey === "MEAN_REVERSION") this.config.profileId = strat.profileId;
 
     this.state = {
       running:       false,

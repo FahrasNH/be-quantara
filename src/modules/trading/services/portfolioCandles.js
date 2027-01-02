@@ -7,14 +7,15 @@ const { readFundingHistory } = require("../../backtest/services/breakoutStormBac
 const { DAY, HOUR, validateBars } = require("../../../core/strategy-engine/ts/breakoutStorm");
 
 const floor = (t, step) => Math.floor(t / step) * step;
+const isShortPosition = position => position?.side === "SHORT" || Number(position?.side) < 0;
 
-async function readClosed(source, tf, from, until, signal) {
+async function readClosed(source, tf, from, until, signal, validateOptions = {}) {
   const step = history.CANDLE_INTERVAL_MS[tf];
   const start = floor(from, step);
   const end = floor(until, step);
   const pair = source.market === "perpetual" ? "BTC/USDT:USDT" : "BTC/USDT";
   const rows = await source.read(pair, tf, start, end - 1, { abortSignal: signal, retryPartial: true });
-  return validateBars(rows, step, start, end, source.exchange + " " + tf);
+  return validateBars(rows, step, start, end, source.exchange + " " + tf, validateOptions);
 }
 
 async function loadPortfolioCandles(config, from, until, book, signal) {
@@ -22,17 +23,22 @@ async function loadPortfolioCandles(config, from, until, book, signal) {
   const spot = await history.createSpotSource(config.userId, isMeanDrift ? "binance" : config.exchange);
   const read = (tf, start) => readClosed(spot, tf, start, until, signal);
   if (isMeanDrift) {
-    const { PROFILE_HISTORY_START } = require("../../backtest/services/meanDriftBacktest");
-    const signalWarmup = Math.max(PROFILE_HISTORY_START, Math.floor((from - 120 * DAY) / DAY) * DAY);
+    const { PROFILE_HISTORY_START, SIGNAL_WARMUP_DAYS, MAX_MEAN_DRIFT_SYNTHETIC_GAP } = require("../../backtest/services/meanDriftBacktest");
+    const hasSignalCheckpoint = Number.isSafeInteger(book?.signalState?.lastTime)
+      && Array.isArray(book?.signalState?.dailyGroup ?? book?.signalState?.fourHourGroup);
+    const signalWarmup = hasSignalCheckpoint
+      ? floor(from, HOUR)
+      : Math.max(PROFILE_HISTORY_START, Math.floor((from - SIGNAL_WARMUP_DAYS * DAY) / DAY) * DAY);
+    const gapPolicy = { fillSparseGaps: true, maxConsecutiveSyntheticBars: MAX_MEAN_DRIFT_SYNTHETIC_GAP };
     const contract = history.createBinancePerpetualSource();
     const [spotHours, perpHours] = await Promise.all([
-      read("1h", signalWarmup),
-      readClosed(contract, "1h", from, until, signal),
+      readClosed(spot, "1h", signalWarmup, until, signal, gapPolicy),
+      readClosed(contract, "1h", from, until, signal, gapPolicy),
     ]);
     let funding = [];
-    if (book?.position?.side === "SHORT") {
+    if (isShortPosition(book?.position)) {
       const start = Math.max(history.MIN_HISTORICAL_MS, from - 8 * HOUR);
-      const marks = await readClosed(contract, "1h", start, until, signal);
+      const marks = await readClosed(contract, "1h", start, until, signal, gapPolicy);
       funding = (await readFundingHistory(contract.exchange, start, until, marks, { abortController: { signal } }))
         .filter(event => event.timestamp >= from);
     }
@@ -58,7 +64,7 @@ async function loadPortfolioCandles(config, from, until, book, signal) {
   // Funding precedes entries. Query a full settlement window for an
   // existing short, then keep only events in the unprocessed interval.
   let funding = [];
-  if (book?.position?.side === -1 || ((isFoundry || isMeanDrift) && book?.position?.side === "SHORT")) {
+  if (isShortPosition(book?.position)) {
     const start = from - 8 * HOUR;
     const marks = await readClosed(contract, "1h", start, until, signal);
     funding = (await readFundingHistory(contract.exchange, start, until, marks, { abortController: { signal } }))

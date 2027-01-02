@@ -27,7 +27,7 @@ function assertTunable(strategyKey) {
 
 // ── Default search spaces per strategy ───────────────────────────────────────
 
-// Mean Drift R3 is a fixed portfolio profile and must not be retuned here.
+// Mean Drift R5 is a fixed portfolio profile and must not be retuned here.
 const SEARCH_SPACE = Object.freeze({});
 
 // ── Numeric helpers ───────────────────────────────────────────────────────────

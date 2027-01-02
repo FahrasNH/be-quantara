@@ -2,7 +2,7 @@
  * MeanDriftUmbrella.js — MINT Tier umbrella strategy
  *
  * Umbrella key : MEAN_REVERSION (tier access bag — not a fusion mechanism)
- * The portfolio path is the fixed Mean Drift R3 simulator shared by backtest
+ * The portfolio path is the fixed Mean Drift R5 simulator shared by backtest
  * and paper mode. The older candle-signal interface remains for diagnostics.
  */
 
@@ -12,7 +12,7 @@ const {
   enrichMetaWithGradedScore,
   gradedConfidenceFromMeta,
 } = require("../scoring/ComponentScoringEngine");
-const meanDriftR3 = require("../ts/meanDriftR3");
+const meanDriftR5 = require("../ts/meanDriftR5");
 
 const RACER_PRIORITY = ["MEAN_REVERSION"];
 const RACER_LABELS = {
@@ -24,12 +24,12 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
     super({
       name: "MEAN_REVERSION",
       label: "Mean Drift",
-      description: "MD-EMA20-4H-R3 · daily trend filter, 4h mean retest, 1h execution; backtest and BTCUSDT dry-run only.",
-      version: "R3",
+      description: "MD-EMA30-1D-R5 · daily ATR-normalized momentum with hourly stops; backtest and BTCUSDT dry-run only.",
+      version: "R5",
       enabled: true,
       dryRunOnly: true,
       portfolio: true,
-      profileId: meanDriftR3.PROFILE.id,
+      profileId: meanDriftR5.PROFILE.id,
       votingThreshold: 0.65,
     });
 
@@ -42,7 +42,7 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
   }
 
   runPortfolio(inputs, options = {}) {
-    return meanDriftR3.simulateMeanDriftR3({
+    return meanDriftR5.simulateMeanDriftR5({
       spotHours: inputs.spotHours || [],
       perpHours: inputs.perpHours || [],
       funding: inputs.funding || [],
