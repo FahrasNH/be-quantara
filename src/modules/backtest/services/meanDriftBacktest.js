@@ -30,14 +30,11 @@ function dateRange(opts = {}) {
   // portfolio has no synthetic-candle path, so map it to real market data.
   const requestedPeriod = String(opts.periodId || "").toLowerCase();
   const periodId = requestedPeriod === "500" ? "3m" : requestedPeriod;
-  const range = history.periodToRange(periodId, opts.customStart, opts.customEnd);
-  const rawStart = periodId === "max"
-    ? PROFILE_HISTORY_START
-    : Number(range?.startMs);
-  const from = Math.ceil(rawStart / DAY) * DAY;
+  const range = history.portfolioExecutionRange({ ...opts, periodId });
+  const from = Math.ceil(Number(range?.startMs) / DAY) * DAY;
   const until = Math.floor(Math.min(Number(range?.endMs) + 1, Date.now()) / DAY) * DAY;
-  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(until) || from < PROFILE_HISTORY_START || from >= until) {
-    throw new Error("Rentang Mean Drift R5 harus berada setelah 17 Agustus 2017 dan memiliki candle BTCUSDT tertutup.");
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(until) || from < history.MIN_HISTORICAL_MS || from >= until) {
+    throw new Error("Rentang Mean Drift R5 harus memiliki candle harian BTCUSDT tertutup mulai 1 Januari 2020.");
   }
   return { from, until };
 }
@@ -151,7 +148,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
   job.status = "running";
 
   const warmStart = Math.max(PROFILE_HISTORY_START, Math.floor((requestedFrom - SIGNAL_WARMUP_DAYS * DAY) / DAY) * DAY);
-  const contractStart = Math.max(Date.parse("2020-01-01T00:00:00.000Z"), requestedFrom);
+  const contractStart = requestedFrom;
   const contract = history.createBinancePerpetualSource();
   const [spotRaw, perpetualRaw] = await Promise.all([
     readRange(source, "1h", warmStart, until, job, "1d signal + 1h execution"),
@@ -201,7 +198,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
     htfBars: spotHours.filter(row => row.timestamp < from && !row.filled).length,
     exchange,
     exchangeLabel: `${exchange} BTC price history · Bitget BTCUSD_CM Coin-M accounting`,
-    historyCoverage: "Binance BTCUSDT spot mulai 17 Agustus 2017; Binance perpetual/funding mulai 1 Januari 2020. Periode efektif menyertakan pemanasan SMA100 dan EMA30.",
+    historyCoverage: "Backtest BTCUSDT mulai 1 Januari 2020. Data spot sebelumnya hanya untuk pemanasan indikator.",
     dataInfo: {
       "1h": {
         bars: spotHours.filter(row => row.timestamp >= from && !row.filled).length,

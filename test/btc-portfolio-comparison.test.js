@@ -37,12 +37,12 @@ function marketFixture(t, skip = () => false) {
   }));
 }
 
-async function run(strategyKey, customStart, customEnd = "2020-01-02") {
+async function run(strategyKey, customStart, customEnd = "2020-01-02", periodId = "custom") {
   let report;
   await runBacktestJob({
     abortController: new AbortController(), progress() {}, done(value) { report = value; },
   }, null, {
-    strategyKey, sym: "BTCUSDT", periodId: "custom", customStart, customEnd,
+    strategyKey, sym: "BTCUSDT", periodId, customStart, customEnd,
     exchangeType: "binance", capital: 1000, enableFees: true, enableSlippage: true,
   });
   return report;
@@ -77,11 +77,22 @@ test("the four fixed jobs share the same start, USD input, BTC book and signed f
 
 test("legacy max requests intersect the execution floor and never move an ineligible end", async t => {
   marketFixture(t);
-  for (const key of strategies.slice(0, 3)) {
+  for (const key of strategies) {
     const r = await run(key, "2017-08-17");
     assert.equal(r.dataStart, new Date(start).toISOString());
     assert.equal(r.dataEnd, new Date(until).toISOString());
     await assert.rejects(run(key, "2017-08-17", "2019-12-31"), /Rentang/);
+  }
+});
+
+test("maximum range starts on January 1 and stops at the last complete UTC day for every profile", async t => {
+  marketFixture(t);
+  t.mock.method(Date, "now", () => until + 13 * HOUR);
+  for (const key of strategies) {
+    const report = await run(key, null, null, "max");
+    assert.equal(report.dataStart, new Date(start).toISOString());
+    assert.equal(report.dataEnd, new Date(until).toISOString());
+    assert.equal(report.spotMarks.at(-1).timestamp, until);
   }
 });
 

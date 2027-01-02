@@ -251,7 +251,13 @@ function periodToRange(periodId, customStart, customEnd) {
 function portfolioExecutionRange(opts) {
   const range = periodToRange(opts.periodId, opts.customStart, opts.customEnd);
   if (!range) return null;
-  return { ...range, startMs: Math.max(range.startMs, MIN_HISTORICAL_MS) };
+  // All four profiles compare the same complete days even when a client
+  // sends "max" directly instead of explicit dates.
+  const day = CANDLE_INTERVAL_MS["1d"];
+  const endMs = String(opts.periodId).toLowerCase() === "max"
+    ? Math.floor(range.endMs / day) * day - 1
+    : range.endMs;
+  return { startMs: Math.max(range.startMs, MIN_HISTORICAL_MS), endMs };
 }
 
 function portfolioOpeningPrice(rows, from) {

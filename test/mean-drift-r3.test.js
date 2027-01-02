@@ -11,7 +11,6 @@ const {
   validateMeanDriftBars,
   MAX_MEAN_DRIFT_SYNTHETIC_GAP,
   PROFILE_ID,
-  PROFILE_HISTORY_START,
   dateRange,
 } = require("../src/modules/backtest/services/meanDriftBacktest");
 
@@ -46,7 +45,7 @@ test("Mean Drift R5 is the active fixed BTCUSDT dry-run portfolio profile", () =
   assert.equal(validateMeanDriftRequest({ strategyKey: "MEAN_REVERSION", sym: "BTCUSDT", parameters: { profileId: PROFILE_ID } }), null);
   assert.match(validateMeanDriftRequest({ strategyKey: "MEAN_REVERSION", sym: "ETHUSDT" }), /BTCUSDT/);
   assert.match(validateMeanDriftRequest({ strategyKey: "MEAN_REVERSION", sym: "BTCUSDT", parameters: { profileId: "old" } }), /Profil/);
-  assert.equal(dateRange({ periodId: "max" }).from, PROFILE_HISTORY_START);
+  assert.equal(dateRange({ periodId: "max" }).from, Date.UTC(2020, 0, 1));
   const simulatedPeriodFallback = dateRange({ periodId: "500" });
   const now = Date.now();
   assert.ok(simulatedPeriodFallback.from >= now - 91 * meanDrift.DAY);
