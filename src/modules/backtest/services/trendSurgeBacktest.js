@@ -141,13 +141,16 @@ async function loadInputs(source, from, until, job) {
   return { inputs, dataInfo };
 }
 
-function portfolioReport(result, { capital, from, until }) {
+function portfolioReport(result, { capital, capitalInput = null, from, until, marginModel = "linear", referencePrice = null }) {
   const trades = result.trades.map(t => ({
     date: iso(t.entryTime), openTime: iso(t.entryTime), closeTime: iso(t.closedAt),
     strategy: PROFILE.label, strategyKey: KEY, strategyLabel: PROFILE.label, winningComponent: KEY,
     profileId: PROFILE.profileId, tradeType: t.leg, component: t.leg, instrument: t.instrument,
     side: t.sign > 0 ? "LONG" : "SHORT", entry: t.entry, exit: t.exit, sl: t.stop, tp: t.target,
-    size: t.q, grossPnl: t.gross, fee: t.fees, funding: t.fund, fundingCost: t.fund,
+    size: t.q, sizeUnit: t.sizeUnit || (marginModel === "coin_m" ? "USD" : "base"),
+    marginUnit: t.marginUnit || (marginModel === "coin_m" ? "BTC" : "USDT"),
+    marginModel: t.marginModel || marginModel, pnlCurrency: t.pnlCurrency || (marginModel === "coin_m" ? "BTC" : "USDT"),
+    grossPnl: t.gross, fee: t.fees, funding: t.fund, fundingCost: t.fund,
     pnl: t.pnl, pnlPct: 100 * t.pnl / t.startingCash, result: t.pnl > 0 ? "win" : "loss",
     reason: t.why, exitReason: t.why, balance: t.balance, regime: t.phase,
     decisionTime: iso(t.decision), orderType: t.limit ? "LIMIT" : "MARKET",
@@ -170,7 +173,14 @@ function portfolioReport(result, { capital, from, until }) {
     sharpe: sd ? (Math.sqrt(365.25) * mean / sd).toFixed(2) : "0.00",
     halted: result.halt, exposurePct: (100 * result.exposure).toFixed(2),
   });
-  return { trades, equity, stats, openPosition: result.open, pendingOrder: result.pending };
+  return {
+    trades, equity, stats, openPosition: result.open, pendingOrder: result.pending,
+    marginModel, marginUnit: marginModel === "coin_m" ? "BTC" : "USDT",
+    pnlCurrency: marginModel === "coin_m" ? "BTC" : "USDT",
+    quantityUnit: marginModel === "coin_m" ? "USD" : "base",
+    capitalInput, capitalInputCurrency: marginModel === "coin_m" ? "USD" : "USDT",
+    referencePrice,
+  };
 }
 
 async function runTrendSurgeJob(job, userId, opts, source) {
@@ -179,22 +189,27 @@ async function runTrendSurgeJob(job, userId, opts, source) {
   const start = Date.now();
   job.status = "running";
   const { capital = 1000, enableFees = true, enableSlippage = true } = opts;
+  const marginModel = opts.marginModel || "coin_m";
   const { from, until } = dateRange(opts);
   const venue = source || await history.createSpotSource(userId, opts.exchangeType);
   const { inputs, dataInfo } = await loadInputs(venue, from, until, job);
   if (job.aborted || job.abortController?.signal.aborted) throw Object.assign(new Error("Backtest cancelled"), { code: "CANCELLED" });
   job.progress({ phase: "compute", pct: 95, message: "Trend Surge · P4-55 · Spot + Intraday + Swing" });
-  const options = { from, until, capital, enableFees, enableSlippage };
+  const referencePrice = inputs.bars.find(row => row.timestamp >= from)?.open || 100_000;
+  const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
+  const options = { from, until, capital: ledgerCapital, enableFees, enableSlippage, marginModel };
   const result = runTrendSurge(inputs, options);
   job.done({
     ok: true, engine: "trend-surge-portfolio", mode: "Trend Surge · P4-55", profileId: PROFILE.profileId,
     strategyKey: KEY, symbol: opts.sym, dataInfo, dataStart: iso(from), dataEnd: iso(until),
     entryTimeframe: "5m", htfTimeframe: "1d", entryBars: inputs.bars.length, htfBars: inputs.daily.length,
-    exchange: venue.exchange, exchangeLabel: venue.exchange + " spot BTC/USDT",
+    exchange: venue.exchange, exchangeLabel: venue.exchange + " BTC price history · Bitget BTCUSD_CM Coin-M accounting",
     feeSchedule: { spotFeeRate: enableFees ? PROFILE.spotFee : 0,
       perpFeeRate: enableFees ? PROFILE.perpFee : 0, fundingRate8h: enableFees ? PROFILE.funding8h : 0,
       entrySlippage: enableSlippage ? PROFILE.entrySlip : 0, exitSlippage: enableSlippage ? PROFILE.exitSlip : 0 },
-    ...portfolioReport(result, options), computeTimeMs: Date.now() - start,
+    ...portfolioReport(result, {
+      ...options, capitalInput: capital, referencePrice,
+    }), computeTimeMs: Date.now() - start,
   });
 }
 

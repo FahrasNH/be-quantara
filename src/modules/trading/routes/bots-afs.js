@@ -34,6 +34,7 @@ module.exports = function createBotsRouter(helpers) {
   const db = require("../../../infrastructure/db/database");
   const envCfg = require("../../../config/env");
   const { getMarginPolicy } = require("../../../config/marginPolicy");
+  const { inversePnlBtc } = require("../../../core/execution-engine/coinMargin");
 
   // Feature flag: Auto Multi-Strategy Execution per Coin. Default ON untuk staging
   // dry-run (TASK 4.3), OFF di production via MULTI_STRATEGY_ENABLED=false.
@@ -79,6 +80,9 @@ module.exports = function createBotsRouter(helpers) {
     if (position.unrealizedPL && position.unrealizedPL !== 0) return position.unrealizedPL;
     if (!markPrice || !position.entry) return 0;
     const sz = position.remainingSize || position.size || 0;
+    if (position.marginModel === "coin_m" || position.marginUnit === "BTC") {
+      return inversePnlBtc(position.side, position.entry, markPrice, sz);
+    }
     return position.side === "LONG"
       ? (markPrice - position.entry) * sz
       : (position.entry - markPrice) * sz;
@@ -892,18 +896,23 @@ module.exports = function createBotsRouter(helpers) {
         const unlock = await _acquireStartLock(userId);
         try {
           let equity = 0;
+          let balanceSnapshot = null;
           try {
             const bal = await getCachedBalance(userId, exchangeType, {
               apiKey: decryptedApiKey, apiSecret: decryptedApiSecret, apiPassphrase: decryptedPassphrase,
-            }, { prepareMargin: exchangeType === "bitget" });
+            }, {
+              coin: getMarginPolicy(exchangeType).settlementCoin,
+              prepareMargin: exchangeType === "bitget",
+            });
+            balanceSnapshot = bal;
             equity = (bal?.equity > 0 ? bal.equity : bal?.available) || 0;
           } catch (e) {
-            if (e?.code === "BTC_COLLATERAL_NOT_READY") {
+            if (e?.code === "COIN_M_NOT_READY" || e?.code === "BTC_COLLATERAL_NOT_READY") {
               return res.status(503).json({
                 ok: false,
                 statusCode: 503,
                 code: e.code,
-                message: "Bitget belum siap memakai BTC sebagai margin. Ubah Account Mode ke UTA Advanced / Multi-Asset dan aktifkan BTC + USDT sebagai collateral, lalu coba lagi.",
+                message: "Bitget belum siap memakai BTC sebagai margin Coin-M. Ubah akun ke UTA, aktifkan izin Account/Trade pada API key, dan pastikan kontrak BTCUSD_CM tersedia, lalu coba lagi.",
               });
             }
             return res.status(503).json({
@@ -919,9 +928,22 @@ module.exports = function createBotsRouter(helpers) {
               message: `Tidak bisa memulai bot ${symbol} — equity akun ${exName} terbaca $0. Pastikan saldo mencukupi lalu coba lagi.`,
             });
           }
-          coordinator.setAccountEquity(equity);
+          const marginPolicy = getMarginPolicy(exchangeType);
+          const referencePrice = marginPolicy.marginModel === "coin_m"
+            ? ((Number(balanceSnapshot?.equityUsd) > 0 && Number(equity) > 0)
+              ? Number(balanceSnapshot.equityUsd) / Number(equity)
+              : Number(process.env.BITGET_COIN_M_REFERENCE_PRICE) || 100_000)
+            : null;
+          coordinator.setMarginContext({
+            marginModel: marginPolicy.marginModel,
+            marginUnit: marginPolicy.marginUnit,
+            capitalInputUnit: marginPolicy.marginModel === "coin_m" ? "USD" : marginPolicy.marginUnit,
+            referencePrice,
+          });
+          coordinator.setAccountEquity(equity, { unit: marginPolicy.marginUnit });
 
-          const verdict = coordinator.canStartBot({ capital: bot.capital, exceptSymbol: symbol });
+          const capitalUnit = marginPolicy.marginModel === "coin_m" ? "USD" : marginPolicy.marginUnit;
+          const verdict = coordinator.canStartBot({ capital: bot.capital, capitalUnit, exceptSymbol: symbol });
           if (!verdict.ok) {
             return res.status(400).json({
               ok: false,
@@ -929,15 +951,19 @@ module.exports = function createBotsRouter(helpers) {
               message: `Margin akun tidak cukup untuk start bot ${symbol}. ${verdict.reason}. ` +
                        `Kurangi modal, stop bot lain, atau top up balance ${exName}.`,
               available: verdict.remaining,
-              required: bot.capital,
+                required: verdict.requiredMargin ?? bot.capital,
+                requiredUnit: marginPolicy.marginUnit,
             });
           }
 
           // Reserve lebih awal — di bawah lock — agar start serentak saling lihat.
           if (useMulti) {
-            coordinator.reserveGroup(userId, symbol, strategies, bot.capital);
+            coordinator.reserveGroup(userId, symbol, strategies, bot.capital, { capitalUnit });
           } else {
-            coordinator.reserve(`${userId}:${symbol}`, { symbol, margin: bot.capital });
+            coordinator.reserve(`${userId}:${symbol}`, {
+              symbol,
+              margin: coordinator.capitalToMargin(bot.capital, capitalUnit),
+            });
           }
         } finally {
           unlock();

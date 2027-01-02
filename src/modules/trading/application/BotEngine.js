@@ -15,7 +15,7 @@ const { isDuplicate } = require("../../../core/signal-engine/signalIdempotency")
 const { meanReversionRegimeFilter } = require("../../../core/signal-engine/htfRegimeFilter");
 const { computeDailyTrendStrength, getRegimeForDate, applyRegimeGate } = require("../../../core/signal-engine/dailyRegimeGate");
 const { getStrategy } = require("#config/strategyDefaults.js");
-const { getMarginPolicy } = require("../../../config/marginPolicy");
+const { getMarginPolicy, isCoinMPolicy } = require("../../../config/marginPolicy");
 const {
   requiresHtfFailClosed,
   shouldBlockHtfDirectional,
@@ -53,6 +53,13 @@ const {
   filterOrphanTradesForEngine,
   positionFromDbTrade,
 } = require("../../../core/execution-engine");
+const {
+  inversePnlBtc,
+  inverseRoundTripFeeBtc,
+  inverseRiskQuantityUsd,
+  inverseMarginBtc,
+  linearPnl,
+} = require("../../../core/execution-engine/coinMargin");
 const {
   buildAtrBaseline,
   checkEntryRiskGates,
@@ -163,9 +170,8 @@ class BotEngine extends EventEmitter {
       // ── Exchange (server config, tidak berubah per user) ──────────────────
       exchange:      exchangeType,
       exchangeLabel: ei.label,
-      // BTC collateral is configured at Bitget UTA account level.  The
-      // BTCUSDT contract and every order endpoint still use USDT settlement;
-      // never pass collateralCoin as marginCoin to USDT-M orders.
+      // Contract and settlement identity are policy-owned. Bitget uses UTA
+      // Coin-M BTCUSD_CM; other exchanges retain their own USDT-M policy.
       marginCoin:    marginPolicy.settlementCoin,
       collateralCoin: marginPolicy.collateralCoin,
       marginPolicy,
@@ -201,7 +207,7 @@ class BotEngine extends EventEmitter {
       // Tetap bisa di-override per-strategi via strat.maxRiskPerTrade / DB config.
       maxRiskPerTrade: strat.maxRiskPerTrade ?? 0.012,
 
-      // Fee trading per sisi (taker). Bitget USDT-M futures default ~0.06%.
+      // Fee trading per sisi (taker). Bitget futures default ~0.06%.
       // Dipakai untuk estimasi fee dry-run/backtest & fallback live.
       feeRate:       strat.feeRate ?? 0.0006,
 
@@ -310,6 +316,23 @@ class BotEngine extends EventEmitter {
         resolvedApiKey !== "your_bitget_api_key"
       ),
     };
+
+    // Contract identity is policy-owned. Older DB rows may still contain the
+    // previous USDT-M/BTC-collateral fields; normalize them at runtime so a
+    // restarted bot cannot silently reopen the wrong product.
+    this.config.marginPolicy = marginPolicy;
+    this.config.marginCoin = marginPolicy.settlementCoin;
+    this.config.collateralCoin = marginPolicy.collateralCoin;
+    this.config.marginModel = marginPolicy.marginModel;
+    this.config.marginUnit = marginPolicy.marginUnit;
+    this.config.quantityUnit = marginPolicy.quantityUnit;
+    this.config.pnlCurrency = marginPolicy.pnlCurrency;
+    this.config.exchangeSymbol = marginPolicy.exchangeSymbol;
+    this.config.capitalCurrency = marginPolicy.marginUnit;
+    // UI/API capital remains a human-friendly USD allocation. It is converted
+    // once to BTC for Coin-M dry-run accounting; live capital always comes from
+    // the authenticated BTC settlement wallet.
+    this.config.capitalInputCurrency = isCoinMPolicy(marginPolicy) ? "USD" : marginPolicy.marginUnit;
 
     if (runtimeDryRun) this.config.dryRun = true;
     if (runtimeStrategyKey === "MEAN_REVERSION") this.config.profileId = strat.profileId;
@@ -577,6 +600,11 @@ class BotEngine extends EventEmitter {
       exchange:      this.config.exchange,
       exchangeLabel: this.config.exchangeLabel,
       dryRun:        this.config.dryRun,
+      marginModel:   this.config.marginModel,
+      marginUnit:    this.config.marginUnit,
+      quantityUnit:  this.config.quantityUnit,
+      pnlCurrency:   this.config.pnlCurrency,
+      exchangeSymbol: this.config.exchangeSymbol,
       capital:        this.state.capital,
       startCapital:   this.state.startCapital,
       // Enrich tiap posisi dengan unrealizedPL terhitung agar FE bisa tampilkan
@@ -587,7 +615,7 @@ class BotEngine extends EventEmitter {
           const px = this.state.lastPrice;
           const sz = p.remainingSize || p.size || 0;
           upnl = (px && p.entry)
-            ? (p.side === "LONG" ? (px - p.entry) * sz : (p.entry - px) * sz)
+            ? this._pnl(p.side, p.entry, px, sz)
             : 0;
         }
         return { ...p, unrealizedPL: upnl };
@@ -615,7 +643,7 @@ class BotEngine extends EventEmitter {
         const px = this.state.lastPrice;
         if (!px || !p.entry) return s;
         const sz   = p.remainingSize || p.size || 0;
-        const upnl = p.side === "LONG" ? (px - p.entry) * sz : (p.entry - px) * sz;
+        const upnl = this._pnl(p.side, p.entry, px, sz);
         return s + upnl;
       }, 0),
       winRate:       this._winRate(),
@@ -739,9 +767,7 @@ class BotEngine extends EventEmitter {
                 // Hitung unrealized PnL secara manual jika exchange return 0
                 const upnlFromExchange = lp.unrealizedPL ?? 0;
                 const upnlCalc = markPrice > 0 && dbTrade.entry_price > 0
-                  ? (dbTrade.side === "LONG"
-                      ? (markPrice - dbTrade.entry_price) * size
-                      : (dbTrade.entry_price - markPrice) * size)
+                  ? this._pnl(dbTrade.side, dbTrade.entry_price, markPrice, size)
                   : 0;
                 const unrealizedPL = upnlFromExchange !== 0 ? upnlFromExchange : upnlCalc;
 
@@ -769,12 +795,10 @@ class BotEngine extends EventEmitter {
               } else {
                 // Tidak ada di exchange → tutup di DB (kena SL/TP saat offline)
                 const exitPrice = this.state.lastPrice || dbTrade.entry_price;
-                const pnl       = dbTrade.side === "LONG"
-                  ? (exitPrice - dbTrade.entry_price) * (dbTrade.size || 0)
-                  : (dbTrade.entry_price - exitPrice) * (dbTrade.size || 0);
+                const pnl       = this._pnl(dbTrade.side, dbTrade.entry_price, exitPrice, dbTrade.size || 0);
                 // Close terdeteksi offline → fill aktual tak bisa dipetakan; estimasi fee
                 const fee = this._estimateFee(dbTrade.entry_price, exitPrice, dbTrade.size || 0);
-                this._log("warn", `Posisi ${dbTrade.side} sesi #${dbTrade.session_id} sudah ditutup di exchange saat offline — PnL ≈ $${pnl.toFixed(2)} (fee est -$${fee.toFixed(4)})`);
+                this._log("warn", `Posisi ${dbTrade.side} sesi #${dbTrade.session_id} sudah ditutup di exchange saat offline — PnL ≈ ${pnl.toFixed(8)} ${this.config.pnlCurrency} (fee est -${fee.toFixed(8)})`);
                 try {
                   const offlinePos = { entry: dbTrade.entry_price, sl: dbTrade.sl, tp: dbTrade.tp, dbId: dbTrade.id };
                   await this._closeTradeInDb(offlinePos, {
@@ -836,7 +860,7 @@ class BotEngine extends EventEmitter {
         const p   = this.state.openPositions[0];
         const lev = this.config.leverage || 1;
         const sz  = p.remainingSize || p.size || 0;
-        const margin = (p.entry * sz) / lev;
+        const margin = this._marginForSize(p.entry, sz, lev);
         const botKey = this.config.botKey || `${this.config.userId ?? "anon"}:${this.config.symbol}`;
         this.config.coordinator.reserve(botKey, {
           symbol: this.config.symbol, margin,
@@ -996,7 +1020,7 @@ class BotEngine extends EventEmitter {
     banner.push(`Mode       : ${this.config.dryRun ? "DRY RUN (simulasi)" : "LIVE TRADING"}`);
     banner.push(`Exchange   : ${this.config.exchangeLabel}`);
     banner.push(`Symbol     : ${this.config.symbol}`);
-    banner.push(`Margin     : ${this.config.collateralCoin} collateral · ${this.config.marginCoin}-M settlement`);
+    banner.push(`Margin     : ${this.config.marginCoin} ${this.config.marginModel === "coin_m" ? "Coin-M" : "USDT-M"} · quantity ${this.config.quantityUnit}`);
     banner.push(`Interval   : ${this.config.interval}`);
     banner.push(`Strategi   : ${stratLabel(this.config.strategyKey)}`);
     banner.push(`EMA        : Fast(${this.config.emaFast}) / Slow(${this.config.emaSlow})`);
@@ -1009,14 +1033,17 @@ class BotEngine extends EventEmitter {
     if (noKey) {
       if (!this.config.dryRun) throw new Error("API Key exchange belum dikonfigurasi. Tambahkan di menu Settings → API Keys.");
       banner.push("API Key    : tidak ditemukan — DRY RUN tanpa koneksi exchange (simulasi)");
-      this.state.capital = this.state.startCapital = this.config.capital || 500;
+      const dryCapital = await this._resolveDryRunCapital();
+      this.state.capital = this.state.startCapital = dryCapital || (this._isCoinM() ? 500 / 100_000 : 500);
+      banner.push(`Modal      : DRY RUN ${this.state.capital.toFixed(8)} ${this.config.marginUnit} (input ${this.config.capital || 500} ${this.config.capitalInputCurrency})`);
     } else {
       try {
-        // Live Bitget must have BTC enabled as UTA Multi-Asset collateral before
-        // balance sizing or any order can proceed.  Dry-run intentionally keeps
-        // its simulation path independent from account-mode configuration.
-        if (!this.config.dryRun && typeof this.client.ensureBtcCollateral === "function") {
-          await this.client.ensureBtcCollateral();
+        // Live Bitget must expose the actual UTA Coin-M BTCUSD_CM contract before
+        // balance sizing or any order can proceed. Dry-run keeps its simulation
+        // independent from account-mode configuration.
+        if (!this.config.dryRun) {
+          const prepare = this.client.ensureMarginReady || this.client.ensureBtcCollateral;
+          if (typeof prepare === "function") await prepare.call(this.client);
         }
         // Use pre-fetched balance from MultiStrategyCoordinator if available (avoids
         // N redundant getBalance() calls when N engines share the same coin/account).
@@ -1027,18 +1054,18 @@ class BotEngine extends EventEmitter {
 
         if (this.config.dryRun) {
           // Dry-run: modal simulasi dari config DB, BUKAN saldo exchange nyata.
-          this.state.capital = this.state.startCapital = this.config.capital || 500;
+          this.state.capital = this.state.startCapital = await this._resolveDryRunCapital();
           // Jika engine adalah bagian dari grup multi-strategy, tampilkan modal
           // per-engine DAN total grup agar tidak membingungkan.
           const modalLog = this.config.groupTotalCapital && this.config.groupTotalCapital !== this.state.capital
-            ? `Modal      : DRY RUN $${this.state.capital.toFixed(2)} USDT per strategi (total bot: $${this.config.groupTotalCapital.toFixed(2)}) (exchange: $${totalEquity.toFixed(2)} — hanya referensi)`
-            : `Modal      : DRY RUN $${this.state.capital.toFixed(2)} USDT (exchange: $${totalEquity.toFixed(2)} — hanya referensi)`;
+            ? `Modal      : DRY RUN ${this.state.capital.toFixed(8)} ${this.config.marginUnit} per strategi (input ${this.config.capital || 500} ${this.config.capitalInputCurrency}; exchange ${totalEquity.toFixed(8)} ${bal.marginUnit || this.config.marginUnit} — referensi)`
+            : `Modal      : DRY RUN ${this.state.capital.toFixed(8)} ${this.config.marginUnit} (input ${this.config.capital || 500} ${this.config.capitalInputCurrency}; exchange ${totalEquity.toFixed(8)} ${bal.marginUnit || this.config.marginUnit} — referensi)`;
           banner.push(modalLog);
         } else {
           // Live: gunakan equity total (available + margin terkunci).
           this.state.capital      = totalEquity;
           this.state.startCapital = totalEquity;
-          banner.push(`Balance    : $${totalEquity.toFixed(2)} USDT (available: $${bal.available.toFixed(2)})`);
+          banner.push(`Balance    : ${totalEquity.toFixed(8)} ${bal.marginUnit || this.config.marginUnit} (available: ${Number(bal.available || 0).toFixed(8)})`);
           if (this.config.sharedLeverageSet) {
             // Leverage + margin mode already set once by coordinator for this symbol.
             banner.push(`Leverage   : ${this.config.leverage}x diset ✓ (koordinator)`);
@@ -1058,8 +1085,10 @@ class BotEngine extends EventEmitter {
         // Error koneksi tetap kartu terpisah (level error → merah, mudah terlihat).
         this._log("error", `Gagal connect ke ${this.config.exchangeLabel}: ${_displayMsg}`);
         if (!this.config.dryRun) throw err;
-        this.state.capital = this.state.startCapital = this.config.capital || 500;
-        banner.push(`Modal      : Fallback DRY RUN $${this.state.capital.toFixed(2)} (koneksi exchange gagal)`);
+        this.state.capital = this.state.startCapital = this._isCoinM()
+          ? (Number(this.config.capital || 500) / 100_000)
+          : (this.config.capital || 500);
+        banner.push(`Modal      : Fallback DRY RUN ${this.state.capital.toFixed(8)} ${this.config.marginUnit} (koneksi exchange gagal)`);
       }
     }
 
@@ -1096,6 +1125,63 @@ class BotEngine extends EventEmitter {
   // ─────────────────────────────────────────────
   // RISK MANAGEMENT HELPERS
   // ─────────────────────────────────────────────
+
+  _isCoinM() {
+    return isCoinMPolicy(this.config.marginPolicy);
+  }
+
+  _pnl(side, entryPrice, exitPrice, size) {
+    return this._isCoinM()
+      ? inversePnlBtc(side, entryPrice, exitPrice, size)
+      : linearPnl(side, entryPrice, exitPrice, size);
+  }
+
+  _fee(entryPrice, exitPrice, size, entryModeOverride = undefined) {
+    if (this._isCoinM()) {
+      const rate = entryModeOverride === "maker"
+        ? (this.config.makerFeeRate ?? 0.0002)
+        : (this.config.feeRate ?? 0.0006);
+      return inverseRoundTripFeeBtc(entryPrice, exitPrice, size, rate);
+    }
+    return estimateRoundTripFee(entryPrice, exitPrice, size, {
+      feeRate: this.config.feeRate,
+      entryMode: entryModeOverride ?? this.config.entryMode,
+      makerFeeRate: this.config.makerFeeRate,
+    });
+  }
+
+  _marginForSize(entryPrice, size, leverage = this.config.leverage) {
+    return this._isCoinM()
+      ? inverseMarginBtc(entryPrice, size, leverage)
+      : (Number(entryPrice) * Number(size)) / Math.max(1, Number(leverage) || 1);
+  }
+
+  _riskQuantity(riskBudget, entryPrice, stopPrice) {
+    if (this._isCoinM()) return inverseRiskQuantityUsd(riskBudget, entryPrice, stopPrice);
+    const distance = Math.abs(Number(entryPrice) - Number(stopPrice));
+    return distance > 0 ? Number(riskBudget) / distance : 0;
+  }
+
+  _pnlPct(pnl, pos, size) {
+    if (this._isCoinM()) {
+      const margin = pos?.marginReserved ?? this._marginForSize(pos?.entry, size);
+      return margin > 0 ? pnl / margin * 100 : 0;
+    }
+    const notional = Number(pos?.entry || 0) * Number(size || 0);
+    return notional > 0 ? pnl / notional * 100 : 0;
+  }
+
+  async _resolveDryRunCapital() {
+    const configured = Number(this.config.capital || 0);
+    if (!this._isCoinM() || this.config.capitalInputCurrency === "BTC") return configured;
+    let referencePrice = null;
+    try {
+      const ticker = await this.client?.getTicker(this.config.symbol);
+      referencePrice = Number(ticker?.last);
+    } catch { /* public ticker is best-effort */ }
+    if (!(referencePrice > 0)) referencePrice = 100_000;
+    return configured / referencePrice;
+  }
 
   /** Reset counter harian jika sudah ganti hari */
   _resetDailyIfNeeded() {
@@ -2208,18 +2294,14 @@ class BotEngine extends EventEmitter {
       }
     }
 
-    const pnl = pos.side === "LONG"
-      ? (price - pos.entry) * remaining
-      : (pos.entry - price) * remaining;
-    const pnlPct = pos.entry > 0
-      ? ((price - pos.entry) / pos.entry) * 100 * (pos.side === "LONG" ? 1 : -1)
-      : 0;
+    const pnl = this._pnl(pos.side, pos.entry, price, remaining);
+    const pnlPct = this._pnlPct(pnl, pos, remaining);
     const fee = await this._resolveFee(pos, price, remaining);
 
     if (this.config.dryRun) {
       const marginBack = pos.marginReserved != null
         ? pos.marginReserved
-        : pos.entry * remaining * this.config.riskPerTrade;
+        : this._marginForSize(pos.entry, remaining) || pos.entry * remaining * this.config.riskPerTrade;
       this.state.capital += pnl - fee + marginBack;
     }
 
@@ -2645,7 +2727,19 @@ class BotEngine extends EventEmitter {
         availCap  = bal.available;
         // Bagikan equity akun ke koordinator margin lintas-bot (#5)
         if (this.config.coordinator) {
-          this.config.coordinator.setAccountEquity(bal.equity > 0 ? bal.equity : bal.available);
+          const equity = bal.equity > 0 ? bal.equity : bal.available;
+          const referencePrice = this._isCoinM()
+            ? ((Number(bal.equityUsd) > 0 && Number(equity) > 0)
+              ? Number(bal.equityUsd) / Number(equity)
+              : Number(process.env.BITGET_COIN_M_REFERENCE_PRICE) || 100_000)
+            : null;
+          this.config.coordinator.setMarginContext?.({
+            marginModel: this.config.marginModel,
+            marginUnit: this.config.marginUnit,
+            capitalInputUnit: this.config.capitalInputCurrency,
+            referencePrice,
+          });
+          this.config.coordinator.setAccountEquity(equity, { unit: this.config.marginUnit });
         }
       } catch (e) {
         this._log("error", `Balance gagal dibaca — skip entry demi keamanan (${e.message})`);
@@ -2662,14 +2756,19 @@ class BotEngine extends EventEmitter {
     // berisiko tinggi. SELALU dikalikan ke sizing (STRATEGIES.md §9). Default 1.
     const pairPosAdj = this.config.pairPositionSizeAdjustment || 1;
     const riskPct = options.riskPerTrade ?? this.config.riskPerTrade;
-    const size = calcPositionSize(availCap, riskPct, price, sl) * pairPosAdj;
+    const riskBudget = availCap * riskPct;
+    const size = (this._isCoinM()
+      ? this._riskQuantity(riskBudget, price, sl)
+      : calcPositionSize(availCap, riskPct, price, sl)) * pairPosAdj;
     if (size <= 0) { this._log("warn", "Position size terlalu kecil, skip signal"); return; }
 
     // ── Minimum lot size Bitget — flexible leverage guard ─────────────────────
     // Jika size < minLot, coba pakai minLot dan hitung risk aktualnya.
     // Kalau risk aktual masih ≤ maxRiskPerTrade → tetap buka (jangan lewatkan momentum).
     // Kalau risk aktual > maxRiskPerTrade → skip (terlalu berisiko).
-    const MIN_LOT = { BTCUSDT: 0.001, ETHUSDT: 0.01, SOLUSDT: 0.1, BNBUSDT: 0.01 };
+    const MIN_LOT = this._isCoinM()
+      ? { BTCUSDT: 5 }
+      : { BTCUSDT: 0.001, ETHUSDT: 0.01, SOLUSDT: 0.1, BNBUSDT: 0.01 };
     const sym     = (this.config.symbol || "").replace("/", "").replace(":USDT", "");
     const minLot  = MIN_LOT[sym] ?? 0.001;
 
@@ -2677,7 +2776,7 @@ class BotEngine extends EventEmitter {
     let actualRiskPct = riskPct;
 
     if (finalSize < minLot) {
-      const riskIfMinLot = (minLot * Math.abs(price - sl)) / availCap;
+      const riskIfMinLot = Math.abs(this._pnl(signal, price, sl, minLot)) / availCap;
       // Batas penerimaan min-lot dibuat lebih ketat (#11): maksimal 2x risk normal,
       // dan tidak boleh melewati maxRiskPerTrade. Sebelumnya boleh sampai 5% (5x niat).
       const minLotRiskCap = Math.min(this.config.maxRiskPerTrade, riskPct * 2);
@@ -2685,14 +2784,14 @@ class BotEngine extends EventEmitter {
         finalSize    = minLot;
         actualRiskPct = riskIfMinLot;
         this._log("info",
-          `Size ideal ${size.toFixed(4)} < min lot ${minLot} ${sym} → pakai min lot. ` +
+          `Size ideal ${size.toFixed(4)} ${this.config.quantityUnit} < min lot ${minLot} ${this.config.quantityUnit} ${sym} → pakai min lot. ` +
           `Risk aktual: ${(riskIfMinLot * 100).toFixed(2)}% (batas: ${(minLotRiskCap * 100).toFixed(2)}%)`
         );
       } else {
         this._log("warn",
-          `Size ideal ${size.toFixed(4)} < min lot ${minLot} ${sym}. ` +
+          `Size ideal ${size.toFixed(4)} ${this.config.quantityUnit} < min lot ${minLot} ${this.config.quantityUnit} ${sym}. ` +
           `Risk jika pakai min lot: ${(riskIfMinLot * 100).toFixed(2)}% > batas ${(minLotRiskCap * 100).toFixed(2)}% → skip. ` +
-          `(Butuh modal ~$${((minLot * Math.abs(price - sl)) / riskPct).toFixed(2)} untuk trade ${sym} normal)`
+          `(Butuh margin ${this._marginForSize(price, minLot, this.config.leverage).toFixed(8)} ${this.config.marginUnit} untuk trade ${sym} normal)`
         );
         return;
       }
@@ -2703,7 +2802,7 @@ class BotEngine extends EventEmitter {
     // Margin awal = notional / leverage. Cek anggaran akun BERSAMA sebelum buka,
     // supaya beberapa bot di akun yang sama tidak over-commit → likuidasi.
     const lev            = this.config.leverage || 1;
-    const requiredMargin = (price * finalSize) / lev;
+    const requiredMargin = this._marginForSize(price, finalSize, lev);
     const botKey         = this.config.botKey || `${this.config.userId ?? "anon"}:${this.config.symbol}`;
     // Group guard: ALWAYS when a coordinator is wired (live + dry-run).
     // Previously dry-run without groupKey skipped the coordinator → AC-05 / 1-per-symbol
@@ -2726,29 +2825,31 @@ class BotEngine extends EventEmitter {
         if (verdict.budget !== undefined && verdict.committed !== undefined) {
           const availBudget = verdict.budget - verdict.committed;
           if (availBudget > 0) {
-            const scaledSize = Math.floor((availBudget * lev / price) / minLot) * minLot;
+            const scaledSize = this._isCoinM()
+              ? Math.floor((availBudget * price * lev) / minLot) * minLot
+              : Math.floor((availBudget * lev / price) / minLot) * minLot;
             if (scaledSize >= minLot) {
               finalSize    = scaledSize;
-              marginToCheck = (price * finalSize) / lev;
+              marginToCheck = this._marginForSize(price, finalSize, lev);
               const verdict2 = this.config.coordinator.canOpen({
                 botKey, symbol: this.config.symbol, requiredMargin: marginToCheck,
                 groupKey: this.config.groupKey ?? null, direction: signal,
               });
               if (verdict2.ok) {
                 this._log("info",
-                  `📐 Size dikecilkan ke ${finalSize} ${sym} agar masuk anggaran ` +
-                  `($${marginToCheck.toFixed(2)} margin dari $${availBudget.toFixed(2)} tersisa)`
+                  `📐 Size dikecilkan ke ${finalSize} ${this.config.quantityUnit} ${sym} agar masuk anggaran ` +
+                  `(${marginToCheck.toFixed(8)} ${this.config.marginUnit} margin dari ${availBudget.toFixed(8)} tersisa)`
                 );
                 // update actualRiskPct karena size berubah
-                actualRiskPct = (finalSize * Math.abs(price - sl)) / availCap;
+                actualRiskPct = Math.abs(this._pnl(signal, price, sl, finalSize)) / availCap;
               } else {
                 this._log("warn", `🚦 Entry ditahan koordinator akun: ${verdict.reason}`);
                 return;
               }
             } else {
               this._log("warn",
-                `🚦 Entry ditahan: anggaran tersisa $${availBudget.toFixed(2)} < ` +
-                `margin min lot ${sym} $${((price * minLot) / lev).toFixed(2)}. ` +
+                `🚦 Entry ditahan: anggaran tersisa ${availBudget.toFixed(8)} ${this.config.marginUnit} < ` +
+                `margin min lot ${sym} ${this._marginForSize(price, minLot, lev).toFixed(8)} ${this.config.marginUnit}. ` +
                 `Top-up akun atau tunggu posisi lain tutup.`
               );
               return;
@@ -2764,7 +2865,7 @@ class BotEngine extends EventEmitter {
       }
 
       // Optimistic reserve immediately after canOpen — released on order failure.
-      const earlyMargin = (price * finalSize) / lev;
+      const earlyMargin = this._marginForSize(price, finalSize, lev);
       this.config.coordinator.reserve(botKey, {
         symbol: this.config.symbol, margin: earlyMargin,
         groupKey: this.config.groupKey ?? null,
@@ -2775,7 +2876,7 @@ class BotEngine extends EventEmitter {
     }
 
     // requiredMargin mungkin berubah jika size di-scale-down oleh koordinator
-    const finalMargin = (price * finalSize) / lev;
+    const finalMargin = this._marginForSize(price, finalSize, lev);
 
     // Increment trade counter harian
     this.state.dailyTradeCount += 1;
@@ -2819,7 +2920,7 @@ class BotEngine extends EventEmitter {
     }
     entryLines.push(`Entry      : $${fmtPx(price)}`);
     entryLines.push(`SL / TP    : $${fmtPx(sl)} / $${fmtPx(tp)}${slMult ? `  (${slMult}×/${tpMult}× ATR)` : ""}`);
-    entryLines.push(`Size       : ${finalSize} · Risk ${(actualRiskPct * 100).toFixed(2)}%`);
+    entryLines.push(`Size       : ${finalSize} ${this.config.quantityUnit} · Margin ${finalMargin.toFixed(8)} ${this.config.marginUnit} · Risk ${(actualRiskPct * 100).toFixed(2)}%`);
     entryLines.push(`Stats      : Trade ${this.state.dailyTradeCount}/${this.config.maxTradesPerDay} · Loss beruntun ${this.state.consecLoss}/${this.config.maxConsecLoss}`);
     entryLines.push(`Mode       : ${this.config.dryRun ? "DRY RUN (order tidak dikirim)" : "LIVE"}`);
     this._logBlock("trade", entryLines);
@@ -2839,8 +2940,8 @@ class BotEngine extends EventEmitter {
         const useMaker = this.config.entryMode === "maker" &&
           typeof this.client.openPositionMaker === "function";
         const order = useMaker
-          ? await this.client.openPositionMaker(this.config.symbol, side, finalSize, "USDT", sl, tp)
-          : await this.client.openPosition(this.config.symbol, side, finalSize, "USDT", sl, tp);
+          ? await this.client.openPositionMaker(this.config.symbol, side, finalSize, this.config.marginCoin, sl, tp)
+          : await this.client.openPosition(this.config.symbol, side, finalSize, this.config.marginCoin, sl, tp);
         if (order?.entryFill) {
           enrichedSnapshot.entryFill = order.entryFill;
           this._log("trade",
@@ -2862,6 +2963,9 @@ class BotEngine extends EventEmitter {
 
         const pos = {
           id: order?.orderId, side: signal, entry: price, sl, tp, size: finalSize, openTime, atr, manualSLTP: false,
+          sizeUnit: this.config.quantityUnit,
+          marginUnit: this.config.marginUnit,
+          marginModel: this.config.marginModel,
           makerEntry: useMaker,
           marginReserved: finalMargin,
           tpMode: options.tpMode ?? this.config.tpMode ?? "full",
@@ -2888,6 +2992,17 @@ class BotEngine extends EventEmitter {
         if (order?.presetSLTP) {
           this._log("trade", `SL/TP di-embed dalam order ✓ | SL: $${fmtPx(sl)} | TP: $${fmtPx(tp)}`);
         } else {
+          const coinMExecution = this._isCoinM() && (
+            order?.coinM === true || this.client?.marginPolicy?.marginModel === "coin_m"
+          );
+          if (coinMExecution && this.config.marginPolicy.supportsPresetTPSL === false) {
+            // UTA Coin-M intentionally has no preset TP/SL endpoint. The
+            // engine's per-tick monitor is the protective mechanism; do not
+            // treat an expected exchange capability gap as a naked-position
+            // failure and immediately close every valid entry.
+            pos.manualSLTP = true;
+            this._log("info", "Coin-M UTA: preset SL/TP tidak tersedia — monitor lokal diaktifkan ✓");
+          } else {
           // Fallback: pasang SL/TP terpisah jika preset tidak tersupport / gagal
           this._log("info", `Preset SL/TP tidak terkonfirmasi, pasang terpisah via plan order...`);
           await new Promise(r => setTimeout(r, 2000));
@@ -2897,12 +3012,12 @@ class BotEngine extends EventEmitter {
 
           for (let attempt = 1; attempt <= 3; attempt++) {
             if (!slOk) {
-              const r = await this.client.setTPSL(this.config.symbol, "loss_plan",   sl, holdSide, finalSize);
+              const r = await this.client.setTPSL(this.config.symbol, "loss_plan",   sl, holdSide, finalSize, this.config.marginCoin);
               slOk = r.success;
               if (!slOk) slErr = r.message || "unknown";
             }
             if (!tpOk) {
-              const r = await this.client.setTPSL(this.config.symbol, "profit_plan", tp, holdSide, finalSize);
+              const r = await this.client.setTPSL(this.config.symbol, "profit_plan", tp, holdSide, finalSize, this.config.marginCoin);
               tpOk = r.success;
               if (!tpOk) tpErr = r.message || "unknown";
             }
@@ -2954,6 +3069,7 @@ class BotEngine extends EventEmitter {
             this._log("error", `TP gagal: ${tpErr}`);
             this._log("warn", `[WARN] TP GAGAL (SL OK) — bot monitor TP manual`);
             pos.manualSLTP = true;
+          }
           }
         }
 
@@ -3017,11 +3133,14 @@ class BotEngine extends EventEmitter {
       // Margin yang "dikunci" disimpan persis di posisi (#9) agar saat close
       // dikembalikan dalam jumlah yang sama — sebelumnya open & close memakai
       // rumus berbeda → equity simulasi drift.
-      const marginReserved = availCap * actualRiskPct;
+      const marginReserved = this._marginForSize(price, finalSize, lev);
       this.state.capital -= marginReserved;
 
       const pos = {
         id: `dry_${openTime}`, side: signal, entry: price, sl, tp, size: finalSize, openTime, atr,
+        sizeUnit: this.config.quantityUnit,
+        marginUnit: this.config.marginUnit,
+        marginModel: this.config.marginModel,
         marginReserved,
         tpMode: options.tpMode ?? this.config.tpMode ?? "full",
         slPlusPartial1Pct: options.slPlusPartial1Pct ?? this.config.slPlusPartial1Pct,
@@ -3337,7 +3456,9 @@ class BotEngine extends EventEmitter {
     const rMult = gain / R;
 
     // Minimum lot per simbol — partial di bawah ini ditolak exchange
-    const MIN_LOT = { BTCUSDT: 0.001, ETHUSDT: 0.01, SOLUSDT: 0.1, BNBUSDT: 0.01 };
+    const MIN_LOT = this._isCoinM()
+      ? { BTCUSDT: 5 }
+      : { BTCUSDT: 0.001, ETHUSDT: 0.01, SOLUSDT: 0.1, BNBUSDT: 0.01 };
     const sym     = (this.config.symbol || "").replace("/", "").replace(":USDT", "");
     const minLot  = MIN_LOT[sym] ?? 0.001;
 
@@ -3409,10 +3530,8 @@ class BotEngine extends EventEmitter {
   async _executePartialClose(pos, price, partialSize, reason, newSL, newSLLabel) {
     if (partialSize <= 0) return;
 
-    const pnl    = pos.side === "LONG"
-      ? (price - pos.entry) * partialSize
-      : (pos.entry - price) * partialSize;
-    const pnlPct = ((price - pos.entry) / pos.entry) * 100 * (pos.side === "LONG" ? 1 : -1);
+    const pnl    = this._pnl(pos.side, pos.entry, price, partialSize);
+    const pnlPct = this._pnlPct(pnl, pos, partialSize);
     const fee    = await this._resolveFee(pos, price, partialSize);
 
     this._sep(`SL+ ${reason}`);
@@ -3524,6 +3643,10 @@ class BotEngine extends EventEmitter {
    * TP di-repassang agar tidak hilang saat cancel.
    */
   async _updateSLOnExchange(pos, newSL) {
+    if (this._isCoinM() && this.config.marginPolicy.supportsPresetTPSL === false) {
+      pos.manualSLTP = true;
+      return;
+    }
     const holdSide  = pos.side === "LONG" ? "long" : "short";
     const remaining = pos.remainingSize;
 
@@ -3752,16 +3875,14 @@ class BotEngine extends EventEmitter {
       }
     }
 
-    const pnl = pos.side === "LONG"
-      ? (exitPrice - pos.entry) * remaining
-      : (pos.entry - exitPrice) * remaining;
-    const pnlPct = pos.entry > 0 ? ((pnl / (pos.entry * remaining)) * 100) : 0;
+    const pnl = this._pnl(pos.side, pos.entry, exitPrice, remaining);
+    const pnlPct = this._pnlPct(pnl, pos, remaining);
     const fee = await this._resolveFee(pos, exitPrice, remaining);
 
     if (this.config.dryRun) {
       const marginBack = pos.marginReserved != null
         ? pos.marginReserved
-        : pos.entry * remaining * this.config.riskPerTrade;
+        : this._marginForSize(pos.entry, remaining) || pos.entry * remaining * this.config.riskPerTrade;
       this.state.capital += pnl - fee + marginBack;
     }
 
@@ -3887,9 +4008,7 @@ class BotEngine extends EventEmitter {
             }
           }
 
-          const pnl = pos.side === "LONG"
-            ? (exitPrice - pos.entry) * remaining
-            : (pos.entry - exitPrice) * remaining;
+          const pnl = this._pnl(pos.side, pos.entry, exitPrice, remaining);
           const fee = await this._resolveFee(pos, exitPrice, remaining);
 
           // ── Tutup record di DB DULU (idempotent — penulis pertama menang) ──────
@@ -3942,7 +4061,7 @@ class BotEngine extends EventEmitter {
           this._logBlock("trade", closeLines);
 
           // Notifikasi Telegram — SELALU dikirim terlepas dari cross-session atau tidak
-          const pnlPct = pos.entry > 0 ? ((exitPrice - pos.entry) / pos.entry * 100 * (pos.side === "LONG" ? 1 : -1)) : 0;
+          const pnlPct = this._pnlPct(pnl, pos, remaining);
           this._notifyClose({
             symbol:     this.config.symbol,
             side:       pos.side,
@@ -3996,9 +4115,7 @@ class BotEngine extends EventEmitter {
             const markPx       = pos.markPrice;
             const sz           = pos.remainingSize || pos.size || 0;
             const upnlCalc     = markPx > 0 && pos.entry > 0
-              ? (pos.side === "LONG"
-                  ? (markPx - pos.entry) * sz
-                  : (pos.entry - markPx) * sz)
+              ? this._pnl(pos.side, pos.entry, markPx, sz)
               : 0;
             pos.unrealizedPL = upnlExchange !== 0 ? upnlExchange : upnlCalc;
           }
@@ -4046,9 +4163,7 @@ class BotEngine extends EventEmitter {
                     // SL diprioritaskan bila keduanya kena dalam satu bar (konservatif)
                     exitPrice = hitSL ? (pos.sl || price) : (pos.tp || price);
                   }
-                  const pnl = pos.side === "LONG"
-                    ? (exitPrice - pos.entry) * pos.size
-                    : (pos.entry - exitPrice) * pos.size;
+                  const pnl = this._pnl(pos.side, pos.entry, exitPrice, pos.size);
                   const fee = await this._resolveFee(pos, exitPrice, pos.size);
                   let applied = true;
                   if (pos.dbId) {
@@ -4111,10 +4226,8 @@ class BotEngine extends EventEmitter {
         const exitPrice = isTP ? Number(pos.tp) : Number(pos.sl);
         // Pakai remainingSize (bukan size asli) — partial sudah dicatat terpisah
         const remaining = pos.remainingSize > 0 ? pos.remainingSize : pos.size;
-        const pnl       = pos.side === "LONG"
-          ? (exitPrice - pos.entry) * remaining
-          : (pos.entry - exitPrice) * remaining;
-        const pnlPct    = ((pnl / (pos.entry * remaining)) * 100);
+        const pnl       = this._pnl(pos.side, pos.entry, exitPrice, remaining);
+        const pnlPct    = this._pnlPct(pnl, pos, remaining);
         const fee       = await this._resolveFee(pos, exitPrice, remaining);
 
         // Modal pakai NET (#9): kembalikan margin yang DIKUNCI saat open (persis,
@@ -4122,7 +4235,7 @@ class BotEngine extends EventEmitter {
         // lama untuk posisi yang dipulihkan tanpa marginReserved.
         const marginBack = pos.marginReserved != null
           ? pos.marginReserved
-          : pos.entry * remaining * this.config.riskPerTrade;
+          : this._marginForSize(pos.entry, remaining) || pos.entry * remaining * this.config.riskPerTrade;
         this.state.capital += pnl - fee + marginBack;
         const reason    = isTP ? "TP" : "SL";
         const closeTime = Date.now();
@@ -4197,6 +4310,9 @@ class BotEngine extends EventEmitter {
    * Inilah penyebab gap "Net PnL gross" vs balance riil: fee tak pernah dikurangi.
    */
   _estimateFee(entryPrice, exitPrice, size, entryModeOverride = undefined) {
+    if (this._isCoinM()) {
+      return this._fee(entryPrice, exitPrice, size, entryModeOverride);
+    }
     return estimateRoundTripFee(entryPrice, exitPrice, size, {
       feeRate: this.config.feeRate,
       entryMode: entryModeOverride ?? this.config.entryMode,

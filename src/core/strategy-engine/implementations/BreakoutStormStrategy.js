@@ -17,7 +17,10 @@ class BreakoutStormStrategy {
   }
 
   runPortfolio(inputs, options) {
-    return simulateBreakoutStorm(inputs, options);
+    return simulateBreakoutStorm(inputs, {
+      ...(options || {}),
+      marginModel: options?.marginModel || "linear",
+    });
   }
 
   // A single exchange signal lacks the joint book, pending orders and equity peak.

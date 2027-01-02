@@ -44,6 +44,15 @@ class AccountCoordinator {
     this.maxAccountDailyLossPct = maxAccountDailyLossPct;
     this.maxPerSymbol = 1;
 
+    // Semua angka reservasi internal memakai unit margin akun.  Legacy
+    // exchanges tetap linear USDT; Bitget Coin-M mengubah input modal USD ke
+    // BTC sekali sebelum gate/reservasi sehingga tidak pernah ada perbandingan
+    // USD-versus-BTC yang diam-diam meloloskan over-allocation.
+    this.marginModel = "linear";
+    this.marginUnit = "USDT";
+    this.capitalInputUnit = "USDT";
+    this.referencePrice = null;
+
     this.accountEquity = 0; // di-update oleh bot saat membaca balance (current)
     this.reservations  = new Map(); // botKey -> { symbol, margin, ts }
     // Risk yang dilaporkan tiap bot tiap tick: realized loss hari ini + floating loss.
@@ -52,8 +61,34 @@ class AccountCoordinator {
   }
 
   /** Update snapshot equity akun (semua bot user ini berbagi akun yang sama). */
-  setAccountEquity(equity) {
+  setMarginContext({
+    marginModel = "linear",
+    marginUnit = "USDT",
+    capitalInputUnit = marginUnit,
+    referencePrice = null,
+  } = {}) {
+    this.marginModel = marginModel === "coin_m" ? "coin_m" : "linear";
+    this.marginUnit = String(marginUnit || (this.marginModel === "coin_m" ? "BTC" : "USDT")).toUpperCase();
+    this.capitalInputUnit = String(capitalInputUnit || this.marginUnit).toUpperCase();
+    const px = Number(referencePrice);
+    this.referencePrice = Number.isFinite(px) && px > 0 ? px : null;
+    return this;
+  }
+
+  capitalToMargin(value, inputUnit = this.capitalInputUnit) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return 0;
+    const source = String(inputUnit || this.capitalInputUnit).toUpperCase();
+    if (this.marginModel === "coin_m" && source !== this.marginUnit) {
+      const px = this.referencePrice || 100_000;
+      return amount / px;
+    }
+    return amount;
+  }
+
+  setAccountEquity(equity, { unit = this.marginUnit } = {}) {
     if (Number.isFinite(equity) && equity > 0) this.accountEquity = equity;
+    if (unit) this.marginUnit = String(unit).toUpperCase();
   }
 
   /**
@@ -110,8 +145,8 @@ class AccountCoordinator {
       return {
         ok: false,
         ddPct,
-        reason: `Daily loss AKUN ${(ddPct * 100).toFixed(2)}% ` +
-                `(realized $${realized.toFixed(2)} + floating $${floating.toFixed(2)}) ` +
+                reason: `Daily loss AKUN ${(ddPct * 100).toFixed(2)}% ` +
+                `(realized ${realized.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${this.marginUnit} + floating ${floating.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${this.marginUnit}) ` +
                 `≥ batas akun ${(this.maxAccountDailyLossPct * 100).toFixed(2)}% — stop entry lintas-bot`,
       };
     }
@@ -232,9 +267,9 @@ class AccountCoordinator {
       if (committed + requiredMargin > budget) {
         return {
           ok: false,
-          reason: `Margin akun tidak cukup: butuh $${requiredMargin.toFixed(2)}, ` +
-                  `terpakai $${committed.toFixed(2)} / anggaran $${budget.toFixed(2)} ` +
-                  `(${(this.maxAccountUtilization * 100).toFixed(0)}% dari equity $${this.accountEquity.toFixed(2)})`,
+          reason: `Margin akun tidak cukup: butuh ${requiredMargin.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${this.marginUnit}, ` +
+                  `terpakai ${committed.toFixed(this.marginModel === "coin_m" ? 8 : 2)} / anggaran ${budget.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${this.marginUnit} ` +
+                  `(${(this.maxAccountUtilization * 100).toFixed(0)}% dari equity ${this.accountEquity.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${this.marginUnit})`,
           budget, committed,
         };
       }
@@ -260,7 +295,7 @@ class AccountCoordinator {
    *                                         yang sama → jangan dihitung dobel)
    * @returns {{ ok, reason?, budget, committed, remaining }}
    */
-  canStartBot({ capital, exceptSymbol = null }) {
+  canStartBot({ capital, capitalUnit = this.capitalInputUnit, exceptSymbol = null }) {
     // Equity belum diketahui → caller WAJIB fail-closed (jangan arm "buta").
     if (!(this.accountEquity > 0)) {
       return { ok: false, reason: "EQUITY_UNKNOWN", budget: 0, committed: 0, remaining: 0 };
@@ -272,20 +307,23 @@ class AccountCoordinator {
       committed += r.margin || 0;
     }
     const remaining = budget - committed;
-    if (!Number.isFinite(capital) || capital <= 0) {
+    const requiredMargin = this.capitalToMargin(capital, capitalUnit);
+    if (!Number.isFinite(requiredMargin) || requiredMargin <= 0) {
       return { ok: false, reason: "INVALID_CAPITAL", budget, committed, remaining };
     }
-    if (committed + capital > budget + 1e-9) {
+    if (committed + requiredMargin > budget + 1e-9) {
+      const unitLabel = this.marginUnit || "USDT";
       return {
         ok: false,
-        reason: `Modal $${capital.toFixed(2)} melebihi sisa anggaran: ` +
-                `terpakai $${committed.toFixed(2)} / anggaran $${budget.toFixed(2)} ` +
-                `(${(this.maxAccountUtilization * 100).toFixed(0)}% dari equity $${this.accountEquity.toFixed(2)}), ` +
-                `sisa $${remaining.toFixed(2)}`,
-        budget, committed, remaining,
+        reason: `Modal ${requiredMargin.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${unitLabel} ` +
+                `melebihi sisa anggaran: terpakai ${committed.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${unitLabel} / ` +
+                `anggaran ${budget.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${unitLabel} ` +
+                `(${(this.maxAccountUtilization * 100).toFixed(0)}% dari equity ${this.accountEquity.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${unitLabel}), ` +
+                `sisa ${remaining.toFixed(this.marginModel === "coin_m" ? 8 : 2)} ${unitLabel}`,
+        budget, committed, remaining, requiredMargin,
       };
     }
-    return { ok: true, budget, committed, remaining };
+    return { ok: true, budget, committed, remaining, requiredMargin };
   }
 
   /**
@@ -343,10 +381,11 @@ class AccountCoordinator {
    * @param {number}   totalMargin  — total margin grup (dibagi rata antar strategi)
    * @returns {{ groupKey: string, perStrategyMargin: number, count: number }}
    */
-  reserveGroup(userId, symbol, strategies, totalMargin) {
+  reserveGroup(userId, symbol, strategies, totalMargin, { capitalUnit = this.marginUnit } = {}) {
     const groupKey = this.groupKeyFor(userId, symbol);
     const list = Array.isArray(strategies) ? strategies.filter(Boolean) : [];
-    const perStrategyMargin = list.length > 0 ? (Number(totalMargin) || 0) / list.length : 0;
+    const marginAmount = this.capitalToMargin(totalMargin, capitalUnit);
+    const perStrategyMargin = list.length > 0 ? marginAmount / list.length : 0;
 
     // Bersihkan reservasi grup lama dulu agar tidak menumpuk saat re-reserve.
     this.releaseGroup(userId, symbol);
@@ -359,7 +398,15 @@ class AccountCoordinator {
         strategyKey,
       });
     }
-    return { groupKey, perStrategyMargin, count: list.length };
+    return {
+      groupKey,
+      perStrategyMargin,
+      totalMargin: marginAmount,
+      count: list.length,
+      marginUnit: this.marginUnit,
+      capitalInput: Number(totalMargin) || 0,
+      capitalInputUnit: String(capitalUnit || this.marginUnit).toUpperCase(),
+    };
   }
 
   /**
@@ -415,6 +462,10 @@ class AccountCoordinator {
       committedMargin: this.committedMargin(),
       openCount: this.openCount(),
       maxConcurrentPositions: this.maxConcurrentPositions,
+      marginModel: this.marginModel,
+      marginUnit: this.marginUnit,
+      capitalInputUnit: this.capitalInputUnit,
+      referencePrice: this.referencePrice,
       // Cap account-wide posisi terbuka per-tier (untuk denominator meter FE).
       maxAccountOpenPositions: this.maxAccountOpenPositions,
       reservations: Array.from(this.reservations.entries()).map(([botKey, r]) => ({

@@ -59,6 +59,13 @@ const { buildBacktestEntryContext } = require("../../analytics/domain/engineTrad
 const { resolveEntryReasons } = require("../../../server/services/csv/strategyReasonFormatters");
 const { resolveFeeSchedule } = require("../../../shared/constants/exchangeFeeSchedules");
 const { normalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
+const {
+  inversePnlBtc,
+  inverseFeeBtc,
+  inverseRoundTripFeeBtc,
+  inverseRiskQuantityUsd,
+  inverseMarginBtc,
+} = require("../../../core/execution-engine/coinMargin");
 
 function assertComponentBacktest({ strategyKey, config }) {
   const keys = [strategyKey, ...(config?.selectedComponents || [])];
@@ -358,6 +365,14 @@ function estimateFundingCost(entryPrice, size, openTs, closeTs, enabled, funding
   const periods = holdMs / MS_PER_8H;
   const rate = Number.isFinite(fundingRate8h) ? fundingRate8h : FUNDING_RATE_8H;
   return periods * rate * entryPrice * size;
+}
+
+function estimateCoinFundingCost(entryPrice, quantityUsd, openTs, closeTs, enabled, fundingRate8h = FUNDING_RATE_8H) {
+  if (!enabled || !(entryPrice > 0) || !(quantityUsd > 0)) return 0;
+  const holdMs = Math.max(0, (closeTs || 0) - (openTs || 0));
+  const periods = holdMs / MS_PER_8H;
+  const rate = Number.isFinite(fundingRate8h) ? fundingRate8h : FUNDING_RATE_8H;
+  return periods * rate * quantityUsd / entryPrice;
 }
 
 /** Map an entry-bar open time to the HTF candle forming at that time.
@@ -1187,7 +1202,15 @@ async function runRealBacktest(opts = {}) {
  */
 async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, entryCandles, htfCandles) {
   const strategyKey = opts.strategyKey || "MEAN_REVERSION";
-  const startCapital = opts.capital || 1000;
+  const marginModel = opts.marginModel || cfg.marginModel || "coin_m";
+  const isCoinM = marginModel === "coin_m";
+  const capitalInput = Number(opts.capital || 1000);
+  const referencePrice = Number(entryCandles?.[0]?.close || entryCandles?.[0]?.open || 100_000);
+  // API capital remains a USD allocation for backwards-compatible forms. The
+  // replay ledger itself is BTC for Coin-M, matching live/dry-run settlement.
+  const startCapital = isCoinM && referencePrice > 0
+    ? capitalInput / referencePrice
+    : capitalInput;
   const mdCombo = resolveMdCombination(cfg);
   const mdSelectedComponents = mdCombo.selectedComponents || cfg.selectedComponents;
   const strategyDisplayName = resolveStrategyDisplayName(strategyKey, {
@@ -1368,6 +1391,26 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
   const slPlusM2R = cfg.slPlusM2R ?? 2.0;
   const slPlusBeOffsetR = Number.isFinite(cfg.slPlusBeOffsetR) ? cfg.slPlusBeOffsetR : 0.3;
 
+  const pnlFor = (side, entryPrice, exitPrice, size) => isCoinM
+    ? inversePnlBtc(side, entryPrice, exitPrice, size)
+    : (side === "LONG" ? (exitPrice - entryPrice) * size : (entryPrice - exitPrice) * size);
+  const feeFor = (entryPrice, exitPrice, size, useMaker = false) => isCoinM
+    ? inverseFeeBtc(entryPrice, size, useMaker ? (cfg.makerFeeRate ?? 0.0002) : feeRate)
+      + inverseFeeBtc(exitPrice, size, useMaker ? (cfg.makerFeeRate ?? 0.0002) : feeRate)
+    : ((useMaker ? (cfg.makerFeeRate ?? 0.0002) : feeRate) * entryPrice * size
+      + (useMaker ? (cfg.makerFeeRate ?? 0.0002) : feeRate) * exitPrice * size);
+  const fundingFor = (entryPrice, size, openTs, closeTs) => isCoinM
+    ? estimateCoinFundingCost(entryPrice, size, openTs, closeTs,
+      cfg.simulateFunding !== false && feeRate > 0, cfg.fundingRate8h ?? FUNDING_RATE_8H)
+    : estimateFundingCost(entryPrice, size, openTs, closeTs,
+      cfg.simulateFunding !== false && feeRate > 0, cfg.fundingRate8h ?? FUNDING_RATE_8H);
+  const pnlPctFor = (pnl, pos, size) => {
+    const margin = isCoinM
+      ? (pos.marginReserved ?? inverseMarginBtc(pos.entry, size, cfg.leverage ?? 1))
+      : pos.entry * size;
+    return margin > 0 ? pnl / margin * 100 : 0;
+  };
+
   function checkPartialMilestones(c, exitIdx) {
     if (!slPlusEnabled || !position || position.remainingSize <= 0) return;
     const R = position.R;
@@ -1380,12 +1423,9 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     const partialAt = (price, size, reason, newSL) => {
       let px = price;
       const useMaker = cfg.makerEntry === true || position.makerEntry === true;
-      const makerRate = cfg.makerFeeRate ?? 0.0002;
       if (slip && !useMaker) px = position.side === "LONG" ? px * (1 - slip) : px * (1 + slip);
-      const grossPnl = position.side === "LONG" ? (px - position.entry) * size : (position.entry - px) * size;
-      const entryFeeRate = useMaker ? makerRate : feeRate;
-      const exitFeeRate = useMaker ? makerRate : feeRate;
-      const fee = entryFeeRate * position.entry * size + exitFeeRate * px * size;
+      const grossPnl = pnlFor(position.side, position.entry, px, size);
+      const fee = feeFor(position.entry, px, size, useMaker);
       const pnl = grossPnl - fee;
       capital += pnl;
       position.remainingSize -= size;
@@ -1406,7 +1446,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
         grossPnl,
         fee,
         pnl,
-        pnlPct: (pnl / (position.entry * size)) * 100,
+        pnlPct: pnlPctFor(pnl, position, size),
         plannedRR: position.plannedRR,
         confidence: position.confidence ?? null,
         atr: position.atr ?? null,
@@ -1473,25 +1513,24 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     if (slip && !(useMaker && isLimitExit)) {
       px = position.side === "LONG" ? px * (1 - slip) : px * (1 + slip);
     }
-    const grossPnl = position.side === "LONG"
-      ? (px - position.entry) * closeSize
-      : (position.entry - px) * closeSize;
+    const grossPnl = pnlFor(position.side, position.entry, px, closeSize);
     const entryFeeRate = useMaker ? makerRate : feeRate;
     const exitFeeRate  = (useMaker && isLimitExit) ? makerRate : feeRate;
-    const fee = entryFeeRate * position.entry * closeSize + exitFeeRate * px * closeSize;
+    const fee = isCoinM
+      ? inverseFeeBtc(position.entry, closeSize, entryFeeRate)
+        + inverseFeeBtc(px, closeSize, exitFeeRate)
+      : entryFeeRate * position.entry * closeSize + exitFeeRate * px * closeSize;
     const openTs = entryCandles[position.openIdx]?.timestamp ?? 0;
     const closeTs = entryCandles[exitIdx]?.timestamp ?? 0;
-    const funding = estimateFundingCost(
-      position.entry, closeSize, openTs, closeTs,
-      cfg.simulateFunding !== false && feeRate > 0,
-      cfg.fundingRate8h ?? FUNDING_RATE_8H
-    );
+    const funding = fundingFor(position.entry, closeSize, openTs, closeTs);
     const pnl = grossPnl - fee - funding;
     capital += pnl;
 
     let feeOut = fee;
     if (feeRate > 0 && closeSize > 0 && feeOut === 0) {
-      feeOut = feeRate * (position.entry + px) * closeSize;
+      feeOut = isCoinM
+        ? inverseRoundTripFeeBtc(position.entry, px, closeSize, feeRate)
+        : feeRate * (position.entry + px) * closeSize;
     }
 
     if (pnl < 0) {
@@ -1522,7 +1561,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       fee: feeOut,
       funding,
       pnl,
-      pnlPct: closeSize > 0 ? (pnl / (position.entry * closeSize)) * 100 : 0,
+      pnlPct: closeSize > 0 ? pnlPctFor(pnl, position, closeSize) : 0,
       plannedRR: position.plannedRR,
       confidence: position.confidence ?? null,
       atr: position.atr ?? null,
@@ -1770,9 +1809,7 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
     let floatingLoss = 0;
     if (position) {
       const sz = position.remainingSize ?? position.size ?? 0;
-      const u = position.side === "LONG"
-        ? (price - position.entry) * sz
-        : (position.entry - price) * sz;
+      const u = pnlFor(position.side, position.entry, price, sz);
       if (u < 0) floatingLoss = Math.abs(u);
     }
     if (dailyBase > 0 && (dailyLoss + floatingLoss) / dailyBase >= maxDailyLossPct) { diag.dailyLossBlock += 1; equity.push({ date: isoOf(c), value: round2(capital) }); continue; }
@@ -1864,10 +1901,13 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       continue;
     }
 
-    // ── 9. Open position (risk-based sizing; leverage irrelevant to PnL) ─────
+    // ── 9. Open position (risk-based sizing in settlement currency) ──────────
     const entry = price;
-    const size = (capital * adjustedRiskPerTrade) / slDist;
     const openSl = signal === "LONG" ? entry - slDist : entry + slDist;
+    const riskBudget = capital * adjustedRiskPerTrade;
+    const size = isCoinM
+      ? inverseRiskQuantityUsd(riskBudget, entry, openSl)
+      : (riskBudget / slDist);
     position = {
       side: signal,
       entry,
@@ -1875,6 +1915,10 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       tp: signal === "LONG" ? entry + tpDist : entry - tpDist,
       slDist,
       size,
+      sizeUnit: isCoinM ? "USD" : "base",
+      marginUnit: isCoinM ? "BTC" : "USDT",
+      marginModel,
+      marginReserved: isCoinM ? inverseMarginBtc(entry, size, cfg.leverage ?? 1) : (entry * size) / (cfg.leverage ?? 1),
       openIdx: i,
       component,
       tradeType: tradeLeg,
@@ -1930,6 +1974,13 @@ async function _runSinglePositionBacktest(opts, strategy, cfg, feeRate, slip, en
       diagnostics: diag,
       exchange: cfg._feeModel?.exchange,
       exchangeLabel: cfg._feeModel?.exchangeLabel,
+      marginModel,
+      marginUnit: isCoinM ? "BTC" : "USDT",
+      pnlCurrency: isCoinM ? "BTC" : "USDT",
+      quantityUnit: isCoinM ? "USD" : "base",
+      capitalInput,
+      capitalInputCurrency: isCoinM ? "USD" : (cfg._feeModel?.quoteCoin || "USDT"),
+      referencePrice,
       feeSchedule: cfg._feeModel ? {
         takerFeeRate: cfg._feeModel.takerFeeRate,
         makerFeeRate: cfg._feeModel.makerFeeRate,
@@ -2085,11 +2136,18 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
   }
   const finalTrades = workingTrades;
   const gateApplied = !!(opts.grokGate || opts.ragGate);
+  const multiMarginModel = opts.marginModel || cfg.marginModel || "coin_m";
+  const multiReferencePrice = Number(
+    Object.values(opts.entryCandles || {}).find((rows) => rows?.length)?.[0]?.close || 100_000,
+  );
+  const ledgerStartCapital = multiMarginModel === "coin_m"
+    ? startCapital / Math.max(1, multiReferencePrice)
+    : startCapital;
   const reconciledPerTypeStats = gateApplied
-    ? _refreshPerTypeStatsFromTrades(perTypeStats, finalTrades, startCapital)
+    ? _refreshPerTypeStatsFromTrades(perTypeStats, finalTrades, ledgerStartCapital)
     : perTypeStats;
 
-  const { equity, stats } = _computeTripleStats(finalTrades, startCapital);
+  const { equity, stats } = _computeTripleStats(finalTrades, ledgerStartCapital);
 
   return {
     ok: true,
@@ -2113,6 +2171,13 @@ async function runMultiTypeBacktest(opts = {}, typeOrder) {
       ragStats: ragResult?.stats ?? null,
       exchange: feeModel.exchange,
       exchangeLabel: feeModel.exchangeLabel,
+      marginModel: multiMarginModel,
+      marginUnit: multiMarginModel === "coin_m" ? "BTC" : "USDT",
+      pnlCurrency: multiMarginModel === "coin_m" ? "BTC" : "USDT",
+      quantityUnit: multiMarginModel === "coin_m" ? "USD" : "base",
+      capitalInput: startCapital,
+      capitalInputCurrency: multiMarginModel === "coin_m" ? "USD" : "USDT",
+      referencePrice: multiReferencePrice,
       feeSchedule: {
         takerFeeRate: feeModel.takerFeeRate,
         makerFeeRate: feeModel.makerFeeRate,

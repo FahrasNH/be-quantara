@@ -2,6 +2,7 @@
 
 const { buildSignals, completeWeeks, DAY, H4 } = require("./btcP1Signals");
 const { planP1, INTRADAY, M15 } = require("./btcP1");
+const { inversePnlBtc, inverseFeeBtc, inverseUnitRiskBtc } = require("../../execution-engine/coinMargin");
 
 const M5 = M15 / 3;
 const PROFILE = require("../../../config/trendSurgeProfile");
@@ -28,13 +29,21 @@ function dailyContext(daily) {
   return days;
 }
 
-function quantity(cash, peak, entry, stop, core, spot) {
+function quantity(cash, peak, entry, stop, core, spot, marginModel = "linear") {
   const distance = Math.abs(entry - stop) / entry;
   if (!(distance > 0) || cash <= 0) return 0;
   const base = core ? PROFILE.spotWeight : Math.min(PROFILE.maxNotional, PROFILE.risk / distance);
   const dd = 1 - cash / peak;
   const scale = dd <= 0.12 ? 1 : Math.max(0.15, (0.27 - dd) / 0.15);
   const budget = Math.max(0, (cash - 0.73 * peak) / cash) / (distance + 0.009);
+  if (marginModel === "coin_m") {
+    const unitRisk = inverseUnitRiskBtc(entry, stop);
+    if (!(unitRisk > 0)) return 0;
+    const riskQty = cash * PROFILE.risk * scale / unitRisk;
+    const exposureQty = Math.min(base * scale, budget) * cash * entry;
+    const qty = Math.floor(Math.min(riskQty, exposureQty) / 5) * 5;
+    return qty * entry >= 5 ? qty : 0;
+  }
   const step = spot ? 0.00001 : 0.001;
   const qty = Math.floor(Math.min(base * scale, budget) * cash / entry / step) * step;
   return qty * entry >= (spot ? 10 : 50) ? qty : 0;
@@ -44,8 +53,9 @@ function quantity(cash, peak, entry, stop, core, spot) {
 // sizing and settlement rules do not apply to this portfolio.
 function simulate({ days, bars, signals }, {
   from, until, capital = 1000, enableFees = true, enableSlippage = true,
-  resume = null, allowEntry = true,
+  resume = null, allowEntry = true, marginModel = "linear",
 }) {
+  const coinM = marginModel === "coin_m";
   if (!Number.isFinite(capital) || capital <= 0 || !Number.isSafeInteger(from) ||
       !Number.isSafeInteger(until) || until <= from || from % M5 || until % M5) {
     throw new RangeError("Trend Surge membutuhkan modal positif dan rentang UTC 5 menit yang valid.");
@@ -74,11 +84,13 @@ function simulate({ days, bars, signals }, {
 
   function fill(order) {
     const spot = order.sign > 0;
-    const q = quantity(cash, peak, order.entry, order.stop, order.core, spot);
+    const q = quantity(cash, peak, order.entry, order.stop, order.core, spot, marginModel);
     if (!q) return;
     const fee = enableFees ? (spot ? PROFILE.spotFee : PROFILE.perpFee) : 0;
     pos = { ...order, q, entryTime: at, peakOnEntry: peak, fee, phase: info.phase,
-      instrument: spot ? "spot" : "linear_perpetual", notional: q * order.entry / cash,
+      instrument: coinM ? "coin_m_perpetual" : (spot ? "spot" : "linear_perpetual"),
+      sizeUnit: coinM ? "USD" : "base", marginUnit: coinM ? "BTC" : "USDT", marginModel,
+      pnlCurrency: coinM ? "BTC" : "USDT", notional: coinM ? q / order.entry / cash : q * order.entry / cash,
       rate: spot || !enableFees ? 0 : PROFILE.funding8h };
     pending = null;
     traded++;
@@ -87,9 +99,15 @@ function simulate({ days, bars, signals }, {
   function close(quote, why, closedAt) {
     const { entry, sign, entryTime, q, fee, rate } = pos;
     const exit = quote * (1 - sign * exitSlip);
-    const gross = q * sign * (exit - entry);
-    const fees = q * fee * (entry + exit);
-    const fund = q * entry * rate * (closedAt - entryTime) / 28_800_000;
+    const gross = coinM
+      ? inversePnlBtc(sign > 0 ? "LONG" : "SHORT", entry, exit, q)
+      : q * sign * (exit - entry);
+    const fees = coinM
+      ? inverseFeeBtc(entry, q, fee) + inverseFeeBtc(exit, q, fee)
+      : q * fee * (entry + exit);
+    const fund = coinM
+      ? q * rate * (closedAt - entryTime) / 28_800_000 / entry
+      : q * entry * rate * (closedAt - entryTime) / 28_800_000;
     const pnl = gross - fees - fund;
     if (pnl < 0) {
       losses++;
@@ -156,8 +174,12 @@ function simulate({ days, bars, signals }, {
       const canExit = target != null && (!limit || Math.floor(t / M15) > Math.floor(entryTime / M15));
       const win = canExit && (sign > 0 ? bar.high >= target : bar.low <= target);
       const quote = entryTime < t && sign * (bar.open - stop) < 0 ? bar.open : stop;
-      const cost = q * entry * (fee + rate * (t + M5 - entryTime) / 28_800_000);
-      const value = p => cash + q * sign * (p - entry) - cost;
+      const cost = coinM
+        ? inverseFeeBtc(entry, q, fee) + q * rate * (t + M5 - entryTime) / 28_800_000 / entry
+        : q * entry * (fee + rate * (t + M5 - entryTime) / 28_800_000);
+      const value = p => cash + (coinM
+        ? inversePnlBtc(sign > 0 ? "LONG" : "SHORT", entry, p, q)
+        : q * sign * (p - entry)) - cost;
       // Conservative intrabar bound: best price before worst, SL before TP.
       const best = sign > 0 ? bar.high : bar.low;
       const high = value(canExit && sign * (best - target) > 0 ? target : best);

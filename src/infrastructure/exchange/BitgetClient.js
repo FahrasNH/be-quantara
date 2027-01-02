@@ -10,7 +10,11 @@ const https = require("https");
 
 const BITGET_BASE = "https://api.bitget.com";
 const { withExchangeGate } = require("./exchangeRateGate");
-const { BITGET_BTC_COLLATERAL_POLICY } = require("../../config/marginPolicy");
+const {
+  BITGET_COIN_M_POLICY,
+  BITGET_BTC_COLLATERAL_POLICY,
+  isCoinMPolicy,
+} = require("../../config/marginPolicy");
 const RETRYABLE_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|socket disconnected|TLS|timeout|network|aborted/i;
 // Rate-limit signals — Bitget's vocabulary (HTTP 429 / code 30007 "request over limit"
 // / "too many requests" / "too frequent"). Same class of bug as the OKX 50011 candle
@@ -25,6 +29,8 @@ const httpsAgent = new https.Agent({ family: 4, keepAlive: true });
 // correct the Bitget setting and retry immediately.
 const BTC_COLLATERAL_CACHE_TTL_MS = 5 * 60 * 1000;
 const btcCollateralCache = new Map();
+const COIN_M_READY_CACHE_TTL_MS = 60 * 1000;
+const coinMReadyCache = new Map();
 
 async function bitgetGet(path, params, { retries = 3, timeout = 25_000 } = {}) {
   let lastErr;
@@ -82,10 +88,50 @@ class BitgetCCXTClient {
       sandbox: false,
       options: {
         defaultType: "swap",
-        defaultSettle: "USDT",
+        defaultSettle: "BTC",
+        // Bitget's current BTC Coin-M business line is UTA.  These defaults
+        // ensure CCXT uses /api/v3 for authenticated balance/order/position
+        // calls; every call still passes the category explicitly below.
+        fetchMarkets: { uta: true },
+        fetchBalance: { uta: true },
+        fetchPositions: { uta: true },
+        createOrder: { uta: true },
+        setLeverage: { uta: true },
       },
     });
+    this.marginPolicy = BITGET_COIN_M_POLICY;
     this.symbol = null;
+  }
+
+  _isCoinM() {
+    return isCoinMPolicy(this.marginPolicy);
+  }
+
+  _rawMarketSymbol(symbol) {
+    if (this._isCoinM()) {
+      if (!symbol) return this.marginPolicy.exchangeSymbol;
+      const value = String(symbol).toUpperCase();
+      if (value === this.marginPolicy.exchangeSymbol) return value;
+      const base = value.includes("/") ? value.split("/")[0] : value.replace(/USDT$|USD_CM$/, "");
+      return `${base || "BTC"}USD_CM`;
+    }
+    return toRawSymbol(symbol);
+  }
+
+  _marketSymbol(symbol) {
+    if (this._isCoinM()) return this.marginPolicy.ccxtSymbol;
+    let marketSymbol = symbol;
+    if (!marketSymbol.includes("/")) {
+      const base = marketSymbol.slice(0, -4);
+      marketSymbol = `${base}/USDT:USDT`;
+    }
+    return marketSymbol;
+  }
+
+  _coinMOrderParams(extra = {}) {
+    return this._isCoinM()
+      ? { uta: true, category: "COIN-FUTURES", marginCoin: "BTC", ...extra }
+      : extra;
   }
 
   /**
@@ -105,8 +151,8 @@ class BitgetCCXTClient {
   /** Public market data via Bitget Mix API — hindari CCXT loadMarkets (spot/coins). */
   async _fetchMixCandles(symbol, timeframe = "4h", limit = 200, since = undefined) {
     const params = {
-      symbol: toRawSymbol(symbol),
-      productType: "USDT-FUTURES",
+      symbol: this._rawMarketSymbol(symbol),
+      productType: this.marginPolicy.productType,
       granularity: TF_MAP[String(timeframe).toLowerCase()] || timeframe,
       limit: Math.min(limit, 500),
     };
@@ -131,8 +177,8 @@ class BitgetCCXTClient {
 
   async _fetchMixTicker(symbol) {
     const data = await bitgetGet("/api/v2/mix/market/ticker", {
-      symbol: toRawSymbol(symbol),
-      productType: "USDT-FUTURES",
+      symbol: this._rawMarketSymbol(symbol),
+      productType: this.marginPolicy.productType,
     });
 
     if (data?.code !== "00000" || !Array.isArray(data.data) || !data.data[0]) {
@@ -141,7 +187,7 @@ class BitgetCCXTClient {
 
     const t = data.data[0];
     return {
-      symbol: toRawSymbol(symbol),
+      symbol: this._rawMarketSymbol(symbol),
       last: parseFloat(t.lastPr || t.close || 0),
       bestBid: parseFloat(t.bidPr || 0),
       bestAsk: parseFloat(t.askPr || 0),
@@ -171,11 +217,7 @@ class BitgetCCXTClient {
         throw new Error(`getCandles error: ${directErr.message}`);
       }
       try {
-        let marketSymbol = symbol;
-        if (!marketSymbol.includes("/")) {
-          const base = marketSymbol.slice(0, -4);
-          marketSymbol = `${base}/USDT:USDT`;
-        }
+        const marketSymbol = this._marketSymbol(symbol);
         const candles = await withExchangeGate("bitget", () =>
           this.exchange.fetchOHLCV(
             marketSymbol,
@@ -211,11 +253,7 @@ class BitgetCCXTClient {
         throw new Error(`getTicker error: ${directErr.message}`);
       }
       try {
-        let marketSymbol = symbol;
-        if (!marketSymbol.includes("/")) {
-          const base = marketSymbol.slice(0, -4);
-          marketSymbol = `${base}/USDT:USDT`;
-        }
+        const marketSymbol = this._marketSymbol(symbol);
         const ticker = await this.exchange.fetchTicker(marketSymbol);
         return {
           symbol,
@@ -284,6 +322,74 @@ class BitgetCCXTClient {
     error.statusCode = 503;
     if (cause) error.cause = cause;
     return error;
+  }
+
+  _coinMReadyError(message, cause = null) {
+    const error = new Error(`Bitget BTC Coin-M belum siap: ${message}`);
+    error.code = "COIN_M_NOT_READY";
+    error.statusCode = 503;
+    if (cause) error.cause = cause;
+    return error;
+  }
+
+  /**
+   * Verify the actual Bitget UTA Coin-M contract used by all live tiers.
+   * Unlike the legacy ensureBtcCollateral() check, this does not mutate an
+   * account collateral list and does not permit a USDT-M fallback.
+   */
+  async ensureCoinMReady() {
+    const cacheKey = this.exchange.apiKey || "anonymous";
+    const cached = coinMReadyCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < COIN_M_READY_CACHE_TTL_MS) return cached.policy;
+
+    try {
+      const settings = await this.getAccountSettings();
+      const mode = String(
+        settings.accountMode ?? settings.accountType ?? settings.mode ?? settings.assetMode ?? ""
+      ).toLowerCase();
+      if (mode.includes("classic") || mode.includes("contract")) {
+        throw this._coinMReadyError("ubah akun Bitget ke UTA terlebih dahulu");
+      }
+
+      // Public instrument read is deliberately independent from authenticated
+      // CCXT market loading. It verifies the symbol/category actually exists and
+      // prevents an accidental request to legacy BTCUSD (which was delisted).
+      const instrumentResponse = await bitgetGet("/api/v3/market/instruments", {
+        category: "COIN-FUTURES",
+        symbol: BITGET_COIN_M_POLICY.exchangeSymbol,
+      });
+      const instrument = Array.isArray(instrumentResponse?.data)
+        ? instrumentResponse.data[0]
+        : instrumentResponse?.data;
+      if (instrumentResponse?.code !== "00000" || !instrument ||
+          String(instrument.status || "online").toLowerCase() !== "online") {
+        throw this._coinMReadyError(`${BITGET_COIN_M_POLICY.exchangeSymbol} tidak online pada COIN-FUTURES`);
+      }
+
+      const policy = {
+        ...BITGET_COIN_M_POLICY,
+        accountMode: mode || "uta",
+        instrumentStatus: instrument.status || "online",
+        minOrderQty: this._numberOrNull(instrument.minOrderQty),
+        quantityMultiplier: this._numberOrNull(instrument.quantityMultiplier),
+        pricePrecision: this._numberOrNull(instrument.pricePrecision),
+      };
+      coinMReadyCache.set(cacheKey, { ts: Date.now(), policy });
+      return policy;
+    } catch (err) {
+      if (err?.code === "COIN_M_NOT_READY") throw err;
+      throw this._coinMReadyError(
+        "gagal memverifikasi UTA Coin-M BTC; periksa izin API Account/Trade dan status kontrak",
+        err,
+      );
+    }
+  }
+
+  // Generic hook used by balance cache and coordinators.  Keeping this method
+  // separate from the old compatibility method avoids routing a new bot through
+  // the old USDT-M collateral mutator.
+  async ensureMarginReady() {
+    return this.ensureCoinMReady();
   }
 
   /**
@@ -376,8 +482,64 @@ class BitgetCCXTClient {
     return Number.isFinite(number) ? number : null;
   }
 
-  async getBalance(marginCoin = "USDT") {
+  async getBalance(marginCoin = "BTC") {
     try {
+      if (this._isCoinM() && String(marginCoin).toUpperCase() === "BTC") {
+        // UTA assets are returned per coin.  For Coin-M BTC, the BTC asset is
+        // the settlement wallet and therefore the only balance that may be used
+        // for sizing/reservation.  Do not use the old USDT-M crossedMaxAvailable
+        // field here: that would make the app display/size in the wrong unit.
+        const balance = await this.exchange.fetchBalance({
+          uta: true,
+          category: "COIN-FUTURES",
+        });
+        const info = balance?.info;
+        // CCXT/Bitget has returned the UTA asset rows as either `info[]`,
+        // `info.assets[]`, or `info.data[]` across versions.  Prefer the
+        // explicit BTC row but keep all three shapes so a library upgrade
+        // cannot silently turn a funded account into a zero-balance read.
+        const assets = Array.isArray(info)
+          ? info
+          : (info?.assets || info?.data || []);
+        const rawAsset = assets.find((a) => String(a?.coin || "").toUpperCase() === "BTC") || {};
+        const coin = balance?.BTC || {};
+        const available = this._numberOrNull(rawAsset.available)
+          ?? this._numberOrNull(rawAsset.free)
+          ?? this._numberOrNull(coin.free)
+          ?? 0;
+        const equity = this._numberOrNull(rawAsset.equity)
+          ?? this._numberOrNull(rawAsset.balance)
+          ?? this._numberOrNull(coin.total)
+          ?? available;
+        const locked = this._numberOrNull(rawAsset.locked)
+          ?? this._numberOrNull(coin.used)
+          ?? Math.max(0, equity - available);
+        const unrealizedPL = this._numberOrNull(rawAsset.unrealizedPL)
+          ?? this._numberOrNull(coin.unrealizedPnl)
+          ?? 0;
+        const equityUsd = this._numberOrNull(rawAsset.usdValue);
+        return {
+          available,
+          equity: equity > 0 ? equity : available + locked + unrealizedPL,
+          unrealizedPL,
+          marginCoin: "BTC",
+          collateralCoin: "BTC",
+          collateralType: "coin_m",
+          marginModel: "coin_m",
+          marginUnit: "BTC",
+          pnlCurrency: "BTC",
+          quantityUnit: "USD",
+          exchangeSymbol: BITGET_COIN_M_POLICY.exchangeSymbol,
+          adjustedEquity: equity > 0 ? equity : available + locked + unrealizedPL,
+          btcEquity: equity > 0 ? equity : available,
+          equityUsd,
+          availableUsd: this._numberOrNull(rawAsset.usdValue) ?? null,
+        };
+      }
+
+      // Compatibility path for explicit legacy reads from old tests/tools.
+      // The application never calls this path for Bitget after the Coin-M
+      // migration because its policy marginCoin is BTC.
       // type:"swap" → futures USDT-M wallet (umcbl), bukan spot
       const balance = await this.exchange.fetchBalance({ type: "swap" });
 
@@ -483,13 +645,9 @@ class BitgetCCXTClient {
 
   async getPositions(symbol, productType = "umcbl") {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
-
-      const positions = await this.exchange.fetchPositions([marketSymbol]);
+      const marketSymbol = this._marketSymbol(symbol);
+      const params = this._coinMOrderParams({ productType: this.marginPolicy.productType });
+      const positions = await this.exchange.fetchPositions([marketSymbol], params);
 
       if (!Array.isArray(positions) || positions.length === 0) {
         return [];
@@ -497,11 +655,14 @@ class BitgetCCXTClient {
 
       // FIX: filter by contracts (bukan percentage yang bisa null/0)
       return positions
-        .filter(p => p.contracts && Math.abs(parseFloat(p.contracts)) > 0)
+        .filter(p => {
+          const quantity = p.contracts ?? p.contractSize ?? p.info?.total ?? p.info?.available;
+          return quantity && Math.abs(parseFloat(quantity)) > 0;
+        })
         .map(p => ({
-          symbol:           p.symbol,
+          symbol:           p.symbol || this.marginPolicy.logicalSymbol,
           side:             p.side === "long" ? "LONG" : "SHORT",
-          size:             Math.abs(parseFloat(p.contracts) || 0),
+          size:             Math.abs(parseFloat(p.contracts ?? p.contractSize ?? p.info?.total) || 0),
           // FIX: entryPrice bukan markPrice
           entryPrice:       parseFloat(p.entryPrice || p.info?.averageOpenPrice || p.info?.openPriceAvg || 0),
           markPrice:        parseFloat(p.markPrice || 0),
@@ -509,6 +670,10 @@ class BitgetCCXTClient {
           leverage:         parseFloat(p.leverage || 1),
           liquidationPrice: parseFloat(p.liquidationPrice || 0),
           percentage:       parseFloat(p.percentage || 0),
+          marginCoin:       "BTC",
+          marginModel:      this._isCoinM() ? "coin_m" : "linear",
+          pnlCurrency:      this._isCoinM() ? "BTC" : "USDT",
+          quantityUnit:     this._isCoinM() ? "USD" : "base",
         }));
     } catch (err) {
       throw new Error(`getPositions error: ${err.message}`);
@@ -517,12 +682,13 @@ class BitgetCCXTClient {
 
   async getOrderHistory(symbol, limit = 20) {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
-      const orders = await this.exchange.fetchClosedOrders(marketSymbol, undefined, limit);
+      const marketSymbol = this._marketSymbol(symbol);
+      const orders = await this.exchange.fetchClosedOrders(
+        marketSymbol,
+        undefined,
+        limit,
+        this._coinMOrderParams({ category: this.marginPolicy.productType }),
+      );
       return Array.isArray(orders) ? orders : [];
     } catch (err) {
       throw new Error(`getOrderHistory error: ${err.message}`);
@@ -541,16 +707,17 @@ class BitgetCCXTClient {
    */
   async getRecentFillPrice(symbol, side, openedAt = 0) {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = this._marketSymbol(symbol);
 
       // fetchMyTrades mengembalikan actual fills (bukan order), lebih akurat
       let fills = [];
       try {
-        fills = await this.exchange.fetchMyTrades(marketSymbol, openedAt || undefined, 10);
+        fills = await this.exchange.fetchMyTrades(
+          marketSymbol,
+          openedAt || undefined,
+          10,
+          this._coinMOrderParams({ category: this.marginPolicy.productType }),
+        );
       } catch {
         // Beberapa exchange config tidak support fetchMyTrades — fallback ke closed orders
         const orders = await this.exchange.fetchClosedOrders(marketSymbol, openedAt || undefined, 10);
@@ -595,15 +762,16 @@ class BitgetCCXTClient {
    */
   async getRecentFillFee(symbol, openedAt = 0) {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = this._marketSymbol(symbol);
 
       let fills = [];
       try {
-        fills = await this.exchange.fetchMyTrades(marketSymbol, openedAt || undefined, 50);
+        fills = await this.exchange.fetchMyTrades(
+          marketSymbol,
+          openedAt || undefined,
+          50,
+          this._coinMOrderParams({ category: this.marginPolicy.productType }),
+        );
       } catch {
         return null; // exchange tidak support → caller fallback ke estimasi
       }
@@ -635,14 +803,15 @@ class BitgetCCXTClient {
 
   async setLeverage(symbol, leverage, marginCoin = "USDT") {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
-      return await this.exchange.setLeverage(leverage, marketSymbol, {
-        marginCoin: marginCoin,
-      });
+      const marketSymbol = this._marketSymbol(symbol);
+      return await this.exchange.setLeverage(
+        leverage,
+        marketSymbol,
+        this._coinMOrderParams({
+          marginCoin: this._isCoinM() ? "BTC" : marginCoin,
+          productType: this.marginPolicy.productType,
+        }),
+      );
     } catch (err) {
       throw new Error(`setLeverage error: ${err.message}`);
     }
@@ -652,12 +821,16 @@ class BitgetCCXTClient {
     // Benar-benar set margin mode di exchange (#10) — sebelumnya no-op yang
     // mengembalikan success palsu, sehingga akun isolated bisa likuidasi beda
     // dari asumsi. CCXT memakai "cross"/"isolated".
-    let marketSymbol = symbol;
-    if (!marketSymbol.includes("/")) {
-      const base = marketSymbol.slice(0, -4);
-      marketSymbol = `${base}/USDT:USDT`;
-    }
+    const marketSymbol = this._marketSymbol(symbol);
     const ccxtMode = mode === "crossed" ? "cross" : mode; // normalisasi istilah
+
+    // UTA Coin-M uses the account's Coin-M margin mode; the legacy Mix
+    // set-margin-mode endpoint is a USDT-M endpoint and must never be called
+    // with BTCUSD_CM.  The readiness check has already failed closed on account
+    // mode, so this is an idempotent success for the UTA path.
+    if (this._isCoinM()) {
+      return { success: true, mode: "cross", marginCoin: "BTC", marginModel: "coin_m", note: "UTA Coin-M account mode" };
+    }
 
     try {
       await this.exchange.setMarginMode(ccxtMode, marketSymbol, { marginCoin });
@@ -681,16 +854,28 @@ class BitgetCCXTClient {
   async openPosition(symbol, side, size, marginCoin = "USDT", slPrice = undefined, tpPrice = undefined) {
     try {
       // side: "open_long" -> buy, "open_short" -> sell
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = this._marketSymbol(symbol);
 
       const isBuy     = side.includes("long");
       const direction = isBuy ? "buy" : "sell";
 
-      const extraParams = { tradeSide: "open" };
+      const extraParams = this._coinMOrderParams({ tradeSide: "open" });
+
+      // Bitget UTA Coin-M does not support preset TP/SL on the new business
+      // line.  BotEngine's local monitor remains the protective source of
+      // truth, and `setTPSL` explicitly reports unsupported instead of sending
+      // a USDT-M plan order to the wrong product.
+      if (this._isCoinM()) {
+        const order = await this.exchange.createOrder(
+          marketSymbol,
+          "market",
+          direction,
+          size,
+          undefined,
+          this._coinMOrderParams({}),
+        );
+        return { orderId: order.id, presetSLTP: false, coinM: true, ...order };
+      }
 
       // Embed SL/TP atomik dalam order entry (CCXT v4.5 Bitget V2 support)
       // presetStopLossPrice & presetStopSurplusPrice dikirim bersamaan order masuk.
@@ -738,11 +923,7 @@ class BitgetCCXTClient {
       fallbackTaker  = true,
     } = opts;
 
-    let marketSymbol = symbol;
-    if (!marketSymbol.includes("/")) {
-      const base = marketSymbol.slice(0, -4);
-      marketSymbol = `${base}/USDT:USDT`;
-    }
+    const marketSymbol = this._marketSymbol(symbol);
     const isBuy     = side.includes("long");
     const direction = isBuy ? "buy" : "sell";
     const sleep     = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -764,7 +945,7 @@ class BitgetCCXTClient {
       try {
         order = await this.exchange.createOrder(
           marketSymbol, "limit", direction, remaining, limitPrice,
-          { tradeSide: "open", postOnly: true }
+          this._coinMOrderParams({ tradeSide: "open", postOnly: true })
         );
       } catch (err) {
         // Post-only yang akan langsung match ditolak exchange → requote lebih pasif.
@@ -825,11 +1006,7 @@ class BitgetCCXTClient {
 
   async closePosition(symbol, side, size, marginCoin = "USDT") {
     try {
-      let marketSymbol = symbol;
-      if (!marketSymbol.includes("/")) {
-        const base = marketSymbol.slice(0, -4);
-        marketSymbol = `${base}/USDT:USDT`;
-      }
+      const marketSymbol = this._marketSymbol(symbol);
 
       // close_long → sell, close_short → buy
       const direction = side.includes("long") ? "sell" : "buy";
@@ -840,7 +1017,7 @@ class BitgetCCXTClient {
         direction,
         size,
         undefined,
-        { tradeSide: "close", reduceOnly: true }
+        this._coinMOrderParams({ tradeSide: "close", reduceOnly: true })
       );
 
       return { orderId: order.id, ...order };
@@ -850,6 +1027,15 @@ class BitgetCCXTClient {
   }
 
   async setTPSL(symbol, planType, triggerPrice, holdSide, size, marginCoin = "USDT") {
+    if (this._isCoinM()) {
+      return {
+        success: false,
+        unsupported: true,
+        coinM: true,
+        code: "COIN_M_PRESET_TPSL_UNSUPPORTED",
+        message: "Bitget UTA Coin-M tidak mendukung preset TP/SL; BotEngine memakai monitor lokal.",
+      };
+    }
     // planType: "profit_plan" | "loss_plan"
     // holdSide: "long" | "short"
     const isTP      = planType === "profit_plan";
@@ -943,14 +1129,10 @@ class BitgetCCXTClient {
   }
 
   async cancelAllPlanOrders(symbol, planType = "profit_loss", marginCoin = "USDT") {
-    let marketSymbol = symbol;
-    if (!marketSymbol.includes("/")) {
-      const base = marketSymbol.slice(0, -4);
-      marketSymbol = `${base}/USDT:USDT`;
-    }
+    const marketSymbol = this._marketSymbol(symbol);
 
     try {
-      return await this.exchange.cancelAllOrders(marketSymbol);
+      return await this.exchange.cancelAllOrders(marketSymbol, this._coinMOrderParams({ category: this.marginPolicy.productType }));
     } catch (err) {
       // 22001 = no order to cancel — bukan error kritis, return sukses
       if (err.message && err.message.includes("22001")) return { success: true, skipped: true };

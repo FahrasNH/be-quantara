@@ -32,6 +32,9 @@ function positionOf(order, key) {
     strategyKey: key, side: long ? "LONG" : "SHORT", openTime: order.entryTime,
     entry, size, sl: order.stop, tp: order.target ?? null, atr: order.atr ?? null,
     leg: order.leg ?? "Swing", instrument: long ? "spot" : "linear_perpetual",
+    sizeUnit: order.sizeUnit || (order.marginModel === "coin_m" ? "USD" : "base"),
+    marginUnit: order.marginUnit || (order.marginModel === "coin_m" ? "BTC" : "USDT"),
+    marginModel: order.marginModel || "linear",
   };
 }
 
@@ -70,7 +73,15 @@ class PaperPortfolio {
         && priorProfileId !== LEGACY_MEAN_DRIFT_PROFILE) {
       throw new Error("Posisi portofolio dry-run berasal dari profil yang tidak dikenal. Selesaikan posisi sebelum mengganti profil.");
     }
-    state.startCapital = state.capital = config.capital;
+    // The form remains USD-friendly, but Coin-M simulators keep their ledger in
+    // BTC. A live ticker is not guaranteed in dry-run, so use the same explicit
+    // reference-price fallback as BotEngine; the first real candle still drives
+    // all subsequent PnL calculations.
+    const ledgerCapital = config.marginModel === "coin_m"
+      ? Number(config.capital) / Number(config.referencePrice || 100_000)
+      : config.capital;
+    this.ledgerCapital = ledgerCapital;
+    state.startCapital = state.capital = ledgerCapital;
     state.pendingOrder = null;
     if (prior && !prior.reset) this.restore(prior);
     this.nextBar = prior?.position || prior?.book?.pending ? prior.cursor : this.firstBar;
@@ -79,6 +90,14 @@ class PaperPortfolio {
 
   restore(snapshot) {
     const { state, config } = this.engine;
+    const expectedMarginModel = config.marginModel || "linear";
+    const snapshotMarginModel = snapshot.marginModel || "linear";
+    if (snapshotMarginModel !== expectedMarginModel) {
+      if (snapshot.position || snapshot.book?.pending) {
+        throw new Error("Posisi dry-run berasal dari margin model berbeda. Selesaikan posisi sebelum mengganti ke Coin-M.");
+      }
+      return;
+    }
     if (snapshot.exchange !== config.exchange || snapshot.capital !== config.capital) {
       if (snapshot.position || snapshot.book?.pending) {
         throw new Error("Selesaikan posisi atau order dry-run sebelum mengganti exchange atau modal.");
@@ -99,7 +118,9 @@ class PaperPortfolio {
     if (config.dryRun !== true || !state.running || !sessionId) throw new Error("Sesi dry-run tidak aktif.");
 
     const prior = await this.store.load(config);
-    const sameBook = prior && !prior.reset && prior.exchange === config.exchange && prior.capital === config.capital;
+    const sameBook = prior && !prior.reset && prior.exchange === config.exchange
+      && prior.capital === config.capital
+      && (!prior.marginModel || prior.marginModel === (config.marginModel || "linear"));
     const book = sameBook ? prior.book : null;
     const priorProfileId = prior?.profileId
       || (prior?.book?.signalState?.fourHourGroup ? LEGACY_MEAN_DRIFT_PROFILE : this.profileId);
@@ -107,10 +128,9 @@ class PaperPortfolio {
       && priorProfileId !== this.profileId);
     const strategy = legacyPosition ? legacyMeanDrift : this.strategy;
     const resume = legacyPosition ? book : (priorProfileId !== this.profileId ? null : book);
-    const runCapital = config.strategyKey === "MEAN_REVERSION" && prior && !prior.position
-      && priorProfileId !== this.profileId && Number.isFinite(Number(prior.balance))
+    const runCapital = prior && Number.isFinite(Number(prior.balance))
       ? Number(prior.balance)
-      : config.capital;
+      : this.ledgerCapital;
     const from = Math.max(this.nextBar, prior?.cursor ?? 0);
     if (through <= from) return;
 
@@ -122,7 +142,9 @@ class PaperPortfolio {
     const inputs = await this.load(config, from, until, book, signal);
     if (signal.aborted) return;
     const run = allowEntry => strategy.runPortfolio(inputs, {
-      from, until, capital: runCapital, paper: true, resume, allowEntry: legacyPosition ? false : allowEntry,
+      from, until, capital: runCapital, paper: true, resume,
+      allowEntry: legacyPosition ? false : allowEntry,
+      marginModel: config.marginModel || "linear",
     });
     let result = run(!recovering && !config.legacyMonitorOnly);
     const newOrder = result.trades.find(t => t.entryTime >= from)
@@ -146,6 +168,9 @@ class PaperPortfolio {
         cursor: until, book: result.checkpoint, position, price: bars.at(-1).close,
         balance: result.balance, exchange: config.exchange, capital: config.capital,
         profileId: legacyPosition ? LEGACY_MEAN_DRIFT_PROFILE : this.profileId,
+        marginModel: config.marginModel || "linear",
+        marginUnit: config.marginUnit || "USDT",
+        quantityUnit: config.quantityUnit || "base",
       };
       const trades = result.trades.map(t => closedTrade(t, config.strategyKey));
       const saved = await this.store.save(config, sessionId, prior, snapshot, trades);

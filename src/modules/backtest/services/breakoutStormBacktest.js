@@ -116,7 +116,8 @@ async function readFundingHistory(exchange, start, end, perpCandles, job) {
   return events;
 }
 
-function buildReport(result, { from, until, exchange, dataInfo, enableFees, enableSlippage }) {
+function buildReport(result, { from, until, exchange, dataInfo, enableFees, enableSlippage,
+  marginModel = "linear", capitalInput = null, referencePrice = null }) {
   const trades = result.trades.map(item => ({
     date: iso(item.entryTime),
     openTime: iso(item.entryTime),
@@ -127,7 +128,7 @@ function buildReport(result, { from, until, exchange, dataInfo, enableFees, enab
     winningComponent: KEY,
     profileId: PROFILE.profileId,
     tradeType: "Swing",
-    component: item.instrument === "spot" ? "Spot breakout" : "Bear breakdown short",
+    component: item.side > 0 ? (marginModel === "coin_m" ? "Coin-M long breakout" : "Spot breakout") : "Bear breakdown short",
     instrument: item.instrument,
     side: item.side > 0 ? "LONG" : "SHORT",
     entry: item.entry,
@@ -135,6 +136,10 @@ function buildReport(result, { from, until, exchange, dataInfo, enableFees, enab
     exit: item.exit,
     sl: item.stop,
     size: item.qty,
+    sizeUnit: item.sizeUnit || (marginModel === "coin_m" ? "USD" : "base"),
+    marginUnit: item.marginUnit || (marginModel === "coin_m" ? "BTC" : "USDT"),
+    marginModel: item.marginModel || marginModel,
+    pnlCurrency: item.pnlCurrency || (marginModel === "coin_m" ? "BTC" : "USDT"),
     grossPnl: item.gross,
     fee: item.fee,
     funding: item.funding,
@@ -169,11 +174,18 @@ function buildReport(result, { from, until, exchange, dataInfo, enableFees, enab
     executionBars: dataInfo["1h"].bars,
     htfBars: dataInfo["1d"].warmup,
     exchange,
-    exchangeLabel: `${exchange} spot + Binance perpetual BTCUSDT`,
+    exchangeLabel: `${exchange} BTC price history · Bitget BTCUSD_CM Coin-M accounting`,
     dataInfo,
     trades,
     equity,
     stats: result.stats,
+    marginModel,
+    marginUnit: marginModel === "coin_m" ? "BTC" : "USDT",
+    pnlCurrency: marginModel === "coin_m" ? "BTC" : "USDT",
+    quantityUnit: marginModel === "coin_m" ? "USD" : "base",
+    capitalInput,
+    capitalInputCurrency: marginModel === "coin_m" ? "USD" : "USDT",
+    referencePrice,
     fundingEventsApplied: result.fundingEventsApplied,
     openPosition: result.openPosition,
     feeSchedule: {
@@ -218,8 +230,11 @@ async function runBreakoutStormJob(job, userId, opts = {}, injectedSource) {
   assertNotCancelled(job);
 
   job.progress({ phase: "compute", pct: 92, message: "Breakout Storm · R3-A · Daily signals + adaptive ATR" });
+  const referencePrice = spotHours.find(row => row.timestamp >= from)?.open || 100_000;
+  const marginModel = opts.marginModel || "coin_m";
+  const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
   const result = simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, {
-    from, until, capital, enableFees, enableSlippage,
+    from, until, capital: ledgerCapital, enableFees, enableSlippage, marginModel,
   });
   const { dailySyntheticBars, spotHourlySyntheticBars, perpetualHourlySyntheticBars } = result.dataQuality;
   const spotBars = spotHours.filter(item => !item.filled).length;
@@ -240,9 +255,19 @@ async function runBreakoutStormJob(job, userId, opts = {}, injectedSource) {
       perpetualSyntheticBars: perpetualHourlySyntheticBars,
       fundingEvents: funding.length,
       perpetualExchange: contract.exchange,
+      marginModel,
+      marginUnit: marginModel === "coin_m" ? "BTC" : "USDT",
+      pnlCurrency: marginModel === "coin_m" ? "BTC" : "USDT",
+      quantityUnit: marginModel === "coin_m" ? "USD" : "base",
+      capitalInput: capital,
+      capitalInputCurrency: marginModel === "coin_m" ? "USD" : "USDT",
+      referencePrice,
     },
   };
-  const report = buildReport(result, { from, until, exchange, dataInfo, enableFees, enableSlippage });
+  const report = buildReport(result, {
+    from, until, exchange, dataInfo, enableFees, enableSlippage,
+    marginModel, capitalInput: capital, referencePrice,
+  });
   report.computeTimeMs = Date.now() - startTime;
   job.done(report);
   return report;

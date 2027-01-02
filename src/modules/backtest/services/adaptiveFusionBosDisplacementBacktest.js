@@ -70,6 +70,7 @@ async function runAdaptiveFusionBosDisplacementJob(job, userId, opts = {}, injec
   if (problem) throw new Error(problem);
   const { from, until } = dateRange(opts);
   const capital = Number(opts.capital ?? opts.parameters?.capital ?? 1000);
+  const marginModel = opts.marginModel || "coin_m";
   const enableFees = opts.enableFees !== false;
   const enableSlippage = !!opts.enableSlippage;
   const warmStart = Math.max(history.MIN_HISTORICAL_MS, Math.floor((from - 120 * DAY) / FOUR_HOURS) * FOUR_HOURS);
@@ -103,7 +104,12 @@ async function runAdaptiveFusionBosDisplacementJob(job, userId, opts = {}, injec
     : [];
   assertNotCancelled(job);
   job?.progress?.({ phase: "compute", pct: 92, message: "Adaptive Fusion · daily bias + 4h BOS/displacement" });
-  const result = simulate({ daily, fourHours, spotHours, perpHours, funding, from, until, capital, enableFees, enableSlippage, job });
+  const referencePrice = spotHours.find(row => row.timestamp >= from)?.open || 100_000;
+  const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
+  const result = simulate({
+    daily, fourHours, spotHours, perpHours, funding, from, until,
+    capital: ledgerCapital, enableFees, enableSlippage, job, marginModel,
+  });
   const report = {
     ok: true,
     engine: "adaptive-fusion-bos-displacement",
@@ -116,7 +122,7 @@ async function runAdaptiveFusionBosDisplacementJob(job, userId, opts = {}, injec
     entryBars: fourHours.filter(row => row.timestamp >= from && row.timestamp < until).length,
     executionBars: spotHours.length, htfBars: daily.filter(row => row.timestamp < from).length,
     exchange,
-    exchangeLabel: `${exchange} spot + Binance perpetual BTCUSDT`,
+    exchangeLabel: `${exchange} BTC price history · Bitget BTCUSD_CM Coin-M accounting`,
     dataInfo: {
       "1d": { bars: daily.filter(row => row.timestamp >= from && row.timestamp < until && !row.filled).length, warmup: daily.filter(row => row.timestamp < from && !row.filled).length, syntheticBars: daily.filter(row => row.filled).length },
       "4h": { bars: fourHours.filter(row => row.timestamp >= from && row.timestamp < until && !row.filled).length, warmup: fourHours.filter(row => row.timestamp < from && !row.filled).length, syntheticBars: fourHours.filter(row => row.filled).length },
@@ -125,6 +131,13 @@ async function runAdaptiveFusionBosDisplacementJob(job, userId, opts = {}, injec
     trades: result.trades,
     equity: result.equity,
     stats: result.stats,
+    marginModel,
+    marginUnit: marginModel === "coin_m" ? "BTC" : "USDT",
+    pnlCurrency: marginModel === "coin_m" ? "BTC" : "USDT",
+    quantityUnit: marginModel === "coin_m" ? "USD" : "base",
+    capitalInput: capital,
+    capitalInputCurrency: marginModel === "coin_m" ? "USD" : "USDT",
+    referencePrice,
     fixedProfile: true,
     feeSchedule: {
       spotFeeRate: enableFees ? PROFILE.spotFee : 0,

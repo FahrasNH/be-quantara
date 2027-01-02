@@ -3,7 +3,8 @@
 //
 // Responsibilities (Task A + C):
 //   • getPerpetualSymbols(userId) — resolve the user's connected exchange, then
-//     return its live USDT-M linear perpetual pairs, normalized to one shape.
+//     return its live BTC-only perpetual pair, normalized to the logical
+//     BTCUSDT symbol used by the product.
 //   • validateExchangeKey(exchangeType, creds) — dispatch onboarding validation
 //     (Binance: futures-only / no-withdrawal; Bitget: balance reachability).
 //
@@ -24,10 +25,11 @@ const prisma = require("../../../infrastructure/db/prismaClient");
 // Supported exchanges for symbol listing (public, keyless CCXT).
 const SUPPORTED = new Set(["bitget", "okx", "binance"]);
 
-// CCXT options that select USDT-M linear perpetuals per exchange.
+// CCXT options that select the product used by each exchange. Bitget uses the
+// UTA Coin-M BTC/USD contract; the UI/API still expose logical BTCUSDT.
 const CCXT_OPTIONS = {
   binance: { defaultType: "future" },
-  bitget: { defaultType: "swap", defaultSettle: "USDT" },
+  bitget: { defaultType: "swap", defaultSettle: "BTC", fetchMarkets: { uta: true } },
   okx: { defaultType: "swap" },
 };
 
@@ -52,16 +54,17 @@ function getPublicClient(exchangeType) {
 }
 
 /** Normalize a CCXT market list → [{symbol, baseAsset, quoteAsset, minQty}]. */
-function normalizeMarkets(markets) {
+function normalizeMarkets(markets, exchangeType = null) {
   const out = [];
   for (const m of Object.values(markets)) {
-    if (!m.swap || !m.linear) continue;       // linear perpetual only
-    if (m.quote !== "USDT") continue;         // USDT-M only (exclude inverse/USDC)
+    const isBitgetCoinM = String(exchangeType || "").toLowerCase() === "bitget"
+      && m.swap && !m.linear && m.base === "BTC" && ["USD", "BTC"].includes(m.quote);
+    if (!isBitgetCoinM && (!m.swap || !m.linear || m.quote !== "USDT")) continue;
     if (m.active === false) continue;
     out.push({
       symbol: `${m.base}USDT`,
       baseAsset: m.base,
-      quoteAsset: m.quote,
+      quoteAsset: isBitgetCoinM ? "USD" : m.quote,
       minQty: m.limits?.amount?.min ?? null,
     });
   }
@@ -123,7 +126,7 @@ async function getConnectedExchange(userId) {
 }
 
 /**
- * Return live USDT-M perpetual pairs for the user's connected exchange.
+ * Return the logical BTCUSDT pair for the user's connected exchange.
  * @param {string} userId
  * @returns {Promise<{exchange,symbols,cached,stale}>}
  * @throws {Error&{statusCode}} 400 if no exchange connected, 503 if down + no cache
@@ -153,7 +156,7 @@ async function getPerpetualSymbols(userId) {
   try {
     const client = getPublicClient(exchange);
     const markets = await client.loadMarkets(true); // reload to pick up new listings
-    const symbols = normalizeMarkets(markets);
+    const symbols = normalizeMarkets(markets, exchange);
     if (symbols.length === 0) throw new Error("Empty market list from exchange");
     symbolCache.set(exchange, { ts: Date.now(), symbols });
     return { exchange, symbols, cached: false, stale: false };
@@ -192,7 +195,7 @@ async function validateExchangeKey(exchangeType, { apiKey, apiSecret, apiPassphr
     const BitgetClient = require("../../../infrastructure/exchange/BitgetClient");
     try {
       const client = new BitgetClient(apiKey, apiSecret, apiPassphrase);
-      await client.getBalance("USDT");
+      await client.getBalance("BTC");
       return { ok: true, checked: true };
     } catch (err) {
       const e = new Error("API key Bitget tidak valid, periksa kembali.");
@@ -258,7 +261,9 @@ async function getCandlesForUser(userId, symbol, timeframe = "1d", limit = 500) 
 
   // BASEUSDT → CCXT unified linear-perp symbol (BTCUSDT → BTC/USDT:USDT).
   const sym = String(symbol || "").toUpperCase().trim();
-  const marketSymbol = sym.includes("/") ? sym : `${sym.replace(/USDT$/, "")}/USDT:USDT`;
+  const marketSymbol = exchange === "bitget" && sym.replace(/USDT$/, "") === "BTC"
+    ? "BTC/USD:BTC"
+    : (sym.includes("/") ? sym : `${sym.replace(/USDT$/, "")}/USDT:USDT`);
 
   const total    = Math.min(Math.max(parseInt(limit, 10) || 500, 50), 1000);
   const msPerBar = CANDLE_INTERVAL_MS[timeframe] || 86_400_000;

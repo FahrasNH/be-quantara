@@ -21,6 +21,7 @@ const {
 } = require("../config/dryRunNewsStrategy");
 const { mergeBotStartOverrides } = require("../modules/trading/services/botConfigMerge");
 const { createExchangeClient } = require("../infrastructure/exchange");
+const { getMarginPolicy } = require("../config/marginPolicy");
 const db     = require("../infrastructure/db/database");
 const backup = require("../infrastructure/backup/BackupScheduler");
 const telegramBot = require("../infrastructure/notifications/TelegramBotPoller");
@@ -359,8 +360,19 @@ async function getAdaptiveLeverage(dryRun, exchangeType, apiKey, apiSecret, pass
     // Live: fetch real equity dari exchange
     try {
       const client = createExchangeClient(exchangeType, { apiKey, apiSecret, passphrase });
-      const balance = await client.getBalance("USDT");
-      equity = balance?.equity || balance?.available || 0;
+      const policy = getMarginPolicy(exchangeType);
+      const balance = await client.getBalance(policy.settlementCoin || "USDT");
+      if (policy.marginModel === "coin_m") {
+        // Leverage tiers use USD thresholds, while Coin-M balance is settled in
+        // BTC. Prefer the exchange-provided USD valuation and only fall back to
+        // the configured reference price for partial balance payloads.
+        equity = Number(balance?.equityUsd) > 0
+          ? Number(balance.equityUsd)
+          : (Number(balance?.equity || balance?.available || 0)
+            * (Number(process.env.BITGET_COIN_M_REFERENCE_PRICE) || 100_000));
+      } else {
+        equity = balance?.equity || balance?.available || 0;
+      }
     } catch (err) {
       // Fallback jika exchange error: gunakan modal minimum (konservatif)
       equity = 100;

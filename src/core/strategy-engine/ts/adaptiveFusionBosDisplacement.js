@@ -1,5 +1,11 @@
 "use strict";
 
+const {
+  inversePnlBtc,
+  inverseFeeBtc,
+  inverseUnitRiskBtc,
+} = require("../../execution-engine/coinMargin");
+
 const KEY = "AF_BOS_DISPLACEMENT";
 const LABEL = "Adaptive Fusion · BOS + Displacement";
 const HOUR = 60 * 60 * 1000;
@@ -159,17 +165,22 @@ function calculateStats(trades, equity, initialCapital) {
   };
 }
 
-function markEquity(cash, position, spot, perp, timestamp, equity, state) {
+function markEquity(cash, position, spot, perp, timestamp, equity, state, marginModel = "linear") {
   if (timestamp % DAY !== 23 * HOUR) return;
   let value = cash;
   if (position) {
     const candle = position.side === "LONG" ? spot : perp;
     if (candle) {
       const price = candle.close;
-      const gross = position.side === "LONG"
-        ? (price - position.entry) * position.qty
-        : (position.entry - price) * position.qty;
-      value += gross + position.funding - Math.abs(price * position.qty) * position.exitFeeRate;
+      const gross = marginModel === "coin_m"
+        ? inversePnlBtc(position.side, position.entry, price, position.qty)
+        : (position.side === "LONG"
+          ? (price - position.entry) * position.qty
+          : (position.entry - price) * position.qty);
+      const exitFee = marginModel === "coin_m"
+        ? inverseFeeBtc(price, position.qty, position.exitFeeRate)
+        : Math.abs(price * position.qty) * position.exitFeeRate;
+      value += gross + position.funding - exitFee;
     }
   }
   state.peak = Math.max(state.peak, value);
@@ -177,7 +188,8 @@ function markEquity(cash, position, spot, perp, timestamp, equity, state) {
 }
 
 function simulate({ daily, fourHours, spotHours, perpHours, funding, from, until, capital, enableFees, enableSlippage, job,
-  resume = null, paper = false, allowEntry = true }) {
+  resume = null, paper = false, allowEntry = true, marginModel = "linear" }) {
+  const coinM = marginModel === "coin_m";
   const dailyFast = ema(daily.map(row => row.close), 20);
   const dailySlow = ema(daily.map(row => row.close), 100);
   const atr = wilderAtr(fourHours, 14);
@@ -209,16 +221,22 @@ function simulate({ daily, fourHours, spotHours, perpHours, funding, from, until
     if (!position) return;
     const pos = position;
     const slipPrice = pos.side === "LONG" ? rawExit * (1 - exitSlip) : rawExit * (1 + exitSlip);
-    const gross = pos.side === "LONG" ? (slipPrice - pos.entry) * pos.qty : (pos.entry - slipPrice) * pos.qty;
-    const exitFee = Math.abs(slipPrice * pos.qty) * pos.exitFeeRate;
+    const gross = coinM
+      ? inversePnlBtc(pos.side, pos.entry, slipPrice, pos.qty)
+      : (pos.side === "LONG" ? (slipPrice - pos.entry) * pos.qty : (pos.entry - slipPrice) * pos.qty);
+    const exitFee = coinM
+      ? inverseFeeBtc(slipPrice, pos.qty, pos.exitFeeRate)
+      : Math.abs(slipPrice * pos.qty) * pos.exitFeeRate;
     const pnl = gross + pos.funding - exitFee - pos.entryFee;
     cash += gross + pos.funding - exitFee;
     trades.push({
       date: iso(timestamp), openTime: iso(pos.openTime), closeTime: iso(timestamp),
       strategy: LABEL, strategyKey: KEY, strategyLabel: LABEL, winningComponent: KEY,
-      component: "BOS + displacement", instrument: pos.side === "LONG" ? "spot" : "linear_perpetual",
+      component: "BOS + displacement", instrument: coinM ? "coin_m_perpetual" : (pos.side === "LONG" ? "spot" : "linear_perpetual"),
       side: pos.side === "LONG" ? "LONG" : "SHORT", entry: pos.entry, exit: slipPrice,
-      sl: pos.stop, size: pos.qty, grossPnl: gross, fee: pos.entryFee + exitFee,
+      sl: pos.stop, size: pos.qty, sizeUnit: coinM ? "USD" : "base",
+      marginUnit: coinM ? "BTC" : "USDT", marginModel,
+      pnlCurrency: coinM ? "BTC" : "USDT", grossPnl: gross, fee: pos.entryFee + exitFee,
       funding: pos.funding, fundingCost: -pos.funding, pnl,
       pnlPct: pos.capitalBefore > 0 ? pnl / pos.capitalBefore * 100 : 0,
       result: pnl > 0 ? "win" : "loss", reason, exitReason: reason,
@@ -236,7 +254,8 @@ function simulate({ daily, fourHours, spotHours, perpHours, funding, from, until
     const perp = perpByTime.get(timestamp) || null;
     for (const event of fundingByTime.get(timestamp) || []) {
       if (!position || position.side !== "SHORT") continue;
-      const notional = position.qty * (Number(event.markPrice) || Number(perp?.open) || position.entry);
+      const mark = Number(event.markPrice) || Number(perp?.open) || position.entry;
+      const notional = coinM ? position.qty / mark : position.qty * mark;
       position.funding += notional * Number(event.fundingRate || 0);
       position.fundingEvents++;
     }
@@ -273,17 +292,26 @@ function simulate({ daily, fourHours, spotHours, perpHours, funding, from, until
           const stop = side === "LONG" ? spot.open - distance : rawEntry + distance;
           const entryFeeRate = side === "LONG" ? fees.spotFee : fees.perpFee;
           const exitFeeRate = entryFeeRate;
-          const unitRisk = distance + entry * entryFeeRate + stop * exitFeeRate + entry * entrySlip + stop * exitSlip +
-            (side === "SHORT" ? entry * fees.shortFundingRiskBuffer : 0);
+          const unitRisk = coinM
+            ? inverseUnitRiskBtc(entry, stop)
+              + entryFeeRate / entry + exitFeeRate / stop
+              + (side === "SHORT" ? fees.shortFundingRiskBuffer / entry : 0)
+            : distance + entry * entryFeeRate + stop * exitFeeRate + entry * entrySlip + stop * exitSlip +
+              (side === "SHORT" ? entry * fees.shortFundingRiskBuffer : 0);
           const currentEquity = cash;
           const drawdown = state.peak > 0 ? Math.max(0, 1 - currentEquity / state.peak) : 0;
           const riskBudget = PROFILE.risk * Math.max(0.5, Math.min(1, 1 - (drawdown - 0.12) / 0.30));
-          const requestedQty = Math.min(currentEquity * riskBudget / unitRisk, PROFILE.maxNotional * currentEquity / entry);
-          const qtyStep = side === "LONG" ? 100_000 : 1_000;
+          const requestedQty = Math.min(
+            currentEquity * riskBudget / unitRisk,
+            coinM ? PROFILE.maxNotional * currentEquity * entry : PROFILE.maxNotional * currentEquity / entry,
+          );
+          const qtyStep = coinM ? 5 : (side === "LONG" ? 100_000 : 1_000);
           const qty = Math.floor(requestedQty * qtyStep) / qtyStep;
-          const minNotional = side === "LONG" ? 10 : 100;
+          const minNotional = coinM ? 5 : (side === "LONG" ? 10 : 100);
           if (Number.isFinite(qty) && qty > 0 && qty * entry >= minNotional) {
-            const entryFee = qty * entry * entryFeeRate;
+            const entryFee = coinM
+              ? inverseFeeBtc(entry, qty, entryFeeRate)
+              : qty * entry * entryFeeRate;
             cash -= entryFee;
             position = {
               side, entry, stop, qty, openTime: timestamp, capitalBefore: currentEquity,
@@ -298,7 +326,7 @@ function simulate({ daily, fourHours, spotHours, perpHours, funding, from, until
       }
     }
 
-    if (timestamp % DAY === 23 * HOUR) markEquity(cash, position, spot, perp, timestamp, equity, state);
+    if (timestamp % DAY === 23 * HOUR) markEquity(cash, position, spot, perp, timestamp, equity, state, marginModel);
   }
 
   const lastSpot = spotHours.findLast(row => row.timestamp < until);
@@ -307,8 +335,13 @@ function simulate({ daily, fourHours, spotHours, perpHours, funding, from, until
   if (position && !lastMarket) throw new Error("Candle penilaian posisi BTCUSDT tidak tersedia.");
   if (paper) {
     const unrealized = position
-      ? (position.side === "LONG" ? lastMarket.close - position.entry : position.entry - lastMarket.close)
-        * position.qty + position.funding - Math.abs(lastMarket.close * position.qty) * position.exitFeeRate
+      ? (coinM
+        ? inversePnlBtc(position.side, position.entry, lastMarket.close, position.qty)
+        : (position.side === "LONG" ? lastMarket.close - position.entry : position.entry - lastMarket.close) * position.qty)
+        + position.funding
+        - (coinM
+          ? inverseFeeBtc(lastMarket.close, position.qty, position.exitFeeRate)
+          : Math.abs(lastMarket.close * position.qty) * position.exitFeeRate)
       : 0;
     // The risk high-water mark is based on daily closes in both modes.
     return { trades, balance: cash + unrealized, open: position, checkpoint: { cash, position, peak: state.peak } };

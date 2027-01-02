@@ -95,6 +95,7 @@ async function readRange(source, timeframe, start, end, job, label) {
 }
 
 function reportTrade(item) {
+  const coinM = item.marginModel === "coin_m";
   return {
     date: iso(item.entryTime),
     openTime: iso(item.entryTime),
@@ -106,13 +107,17 @@ function reportTrade(item) {
     profileId: PROFILE_ID,
     tradeType: "Swing",
     component: item.side === 1 ? "Daily trend + ATR momentum" : "Daily downtrend + ATR momentum",
-    instrument: item.side === 1 ? "spot" : "linear_perpetual",
+    instrument: coinM ? "coin_m_perpetual" : (item.side === 1 ? "spot" : "linear_perpetual"),
     side: item.side === 1 ? "LONG" : "SHORT",
     entry: item.entry,
     initialEntry: item.entry,
     exit: item.exit,
     sl: item.stop,
     size: item.qty,
+    sizeUnit: coinM ? "USD" : "base",
+    marginUnit: coinM ? "BTC" : "USDT",
+    marginModel: item.marginModel || "linear",
+    pnlCurrency: coinM ? "BTC" : "USDT",
     grossPnl: item.gross,
     fee: item.fees,
     funding: item.fund,
@@ -137,6 +142,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
   const capital = Number(opts.capital ?? opts.parameters?.capital ?? 1000);
   const enableFees = opts.enableFees !== false;
   const enableSlippage = opts.enableSlippage !== false;
+  const marginModel = opts.marginModel || "coin_m";
   // Keep the fixed BTCUSDT profile on one public market-data source so tests
   // and paper mode use the same candles regardless of a user's order venue.
   const source = injectedSource || await history.createSpotSource(userId, "binance");
@@ -168,12 +174,15 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
   assertNotCancelled(job);
 
   job?.progress?.({ phase: "compute", pct: 92, message: "Mean Drift · R5 · daily ATR momentum + 1h stop" });
+  const referencePrice = spotHours.find(row => row.timestamp >= from)?.open || 100_000;
+  const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
   const result = simulateMeanDriftR5({ spotHours, perpHours, funding }, {
-    from, until, capital, enableFees, enableSlippage,
+    from, until, capital: ledgerCapital,
+    enableFees, enableSlippage, marginModel,
   });
   const trades = result.trades.map(reportTrade);
   const equity = result.equity.map(row => ({ date: iso(row.timestamp), value: row.balance }));
-  const stats = calculateStats(result.trades, result.equity, capital, from, until);
+  const stats = calculateStats(result.trades, result.equity, ledgerCapital, from, until);
   const report = {
     ok: true,
     engine: "mean-drift-portfolio",
@@ -190,7 +199,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
     executionBars: spotHours.filter(row => row.timestamp >= from && !row.filled).length,
     htfBars: spotHours.filter(row => row.timestamp < from && !row.filled).length,
     exchange,
-    exchangeLabel: `${exchange} spot + Binance perpetual BTCUSDT`,
+    exchangeLabel: `${exchange} BTC price history · Bitget BTCUSD_CM Coin-M accounting`,
     historyCoverage: "Binance BTCUSDT spot mulai 17 Agustus 2017; Binance perpetual/funding mulai 1 Januari 2020. Periode efektif menyertakan pemanasan SMA100 dan EMA30.",
     dataInfo: {
       "1h": {
@@ -207,6 +216,13 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
     trades,
     equity,
     stats,
+    marginModel,
+    marginUnit: marginModel === "coin_m" ? "BTC" : "USDT",
+    pnlCurrency: marginModel === "coin_m" ? "BTC" : "USDT",
+    quantityUnit: marginModel === "coin_m" ? "USD" : "base",
+    capitalInput: capital,
+    capitalInputCurrency: marginModel === "coin_m" ? "USD" : "USDT",
+    referencePrice,
     openPosition: null,
     fixedProfile: true,
     researchCaveat: "R5 dipilih setelah meninjau hasil riset periode yang sama; statistik ini eksploratif dan bukan hasil evaluasi independen atau jaminan masa depan.",

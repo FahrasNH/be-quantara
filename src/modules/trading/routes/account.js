@@ -20,12 +20,12 @@ const prisma = require("../../../infrastructure/db/prismaClient");
 const balanceCache = new Map(); // userId -> { ts, data }
 const BALANCE_TTL = 60_000;
 
-/** Ambil saldo futures USDT dari exchange yang terhubung. */
+/** Ambil saldo settlement dari exchange yang terhubung. */
 async function fetchLiveExchangeBalance(exchangeType, creds) {
   const type = (exchangeType || "bitget").toLowerCase();
   if (type === "bitget") {
     const client = new BitgetClient(creds.apiKey, creds.apiSecret, creds.apiPassphrase);
-    return client.getBalance("USDT");
+    return client.getBalance("BTC");
   }
   if (type === "binance") {
     const client = new BinanceClient(creds.apiKey, creds.apiSecret);
@@ -90,7 +90,7 @@ module.exports = function createAccountRouter(helpers = {}) {
         ok: false,
         configured: false,
         message: "Exchange belum terhubung",
-        currency: "USDT",
+        currency: marginPolicy.marginUnit || "USDT",
         available: 0,
         equity: 0,
         unrealizedPL: 0,
@@ -107,7 +107,7 @@ module.exports = function createAccountRouter(helpers = {}) {
           ok: true,
           configured: true,
           exchangeType,
-          currency: "USDT",
+          currency: balance.marginUnit || marginPolicy.marginUnit || "USDT",
           available: balance.available || 0,
           equity: balance.equity || 0,
           unrealizedPL: balance.unrealizedPL || 0,
@@ -116,6 +116,10 @@ module.exports = function createAccountRouter(helpers = {}) {
           collateralType: balance.collateralType || marginPolicy.collateralType,
           adjustedEquity: balance.adjustedEquity ?? balance.equity ?? 0,
           btcEquity: balance.btcEquity ?? 0,
+          equityUsd: balance.equityUsd ?? null,
+          availableUsd: balance.availableUsd ?? null,
+          marginModel: balance.marginModel || marginPolicy.marginModel,
+          quantityUnit: balance.quantityUnit || marginPolicy.quantityUnit,
           marginPolicy,
         };
         balanceCache.set(`${userId}:${exchangeType}`, { ts: Date.now(), data });
@@ -128,7 +132,7 @@ module.exports = function createAccountRouter(helpers = {}) {
           exchangeType,
           message: "Gagal mengambil balance dari exchange. Periksa API key dan passphrase Anda.",
           error: err.message,
-          currency: "USDT",
+          currency: marginPolicy.marginUnit || "USDT",
           available: 0,
           equity: 0,
           unrealizedPL: 0,
@@ -142,7 +146,14 @@ module.exports = function createAccountRouter(helpers = {}) {
     "/paper-balance",
     asyncHandler(async (req, res) => {
       const userId = req.userId;
-      const startingBalance = parseFloat(process.env.DRY_RUN_VIRTUAL_BALANCE) || 1000;
+      const marginPolicy = getMarginPolicy("bitget");
+      const capitalInput = parseFloat(process.env.DRY_RUN_VIRTUAL_BALANCE) || 1000;
+      const referencePrice = marginPolicy.marginModel === "coin_m"
+        ? Number(process.env.BITGET_COIN_M_REFERENCE_PRICE) || 100_000
+        : null;
+      const startingBalance = marginPolicy.marginModel === "coin_m"
+        ? capitalInput / referencePrice
+        : capitalInput;
 
       const trades = await prisma.trade.findMany({
         where: { bot: { userId, dryRun: true } },
@@ -162,7 +173,14 @@ module.exports = function createAccountRouter(helpers = {}) {
         ok: true,
         configured: true,
         paper: true,
-        currency: "USDT",
+        currency: marginPolicy.marginUnit,
+        marginModel: marginPolicy.marginModel,
+        marginUnit: marginPolicy.marginUnit,
+        pnlCurrency: marginPolicy.pnlCurrency,
+        quantityUnit: marginPolicy.quantityUnit,
+        capitalInput,
+        capitalInputCurrency: marginPolicy.marginModel === "coin_m" ? "USD" : marginPolicy.marginUnit,
+        referencePrice,
         startingBalance,
         realizedPnL,
         unrealizedPL: unrealizedPnL,

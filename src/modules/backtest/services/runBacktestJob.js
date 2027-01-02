@@ -241,6 +241,10 @@ async function runBacktestJob(job, userId, opts) {
   // Basic: omit override → HistoricalKlinesService uses connected exchange; fees follow fetched venue.
   const exchangeTypeOverride = normalizeExchangeType(exchangeTypeIn);
   const klinesExchangeOpts = exchangeTypeOverride ? { exchangeType: exchangeTypeOverride } : {};
+  // The four BTC tier portfolios are evaluated on the same BTC-settled Coin-M
+  // ledger used by Bitget live/dry-run. Historical OHLCV may still come from a
+  // public BTC price proxy, but PnL, fees, risk and equity are BTC-denominated.
+  const backtestMarginModel = "coin_m";
 
   if (strategyKey === "TREND_SURGE") {
     const { runTrendSurgeJob, validateTrendRequest } = require("./trendSurgeBacktest");
@@ -248,7 +252,7 @@ async function runBacktestJob(job, userId, opts) {
     if (problem) throw new Error(problem);
     job.status = "running";
     assertHeapHeadroom(job);
-    return runTrendSurgeJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
+    return runTrendSurgeJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride, marginModel: backtestMarginModel });
   }
 
   if (strategyKey === "BREAKOUT_STORM") {
@@ -257,7 +261,7 @@ async function runBacktestJob(job, userId, opts) {
     if (problem) throw new Error(problem);
     job.status = "running";
     assertHeapHeadroom(job);
-    return runBreakoutStormJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
+    return runBreakoutStormJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride, marginModel: backtestMarginModel });
   }
 
   // Foundry shares a deterministic simulator with paper mode.
@@ -267,7 +271,7 @@ async function runBacktestJob(job, userId, opts) {
     if (problem) throw new Error(problem);
     job.status = "running";
     assertHeapHeadroom(job);
-    return runAdaptiveFusionBosDisplacementJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
+    return runAdaptiveFusionBosDisplacementJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride, marginModel: backtestMarginModel });
   }
 
   if (strategyKey === "MEAN_REVERSION") {
@@ -276,7 +280,7 @@ async function runBacktestJob(job, userId, opts) {
     if (problem) throw new Error(problem);
     job.status = "running";
     assertHeapHeadroom(job);
-    return runMeanDriftBacktestJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
+    return runMeanDriftBacktestJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride, marginModel: backtestMarginModel });
   }
 
   let parameters = applyStrategyJobDefaults(strategyKey, parametersIn);

@@ -37,7 +37,7 @@ function _isRateLimit(err) {
  * @param {string} exchangeType            — "okx" | "bitget" | "binance"
  * @param {{apiKey,apiSecret,apiPassphrase}} creds
  * @param {Object} [opts]
- * @param {string}  [opts.coin="USDT"]
+ * @param {string}  [opts.coin="USDT"] — Bitget Coin-M callers pass BTC
  * @param {number}  [opts.ttlMs=5000]
  * @param {number}  [opts.maxRetries=4]
  * @param {number}  [opts.baseDelayMs=150] — delay backoff awal (test pakai kecil)
@@ -55,8 +55,8 @@ async function getCachedBalance(userId, exchangeType, creds, opts = {}) {
   const hit = cache.get(key);
   if (hit && (Date.now() - hit.ts) < ttlMs) {
     // A previous read may have populated the balance without checking the
-    // collateral mode (e.g. Settings page).  Do not let that warm cache bypass
-    // the live-start BTC collateral gate.
+    // margin mode (e.g. Settings page). Do not let that warm cache bypass the
+    // live-start Coin-M readiness gate.
     if (!prepareMargin || hit.marginPrepared) return hit.balance;
   }
 
@@ -66,8 +66,9 @@ async function getCachedBalance(userId, exchangeType, creds, opts = {}) {
     apiPassphrase: creds?.apiPassphrase,
   });
 
-  if (prepareMargin && typeof client.ensureBtcCollateral === "function") {
-    await client.ensureBtcCollateral();
+  if (prepareMargin) {
+    const prepare = client.ensureMarginReady || client.ensureBtcCollateral;
+    if (typeof prepare === "function") await prepare.call(client);
     if (hit && (Date.now() - hit.ts) < ttlMs) {
       hit.marginPrepared = true;
       return hit.balance;

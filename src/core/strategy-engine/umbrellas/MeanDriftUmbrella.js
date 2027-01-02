@@ -53,6 +53,7 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
       resume: options.resume,
       paper: options.paper === true,
       allowEntry: options.allowEntry !== false,
+      marginModel: options.marginModel || "linear",
       enableFees: true,
       enableSlippage: true,
     });

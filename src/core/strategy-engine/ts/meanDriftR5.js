@@ -1,5 +1,11 @@
 "use strict";
 
+const {
+  inversePnlBtc,
+  inverseFeeBtc,
+  inverseUnitRiskBtc,
+} = require("../../execution-engine/coinMargin");
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -104,15 +110,19 @@ function direction(event) {
 }
 
 function size(side, cash, reference, stop, costs) {
+  const coinM = costs.marginModel === "coin_m";
   const fee = costs.enableFees ? (side === 1 ? PROFILE.spotFee : PROFILE.perpFee) : 0;
   const fill = reference * (1 + side * (costs.enableSlippage ? PROFILE.entrySlip : 0));
   const exitAtStop = stop * (1 - side * (costs.enableSlippage ? PROFILE.exitSlip : 0));
-  const reserve = side === -1 && costs.enableFees ? PROFILE.fundingReserve * fill : 0;
-  const unitRisk = side * (fill - exitAtStop) + fee * (fill + exitAtStop) + reserve;
+  const reserve = side === -1 && costs.enableFees ? PROFILE.fundingReserve : 0;
+  const unitRisk = coinM
+    ? inverseUnitRiskBtc(fill, exitAtStop) + fee / fill + fee / exitAtStop + reserve / fill
+    : side * (fill - exitAtStop) + fee * (fill + exitAtStop) + reserve * fill;
   if (!(unitRisk > 0) || !(fill > 0)) return null;
-  const lotStep = side === 1 ? 100_000 : 1_000;
-  const qty = Math.floor(Math.min(cash * PROFILE.risk / unitRisk, cash * PROFILE.notional / fill) * lotStep) / lotStep;
-  if (stop <= 0 || qty * fill < (side === 1 ? 10 : 100)) return null;
+  const lotStep = coinM ? 5 : (side === 1 ? 100_000 : 1_000);
+  const maxQty = coinM ? cash * fill * PROFILE.notional : cash * PROFILE.notional / fill;
+  const qty = Math.floor(Math.min(cash * PROFILE.risk / unitRisk, maxQty) * lotStep) / lotStep;
+  if (stop <= 0 || qty * fill < (coinM ? 5 : (side === 1 ? 10 : 100))) return null;
   return { side, qty, fill, entry: fill, stop, fee, unitRisk };
 }
 
@@ -155,7 +165,9 @@ function completeBar(sourceBar) {
  */
 function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, options = {}) {
   const { from, until, capital = 1000, resume = null, paper = false,
-    allowEntry = true, enableFees = true, enableSlippage = true } = options;
+    allowEntry = true, enableFees = true, enableSlippage = true,
+    marginModel = "linear" } = options;
+  const coinM = marginModel === "coin_m";
   if (!Number.isFinite(capital) || capital <= 0 || !Number.isSafeInteger(from)
     || !Number.isSafeInteger(until) || from >= until || from % HOUR || until % HOUR) {
     throw new RangeError("Mean Drift R5 memerlukan modal positif dan rentang UTC per jam yang valid.");
@@ -169,7 +181,11 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
   const fundingByTime = normalizeFunding(enableFees ? funding : []);
   const trades = [];
   const equity = paper ? [] : [{ timestamp: from, balance: capital }];
-  const costOptions = { enableFees: enableFees !== false, enableSlippage: enableSlippage !== false };
+  const costOptions = {
+    enableFees: enableFees !== false,
+    enableSlippage: enableSlippage !== false,
+    marginModel,
+  };
   let lastSpot = null;
   let lastPerp = null;
   let lastBalance;
@@ -190,7 +206,9 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
     if (position?.side === -1 && settlement?.rate) {
       const mark = Number.isFinite(settlement.mark) ? settlement.mark : Number(contract?.open);
       if (Number.isFinite(mark)) {
-        const amount = position.qty * mark * settlement.rate;
+        const amount = coinM
+          ? position.qty * settlement.rate / mark
+          : position.qty * mark * settlement.rate;
         position.funding += amount;
         cash += amount;
       }
@@ -208,7 +226,9 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
           const stop = quote.open - entrySide * PROFILE.stopAtr * event.atr * quote.open / bar.open;
           const order = size(entrySide, cash, quote.open, stop, costOptions);
           if (order) {
-            const entryFee = order.qty * order.fill * order.fee;
+            const entryFee = coinM
+              ? inverseFeeBtc(order.fill, order.qty, order.fee)
+              : order.qty * order.fill * order.fee;
             position = {
               ...order,
               entryTime: now,
@@ -238,7 +258,10 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
       const observed = position.side === 1 ? sourceBar : contract;
       const hole = !observed || observed.filled === true || !Number.isFinite(observed.open);
       if (hole) {
-        lastBalance = cash + position.qty * position.side * ((position.side === 1 ? lastSpot : lastPerp)?.close - position.fill);
+        const last = (position.side === 1 ? lastSpot : lastPerp)?.close;
+        lastBalance = cash + (coinM
+          ? inversePnlBtc(position.side, position.fill, last, position.qty)
+          : position.qty * position.side * (last - position.fill));
       } else {
         const gap = position.side * (observed.open - position.stop) <= 0;
         const touched = position.side === 1 ? observed.low <= position.stop : observed.high >= position.stop;
@@ -248,8 +271,12 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
         if (reason) {
           const rawExit = exitAtOpen ? observed.open : touched ? position.stop : observed.close;
           const exit = rawExit * (1 - position.side * (costOptions.enableSlippage ? PROFILE.exitSlip : 0));
-          const exitFee = position.qty * exit * position.fee;
-          const gross = position.qty * position.side * (exit - position.fill);
+          const exitFee = coinM
+            ? inverseFeeBtc(exit, position.qty, position.fee)
+            : position.qty * exit * position.fee;
+          const gross = coinM
+            ? inversePnlBtc(position.side, position.fill, exit, position.qty)
+            : position.qty * position.side * (exit - position.fill);
           const fees = position.entryFee + exitFee;
           cash += gross - exitFee;
           const pnl = cash - position.before;
@@ -275,11 +302,17 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
             balance: cash,
             ret: position.before > 0 ? pnl / position.before : 0,
             R: position.unitRisk > 0 ? pnl / (position.qty * position.unitRisk) : 0,
+            instrument: coinM ? "coin_m_perpetual" : (position.side === 1 ? "spot" : "linear_perpetual"),
+            sizeUnit: coinM ? "USD" : "base",
+            marginUnit: coinM ? "BTC" : "USDT",
+            marginModel,
           });
           position = null;
           lastBalance = cash;
         } else {
-          lastBalance = cash + position.qty * position.side * (observed.close - position.fill);
+          lastBalance = cash + (coinM
+            ? inversePnlBtc(position.side, position.fill, observed.close, position.qty)
+            : position.qty * position.side * (observed.close - position.fill));
         }
       }
     }
@@ -296,7 +329,9 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
   if (!paper && position) throw new Error("Posisi Mean Drift R5 belum ditutup pada akhir backtest.");
   const lastObserved = position?.side === -1 ? lastPerp : lastSpot;
   const balance = position && Number.isFinite(lastObserved?.close)
-    ? cash + position.qty * position.side * (lastObserved.close - position.fill)
+    ? cash + (coinM
+      ? inversePnlBtc(position.side, position.fill, lastObserved.close, position.qty)
+      : position.qty * position.side * (lastObserved.close - position.fill))
     : cash;
   const checkpoint = { cash, position, signalState, event };
   return { trades, equity, balance, cash, open: position, checkpoint, lastPrice: lastSpot?.close };

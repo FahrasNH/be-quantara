@@ -96,6 +96,28 @@ class MultiStrategyCoordinator extends EventEmitter {
     this.conflictMode = conflictMode === "majority" ? "majority" : "skip";
     this.pollIntervalMs = Number(pollIntervalMs) || 0;
     this.engineConfig = engineConfig;
+    // Direct unit consumers omit exchangeType and historically use linear
+    // accounting. Production createMultiStrategyInstance always supplies the
+    // connected exchange explicitly (Bitget therefore selects Coin-M).
+    const policyExchange = engineConfig.exchangeType || "binance";
+    this.marginPolicy = getMarginPolicy(policyExchange);
+    this.marginModel = this.marginPolicy.marginModel;
+    this.marginUnit = this.marginPolicy.marginUnit;
+    this.quantityUnit = this.marginPolicy.quantityUnit;
+    this.pnlCurrency = this.marginPolicy.pnlCurrency;
+    this.capitalInputCurrency = this.marginModel === "coin_m" ? "USD" : this.marginUnit;
+    if (this.accountCoordinator?.setMarginContext) {
+      this.accountCoordinator.setMarginContext({
+        marginModel: this.marginModel,
+        marginUnit: this.marginUnit,
+        capitalInputUnit: this.capitalInputCurrency,
+        referencePrice: Number(engineConfig.referencePrice)
+          || this.accountCoordinator.referencePrice
+          || (this.marginModel === "coin_m"
+            ? Number(process.env.BITGET_COIN_M_REFERENCE_PRICE) || 100_000
+            : null),
+      });
+    }
     // Race-to-confirm: max 1 posisi terbuka per koin lintas-strategi (PRD §9.2).
     // Strategi lain baru boleh entry SETELAH posisi yang berjalan flat.
     this.maxPositionsPerCoin = Math.max(1, Number(maxPositionsPerCoin) || 1);
@@ -123,7 +145,12 @@ class MultiStrategyCoordinator extends EventEmitter {
       strategyGroup: this.strategies,
       capitalPerStrategy: this.capitalPerStrategy,
       botId: engineConfig.botId ?? null,
-      marginPolicy: getMarginPolicy(engineConfig.exchangeType || "bitget"),
+      marginPolicy: this.marginPolicy,
+      marginModel: this.marginModel,
+      marginUnit: this.marginUnit,
+      quantityUnit: this.quantityUnit,
+      pnlCurrency: this.pnlCurrency,
+      capitalInputCurrency: this.capitalInputCurrency,
     };
   }
 
@@ -181,7 +208,11 @@ class MultiStrategyCoordinator extends EventEmitter {
     lines.push(`Exchange   : ${c0.exchangeLabel}`);
     lines.push(`Mode       : ${modeStr}`);
     lines.push(`Symbol     : ${this.symbol}`);
-    lines.push(`Modal      : $${this.totalCapital.toFixed(2)} total · $${this.capitalPerStrategy.toFixed(2)} / strategi`);
+    const inputUnit = this.capitalInputCurrency;
+    const marginLine = this.marginModel === "coin_m"
+      ? `Modal      : ${this.totalCapital.toFixed(2)} ${inputUnit} input · ledger BTC Coin-M`
+      : `Modal      : $${this.totalCapital.toFixed(2)} total · $${this.capitalPerStrategy.toFixed(2)} / strategi`;
+    lines.push(marginLine);
     lines.push(`Strategi   : ${names}`);
     leader._logBlock("info", lines);
   }
@@ -213,9 +244,12 @@ class MultiStrategyCoordinator extends EventEmitter {
     }
     const wr = closed > 0 ? Math.round((wins / closed) * 100) : 0;
 
+    const statusCapitalLine = this.marginModel === "coin_m"
+      ? `Capital: ${this.totalCapital.toFixed(2)} ${this.capitalInputCurrency} input | PnL: ${pnl > 0 ? "+" : ""}${pnl.toFixed(8)} ${this.pnlCurrency}`
+      : `Capital: $${this.totalCapital.toFixed(2)} | PnL: ${pnl > 0 ? "+" : ""}$${pnl.toFixed(2)}`;
     leader._logBlock("info", [
       "══ STATUS REPORT ══",
-      `Capital: $${this.totalCapital.toFixed(2)} | PnL: ${pnl > 0 ? "+" : ""}$${pnl.toFixed(2)}`,
+      statusCapitalLine,
       `Trades: ${closed} | Wins: ${wins} | WR: ${wr}%`,
       `Open positions: ${open}`,
     ]);
@@ -236,7 +270,8 @@ class MultiStrategyCoordinator extends EventEmitter {
     // Pesan margin sebagai satu grup (anti over-allocate lintas-strategi).
     if (this.accountCoordinator?.reserveGroup) {
       this.accountCoordinator.reserveGroup(
-        this.userId, this.symbol, this.strategies, this.totalCapital
+        this.userId, this.symbol, this.strategies, this.totalCapital,
+        { capitalUnit: this.capitalInputCurrency },
       );
     }
 
@@ -250,22 +285,27 @@ class MultiStrategyCoordinator extends EventEmitter {
       try {
         const { createExchangeClient } = require("../../../infrastructure/exchange/index");
         const client = createExchangeClient(exchangeType, { apiKey, apiSecret, passphrase });
-        if (!this.dryRun && typeof client.ensureBtcCollateral === "function") {
-          // Fail closed for live mode.  A Bitget account that is not UTA
-          // Multi-Asset/Advanced must not spawn four engines with an unknown
-          // collateral basis; BotEngine repeats this check for auto-resume.
-          await client.ensureBtcCollateral();
+        if (!this.dryRun) {
+          const prepare = client.ensureMarginReady || client.ensureBtcCollateral;
+          if (typeof prepare === "function") {
+            // Fail closed for live mode. A Bitget account that cannot trade the
+            // UTA Coin-M BTCUSD_CM contract must not spawn four engines with a
+            // USDT-M fallback; BotEngine repeats this check for auto-resume.
+            await prepare.call(client);
+          }
         }
-        sharedBalance = await client.getBalance("USDT");
+        const marginCoin = client.marginPolicy?.settlementCoin || "USDT";
+        sharedBalance = await client.getBalance(marginCoin);
         if (!this.dryRun) {
           const leverage = this.engineConfig.leverage || 2;
           await client.setLeverage(this.symbol, leverage);
           await client.setMarginMode(this.symbol, "crossed");
           sharedLeverageSet = true;
         }
-        this._log("info", `Pre-flight ✓ balance $${(sharedBalance.equity || sharedBalance.available || 0).toFixed(2)} USDT${sharedLeverageSet ? ` | leverage ${this.engineConfig.leverage || 2}x diset` : ""}`);
+        const unit = sharedBalance.marginUnit || marginCoin;
+        this._log("info", `Pre-flight ✓ balance ${(sharedBalance.equity || sharedBalance.available || 0).toFixed(8)} ${unit}${sharedLeverageSet ? ` | leverage ${this.engineConfig.leverage || 2}x diset` : ""}`);
       } catch (err) {
-        if (!this.dryRun && err?.code === "BTC_COLLATERAL_NOT_READY") throw err;
+        if (!this.dryRun && ["COIN_M_NOT_READY", "BTC_COLLATERAL_NOT_READY"].includes(err?.code)) throw err;
         this._log("warn", `Pre-flight exchange call gagal: ${err.message} — tiap engine retry sendiri`);
       }
     }
@@ -645,6 +685,11 @@ class MultiStrategyCoordinator extends EventEmitter {
       strategyGroup: this.strategies,
       capitalPerStrategy: this.capitalPerStrategy,
       capital: this.totalCapital,
+      marginModel: this.marginModel,
+      marginUnit: this.marginUnit,
+      quantityUnit: this.quantityUnit,
+      pnlCurrency: this.pnlCurrency,
+      capitalInputCurrency: this.capitalInputCurrency,
       conflictMode: this.conflictMode,
       // Leverage efektif per-symbol (min lintas-strategi, di-set oleh app.js). Di-expose
       // agar FE menampilkan angka SEBENARNYA, bukan fallback hardcoded 2×.

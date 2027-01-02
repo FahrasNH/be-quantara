@@ -55,6 +55,7 @@ class AdaptiveFusionBosDisplacementStrategy {
       resume: options.resume,
       paper: true,
       allowEntry: options.allowEntry !== false,
+      marginModel: options.marginModel || "linear",
     });
     return {
       checkpoint: result.checkpoint,

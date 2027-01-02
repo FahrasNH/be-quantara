@@ -1,6 +1,11 @@
 "use strict";
 
 const PROFILE = require("../../../config/breakoutStormProfile");
+const {
+  inversePnlBtc,
+  inverseFeeBtc,
+  inverseUnitRiskBtc,
+} = require("../../execution-engine/coinMargin");
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -184,7 +189,8 @@ function markEquity(high, low, timestamp, state) {
 
 function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options = {}) {
   const { from, until, capital = 1000, enableFees = true, enableSlippage = true,
-    paper = false, resume = null, allowEntry = true } = options;
+    paper = false, resume = null, allowEntry = true, marginModel = "linear" } = options;
+  const coinM = marginModel === "coin_m";
   const step = paper ? HOUR : DAY;
   const firstDay = Math.floor(from / DAY) * DAY;
   const lastDay = Math.floor((until - 1) / DAY) * DAY;
@@ -233,18 +239,25 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
   const positionEquity = price => {
     const position = state.position;
     if (!position) return state.cash;
-    if (position.side === 1) return state.cash + position.qty * price;
-    return state.cash + position.qty * (position.entry - price);
+    return state.cash + (coinM
+      ? inversePnlBtc(position.side, position.entry, price, position.qty)
+      : (position.side === 1 ? position.qty * price : position.qty * (position.entry - price)));
   };
 
   function closePosition(quote, timestamp, reason) {
     const position = state.position;
     if (!position) return;
     const exit = quote * (1 - position.side * exitSlip);
-    const fee = position.qty * exit * (position.side === 1 ? spotFee : perpFee);
-    const gross = position.legs.reduce((sum, leg) => sum + leg.qty * position.side * (exit - leg.price), 0);
+    const feeRate = position.side === 1 ? spotFee : perpFee;
+    const fee = coinM
+      ? inverseFeeBtc(exit, position.qty, feeRate)
+      : position.qty * exit * feeRate;
+    const gross = position.legs.reduce((sum, leg) => sum + (coinM
+      ? inversePnlBtc(position.side, leg.price, exit, leg.qty)
+      : leg.qty * position.side * (exit - leg.price)), 0);
     const averageEntry = position.legs.reduce((sum, leg) => sum + leg.qty * leg.price, 0) / position.qty;
-    if (position.side === 1) state.cash += position.qty * exit - fee;
+    if (coinM) state.cash += gross - fee;
+    else if (position.side === 1) state.cash += position.qty * exit - fee;
     else state.cash += position.qty * (position.entry - exit) - fee;
     const pnl = state.cash - position.before;
     trades.push({
@@ -273,7 +286,11 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
       atrMultiple: position.atrMultiple,
       riskBudget: position.riskBudget,
       confirmed: position.confirmed,
-      instrument: position.side === 1 ? "spot" : "linear_perpetual",
+      instrument: coinM ? "coin_m_perpetual" : (position.side === 1 ? "spot" : "linear_perpetual"),
+      sizeUnit: coinM ? "USD" : "base",
+      marginUnit: coinM ? "BTC" : "USDT",
+      marginModel,
+      pnlCurrency: coinM ? "BTC" : "USDT",
       fundingEvents: position.fundingEvents,
     });
     state.position = null;
@@ -287,7 +304,10 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
       const position = state.position;
       if (!enableFees || !position || position.side !== -1) continue;
       // Positive funding is paid to a short; negative funding is a cost.
-      const flow = -position.side * position.qty * event.markPrice * event.fundingRate;
+      const mark = Number(event.markPrice);
+      const flow = coinM
+        ? -position.side * position.qty * event.fundingRate / mark
+        : -position.side * position.qty * mark * event.fundingRate;
       state.cash += flow;
       position.funding += flow;
       position.fundingEvents++;
@@ -304,22 +324,32 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     const stopFloor = position?.stop ?? 0.01;
     const stop = Math.max(entry - signal.atrMultiple * signal.atr, stopFloor);
     if (!(stop < entry)) return;
-    const unitRisk = entry * (1 + spotFee) - stop * (1 - exitSlip) * (1 - spotFee);
+    const unitRisk = coinM
+      ? inverseUnitRiskBtc(entry, stop) + spotFee / entry + spotFee / stop
+      : entry * (1 + spotFee) - stop * (1 - exitSlip) * (1 - spotFee);
     const allowedRisk = position
       ? Math.min(part * signal.riskBudget * position.before,
         Math.max(0, signal.riskBudget * position.before - position.riskNet))
       : part * signal.riskBudget * equityBefore;
-    const currentNotional = position ? position.qty * open : 0;
+    const currentNotional = position ? position.qty : 0;
     const notionalRoom = position
-      ? Math.max(0, Math.min(PROFILE.maxNotional * equityBefore - currentNotional,
-        part * PROFILE.maxNotional * equityBefore))
-      : part * PROFILE.maxNotional * equityBefore;
-    const affordable = Math.max(0, state.cash / (entry * (1 + spotFee)));
-    const quantity = Math.floor(Math.min(allowedRisk / unitRisk, notionalRoom / entry, affordable) * 100_000) / 100_000;
-    if (quantity * entry < 10) return;
+      ? (coinM
+        ? Math.max(0, Math.min(PROFILE.maxNotional * equityBefore * entry - currentNotional,
+          part * PROFILE.maxNotional * equityBefore * entry))
+        : Math.max(0, Math.min(PROFILE.maxNotional * equityBefore - currentNotional * open,
+          part * PROFILE.maxNotional * equityBefore)))
+      : (coinM ? part * PROFILE.maxNotional * equityBefore * entry : part * PROFILE.maxNotional * equityBefore);
+    const affordable = coinM ? Infinity : Math.max(0, state.cash / (entry * (1 + spotFee)));
+    const qtyStep = coinM ? 5 : 100_000;
+    const quantity = Math.floor(Math.min(
+      allowedRisk / unitRisk,
+      coinM ? notionalRoom : notionalRoom / entry,
+      affordable,
+    ) * qtyStep) / qtyStep;
+    if (quantity * entry < (coinM ? 5 : 10)) return;
 
-    const entryFee = quantity * entry * spotFee;
-    state.cash -= quantity * entry * (1 + spotFee);
+    const entryFee = coinM ? inverseFeeBtc(entry, quantity, spotFee) : quantity * entry * spotFee;
+    state.cash -= coinM ? entryFee : quantity * entry * (1 + spotFee);
     if (!position) {
       state.position = {
         side: 1,
@@ -365,17 +395,21 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     const entry = open * (1 - entrySlip);
     const stop = entry * (1 + signal.atrMultiple * signal.atr / signal.close);
     const sizeStop = entry * (1 + signal.atrMultiple * signal.atr / signal.close);
-    const unitRisk = stop * (1 + exitSlip) * (1 + perpFee)
-      - entry * (1 - perpFee) + entry * PROFILE.fundingRiskBuffer;
-    const sizeUnitRisk = sizeStop * (1 + exitSlip) * (1 + perpFee)
-      - entry * (1 - perpFee) + entry * PROFILE.fundingRiskBuffer;
+    const unitRisk = coinM
+      ? inverseUnitRiskBtc(entry, stop) + perpFee / entry + perpFee / stop + PROFILE.fundingRiskBuffer / entry
+      : stop * (1 + exitSlip) * (1 + perpFee)
+        - entry * (1 - perpFee) + entry * PROFILE.fundingRiskBuffer;
+    const sizeUnitRisk = coinM
+      ? inverseUnitRiskBtc(entry, sizeStop) + perpFee / entry + perpFee / sizeStop + PROFILE.fundingRiskBuffer / entry
+      : sizeStop * (1 + exitSlip) * (1 + perpFee)
+        - entry * (1 - perpFee) + entry * PROFILE.fundingRiskBuffer;
     if (!(unitRisk > 0)) return;
     const quantity = Math.floor(Math.min(
       signal.riskBudget * state.cash / sizeUnitRisk,
-      PROFILE.maxNotional * state.cash / entry,
-    ) / 0.001) * 0.001;
-    if (quantity * entry < 100) return;
-    const entryFee = quantity * entry * perpFee;
+      coinM ? PROFILE.maxNotional * state.cash * entry : PROFILE.maxNotional * state.cash / entry,
+    ) / (coinM ? 5 : 0.001)) * (coinM ? 5 : 0.001);
+    if (quantity * entry < (coinM ? 5 : 100)) return;
+    const entryFee = coinM ? inverseFeeBtc(entry, quantity, perpFee) : quantity * entry * perpFee;
     state.cash -= entryFee;
     state.position = {
       side: -1,
