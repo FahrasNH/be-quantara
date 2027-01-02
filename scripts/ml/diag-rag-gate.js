@@ -7,7 +7,7 @@
  * Usage:
  *   npm run ml:diag
  *   npm run ml:diag -- --strategy ADAPTIVE_FUSION --symbol BTCUSDT
- *   npm run ml:diag -- --strategy TREND_SURGE --symbol ETHUSDT
+ *   npm run ml:diag -- --strategy TREND_SURGE --symbol BTCUSDT
  *   npm run ml:diag -- --strategy SMART_MONEY_CONCEPTS --symbol BTCUSDT
  */
 
@@ -26,6 +26,7 @@ const {
   preflightRagDatabase,
   queryEmbeddingCounts,
 } = require("./rag-db-helpers");
+const { normalizeSymbol, symbolNotAllowedError } = require("../../src/shared/constants/allowedSymbols");
 
 function parseArgs() {
   const out = { strategy: "ADAPTIVE_FUSION", symbol: "BTCUSDT" };
@@ -36,6 +37,9 @@ function parseArgs() {
     else if (a.startsWith("--symbol=")) out.symbol = a.split("=")[1].toUpperCase();
     else if (a === "--symbol") out.symbol = String(process.argv[++i] || "").toUpperCase();
   }
+  out.symbol = normalizeSymbol(out.symbol);
+  const symbolError = symbolNotAllowedError(out.symbol);
+  if (symbolError) throw new Error(symbolError.message);
   return out;
 }
 

@@ -9,6 +9,19 @@ const {
   toCsv: toCsvShared,
   buildPerformanceSummaryCsv,
 } = require("#shared/csv/tradeExportCsv.js");
+const { ALLOWED_SYMBOLS, symbolNotAllowedError } = require("../../shared/constants/allowedSymbols");
+
+const DEFAULT_HISTORY_SYMBOL = ALLOWED_SYMBOLS[0];
+
+function resolveHistorySymbol(res, rawSymbol) {
+  const symbol = rawSymbol ? String(rawSymbol).toUpperCase().trim() : DEFAULT_HISTORY_SYMBOL;
+  const error = symbolNotAllowedError(symbol);
+  if (error) {
+    res.status(error.status).json({ ok: false, error: error.message, code: error.code });
+    return null;
+  }
+  return symbol;
+}
 
 // parseInt yang aman — kembalikan `def` jika nilai tidak finite
 const safeInt = (val, def = 0) => {
@@ -25,7 +38,8 @@ module.exports = function createHistoryRouter({ SYMBOLS_LIST, getAllBots }) {
   router.get("/sessions", async (req, res) => {
     try {
       const limit    = Math.min(safeInt(req.query.limit, 20), 500);
-      const symbol   = req.query.symbol || null;
+      const symbol   = resolveHistorySymbol(res, req.query.symbol);
+      if (!symbol) return;
       const sessions = await db.getSessions(limit, symbol, req.userId ?? null);
 
       // Enrich dengan status live: sesi hanya benar-benar "aktif" bila bot-nya
@@ -88,7 +102,8 @@ module.exports = function createHistoryRouter({ SYMBOLS_LIST, getAllBots }) {
   router.get("/trades", async (req, res) => {
     try {
       const sessionId = req.query.session_id ? safeInt(req.query.session_id, 0) : null;
-      const symbol    = req.query.symbol || null;
+      const symbol    = resolveHistorySymbol(res, req.query.symbol);
+      if (!symbol) return;
       const format    = req.query.format || "json";
       const dryRun    = req.query.dry_run === undefined ? null
         : req.query.dry_run === "true";
@@ -133,7 +148,8 @@ module.exports = function createHistoryRouter({ SYMBOLS_LIST, getAllBots }) {
   router.get("/equity-all", async (req, res) => {
     try {
       const mode = req.query.mode || "live"; // default live saja
-      res.json(await db.getAllEquity(mode, req.userId ?? null));
+      const equity = await db.getAllEquity(mode, req.userId ?? null);
+      res.json(equity.filter((row) => row.symbol === DEFAULT_HISTORY_SYMBOL));
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -206,7 +222,7 @@ module.exports = function createHistoryRouter({ SYMBOLS_LIST, getAllBots }) {
   // Export snapshot indikator + hasil trade untuk analitik / ML.
   //
   // Query params:
-  //   symbol  — filter per koin   (contoh: ETHUSDT)
+  //   symbol  — filter pair BTCUSDT (platform kini BTC-only)
   //   dry_run — "true" | "false"  (default: semua)
   //   limit   — max rows          (default 500, max 5000)
   //   format  — "json" (default) | "csv"
@@ -216,7 +232,8 @@ module.exports = function createHistoryRouter({ SYMBOLS_LIST, getAllBots }) {
   //     side, result, pnl, rMultiple, openTime, closeTime, ... }
   router.get("/insights", async (req, res) => {
     try {
-      const symbol  = req.query.symbol  || null;
+      const symbol  = resolveHistorySymbol(res, req.query.symbol);
+      if (!symbol) return;
       const limit   = Math.min(safeInt(req.query.limit, 500), 5000);
       const dryRun  = req.query.dry_run === undefined ? null
         : req.query.dry_run === "true";

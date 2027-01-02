@@ -3,11 +3,12 @@
  * Default to the fixed Foundry portfolio. Supply --strategy for component backtests.
  *   node scripts/backtest-af-real.js --source mock --days 120
  *   node scripts/backtest-af-real.js --source db --start 2024-03-17 --end 2026-06-28 --user <userId>
- *   node scripts/backtest-af-real.js --strategy MEAN_REVERSION --symbol BNBUSDT --entry 15m --htf 1h
+ *   node scripts/backtest-af-real.js --strategy MEAN_REVERSION --symbol BTCUSDT --entry 15m --htf 1h
  */
 
 require("dotenv").config();
 const { runRealBacktest } = require("../src/server/services/RealStrategyBacktestService");
+const { normalizeSymbol, symbolNotAllowedError } = require("../src/shared/constants/allowedSymbols");
 
 const args = process.argv.slice(2);
 const get = (flag, def) => {
@@ -19,7 +20,9 @@ const SOURCE = get("--source", "mock");
 const { ingressNormalizeStrategyKey } = require("../src/config/strategyKeyNormalizer");
 const STRAT = ingressNormalizeStrategyKey(get("--strategy", "AF_BOS_DISPLACEMENT"));
 const FOUNDRY = STRAT === "AF_BOS_DISPLACEMENT";
-const SYMBOL = get("--symbol", FOUNDRY ? "BTCUSDT" : "BNBUSDT");
+const SYMBOL = normalizeSymbol(get("--symbol", "BTCUSDT"));
+const symbolError = symbolNotAllowedError(SYMBOL);
+if (symbolError) throw new Error(symbolError.message);
 const ENTRY_TF = get("--entry", "15m");
 const HTF = get("--htf", "1h");
 const DAYS = parseInt(get("--days", "120"), 10);

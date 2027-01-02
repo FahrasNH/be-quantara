@@ -96,7 +96,7 @@ node scripts/walkforward/smart-money-concepts/scalping.js --dry-run
 node scripts/walkforward/smart-money-concepts/scalping-research.js --analyze-only
 
 # SA Swing Gelombang 1+2
-node scripts/walkforward/statistical-arbitrage/swing.js --window 3 --symbol ETHUSDT
+node scripts/walkforward/statistical-arbitrage/swing.js --window 3 --symbol BTCUSDT
 
 # VSA Intraday Sprint 23 GO/NO-GO — 3 windows BTC (2023 / 2024-25 / 2025-26)
 node scripts/walkforward/volume-spread-analysis/intraday.js --dry-run
@@ -153,7 +153,7 @@ scripts/walkforward/
 ├── lib/
 │   ├── paths.js              # REPO_ROOT, windowDir, defaultOutRoot
 │   ├── windows.js            # GAP_POLICY_5 / _8 window SSOT
-│   ├── symbols.js            # DEFAULT_SYMBOLS_5
+│   ├── symbols.js            # BTC-only DEFAULT_SYMBOLS
 │   ├── parseArgs.js          # --dry-run, --window, --symbol, …
 │   ├── summary.js            # NET% table, verdict / promotion gate
 │   ├── auth.js               # Single login for via-api grids

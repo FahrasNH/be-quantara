@@ -127,7 +127,7 @@ async function test(name, fn) {
     control.connectedExchange = "binance";
     const { exchange, symbols } = await ExchangeService.getPerpetualSymbols("u1");
     assert.strictEqual(exchange, "binance");
-    assert.deepStrictEqual(symbols.map((s) => s.symbol), ["BTCUSDT", "ETHUSDT"]);
+    assert.deepStrictEqual(symbols.map((s) => s.symbol), ["BTCUSDT"]);
     assert.deepStrictEqual(symbols[0], { symbol: "BTCUSDT", baseAsset: "BTC", quoteAsset: "USDT", minQty: 0.001 });
     assert.ok(!symbols.some((s) => s.symbol === "ADAUSDT"), "ADA must be excluded by allowlist");
   });
@@ -138,7 +138,7 @@ async function test(name, fn) {
       ExchangeService._clearCaches();
       const { exchange, symbols } = await ExchangeService.getPerpetualSymbols("u1");
       assert.strictEqual(exchange, ex);
-      assert.ok(symbols.length === 2, `${ex} should list 2 symbols`);
+      assert.ok(symbols.length === 1, `${ex} should list only BTCUSDT`);
     }
   });
 
@@ -158,7 +158,7 @@ async function test(name, fn) {
     control.loadMarketsImpl = () => { throw new Error("ETIMEDOUT"); };
     const res = await ExchangeService.getPerpetualSymbols("u1");
     assert.strictEqual(res.stale, true, "should be flagged stale");
-    assert.ok(res.symbols.length === 2, "should return last cached list, not empty");
+    assert.ok(res.symbols.length === 1, "should return last cached BTC list, not empty");
   });
 
   await test("A-AC5: API down with NO cache → 503 (never 500/empty)", async () => {

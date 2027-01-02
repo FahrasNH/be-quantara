@@ -10,7 +10,7 @@
  *   node scripts/walkforward/statistical-arbitrage/swing.js
  *   node scripts/walkforward/statistical-arbitrage/swing.js --dry-run
  *   node scripts/walkforward/statistical-arbitrage/swing.js --local
- *   node scripts/walkforward/statistical-arbitrage/swing.js --window 3 --symbol ETHUSDT
+ *   node scripts/walkforward/statistical-arbitrage/swing.js --window 3 --symbol BTCUSDT
  *
  * Output: tmp/sprint20-sa-swing-walkforward/window-XX/SYMBOL/
  */
@@ -23,7 +23,8 @@ require("dotenv").config({ path: path.join(__dirname, "../../../.env") });
 
 const { REPO_ROOT } = require("../lib/paths");
 const { GAP_POLICY_5, filterWindows } = require("../lib/windows");
-const { DEFAULT_SYMBOLS_5 } = require("../lib/symbols");
+const { DEFAULT_SYMBOLS } = require("../lib/symbols");
+const { isAllowedSymbol, ALLOWED_SYMBOLS } = require("../../../src/shared/constants/allowedSymbols");
 const { parseGridArgs } = require("../lib/parseArgs");
 const { runGrid } = require("../lib/runGridExport");
 const { requireViaApiCredentials, resolveViaApiToken } = require("../lib/auth");
@@ -58,14 +59,18 @@ async function main() {
 
   console.log("SA Swing Gelombang 1+2 walk-forward re-export");
   console.log(`Output: ${OUT_ROOT}`);
-  console.log(`Windows: ${GAP_POLICY_5.length} · Symbols: ${DEFAULT_SYMBOLS_5.join(", ")}`);
+  console.log(`Windows: ${GAP_POLICY_5.length} · Symbols: ${DEFAULT_SYMBOLS.join(", ")}`);
   console.log("Config: entryZ=2.0, zMax=2.5, HTF gate, BTC-residual, mean exit");
 
   requireViaApiCredentials({ dryRun, useLocal, api });
   const token = await resolveViaApiToken({ dryRun, useLocal, api });
 
   const windows = filterWindows(GAP_POLICY_5, windowFilter);
-  const symbols = symbolFilter ? [symbolFilter] : DEFAULT_SYMBOLS_5;
+  const requestedSymbol = symbolFilter ? String(symbolFilter).trim().toUpperCase() : null;
+  if (requestedSymbol && !isAllowedSymbol(requestedSymbol)) {
+    throw new Error(`Walk-forward hanya mendukung ${ALLOWED_SYMBOLS.join(", ")}.`);
+  }
+  const symbols = requestedSymbol ? [requestedSymbol] : DEFAULT_SYMBOLS;
 
   const results = await runGrid({
     windows,

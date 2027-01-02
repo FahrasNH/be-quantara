@@ -1,8 +1,8 @@
 /**
- * Platform allowlist — only these 5 main coins are selectable everywhere
+ * Platform allowlist — BTC is the only selectable coin everywhere
  * (add bot, backtest, market symbols API, etc.). Normalized to *USDT pairs.
  */
-const ALLOWED_BASE_ASSETS = ["BTC", "ETH", "BNB", "XRP", "SOL"];
+const ALLOWED_BASE_ASSETS = ["BTC"];
 
 const ALLOWED_SYMBOLS = ALLOWED_BASE_ASSETS.map((b) => `${b}USDT`);
 

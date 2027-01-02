@@ -12,17 +12,20 @@ require("dotenv").config();
 const fs = require("fs");
 const db = require("../src/infrastructure/db/database");
 const XaiTrainingService = require("../src/server/services/XaiTrainingService");
+const { normalizeSymbol, symbolNotAllowedError } = require("../src/shared/constants/allowedSymbols");
 
 function parseArgs() {
-  const args = { limit: 500 };
+  const args = { limit: 500, symbol: "BTCUSDT" };
   for (const arg of process.argv.slice(2)) {
     const [k, v] = arg.replace(/^--/, "").split("=");
     if (k === "userId") args.userId = v;
-    else if (k === "symbol") args.symbol = v;
+    else if (k === "symbol") args.symbol = normalizeSymbol(v);
     else if (k === "limit") args.limit = parseInt(v, 10);
     else if (k === "out") args.out = v;
     else if (k === "upload") args.upload = v !== "false";
   }
+  const symbolError = symbolNotAllowedError(args.symbol);
+  if (symbolError) throw new Error(symbolError.message);
   return args;
 }
 

@@ -6,7 +6,7 @@ const { Router } = require("express");
 const db = require("../../infrastructure/db/database");
 const ExchangeService = require("../../services/ExchangeService");
 const { symbolsRateLimiter } = require("../../middleware/marketRateLimiter");
-const { filterAllowedSymbolStrings, isAllowedSymbol } = require("../../shared/constants/allowedSymbols");
+const { filterAllowedSymbolStrings, isAllowedSymbol, symbolNotAllowedError } = require("../../shared/constants/allowedSymbols");
 const { pairClassifier } = require("../../infrastructure/classification/PairClassifier");
 const { getPairTierMetrics } = require("../services/MarketSnapshotService");
 
@@ -147,6 +147,10 @@ module.exports = function createMarketRouter({ sharedClient, bots, getBot, SYMBO
       const symbol = (req.params.symbol || "").toUpperCase().trim();
       if (!symbol) {
         return res.status(400).json({ ok: false, message: "symbol param required" });
+      }
+      const symbolError = symbolNotAllowedError(symbol);
+      if (symbolError) {
+        return res.status(symbolError.status).json({ ok: false, message: symbolError.message, code: symbolError.code });
       }
       const metrics = await getPairTierMetrics(sharedClient, symbol).catch(() => null);
       const result = pairClassifier.classify(symbol, metrics);

@@ -24,7 +24,7 @@ const cfg = {
   BITGET_PASSPHRASE: process.env.BITGET_PASSPHRASE || "",
 
   // ── Market data (simbol untuk ticker & backtest publik) ─────────────────────
-  SYMBOLS_RAW: process.env.SYMBOLS || process.env.SYMBOL || "BTCUSDT,ETHUSDT,BNBUSDT,XRPUSDT,SOLUSDT",
+  SYMBOLS_RAW: process.env.SYMBOLS || process.env.SYMBOL || "BTCUSDT",
   SYMBOL:      process.env.SYMBOL  || "BTCUSDT",
 
   // ── Telegram notifications ──────────────────────────────────────────────────
@@ -157,13 +157,13 @@ const cfg = {
 
   // Daftar simbol untuk market data (platform allowlist only)
   get symbolsList() {
-    const { filterAllowedSymbolStrings } = require("../shared/constants/allowedSymbols");
+    const { filterAllowedSymbolStrings, ALLOWED_SYMBOLS } = require("../shared/constants/allowedSymbols");
     const parsed = this.SYMBOLS_RAW
       .split(",")
       .map(s => s.trim().toUpperCase())
       .filter(Boolean);
     const filtered = filterAllowedSymbolStrings(parsed);
-    return filtered.length > 0 ? filtered : filterAllowedSymbolStrings([]);
+    return filtered.length > 0 ? filtered : [...ALLOWED_SYMBOLS];
   },
 
   // Apakah ada API key fallback yang valid (bukan placeholder)

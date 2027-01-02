@@ -5,9 +5,9 @@
  * Generic walk-forward export for any strategyKey × tradeType.
  *
  * Grid policy:
- *   Scalping  → GAP_POLICY_8 × BTCUSDT (override with --symbol)
- *   Intraday  → GAP_POLICY_5 × DEFAULT_SYMBOLS_5
- *   Swing     → GAP_POLICY_5 × DEFAULT_SYMBOLS_5
+ *   Scalping  → GAP_POLICY_8 × BTCUSDT (explicit --symbol must be BTCUSDT)
+ *   Intraday  → GAP_POLICY_5 × DEFAULT_SYMBOLS
+ *   Swing     → GAP_POLICY_5 × DEFAULT_SYMBOLS
  *
  * Output: tmp/<prefix>-<type>-walkforward/window-XX[/SYMBOL]/
  */
@@ -17,7 +17,8 @@ const path = require("path");
 
 const { REPO_ROOT } = require("./paths");
 const { GAP_POLICY_5, GAP_POLICY_8, VSA_INTRADAY_3, filterWindows } = require("./windows");
-const { DEFAULT_SYMBOLS_5 } = require("./symbols");
+const { DEFAULT_SYMBOLS } = require("./symbols");
+const { isAllowedSymbol, ALLOWED_SYMBOLS } = require("../../../src/shared/constants/allowedSymbols");
 const { parseGridArgs } = require("./parseArgs");
 const { runGrid } = require("./runGridExport");
 const { collectSummary, printSummaryTable, printVerdict } = require("./summary");
@@ -48,8 +49,8 @@ function resolveGrid(tradeType) {
   }
   return {
     windows: GAP_POLICY_5,
-    defaultSymbols: DEFAULT_SYMBOLS_5,
-    label: "5×5 promotion gate",
+    defaultSymbols: DEFAULT_SYMBOLS,
+    label: "5-window promotion gate",
   };
 }
 
@@ -84,7 +85,11 @@ async function walkforwardMain({ strategyKey, tradeType, slug, windowsOverride =
   const api = process.env.DATASET_EXPAND_API_URL;
 
   const windows = filterWindows(windowsOverride || grid.windows, windowFilter);
-  const symbols = symbolFilter ? [symbolFilter] : grid.defaultSymbols;
+  const requestedSymbol = symbolFilter ? String(symbolFilter).trim().toUpperCase() : null;
+  if (requestedSymbol && !isAllowedSymbol(requestedSymbol)) {
+    throw new Error(`Walk-forward hanya mendukung ${ALLOWED_SYMBOLS.join(", ")}.`);
+  }
+  const symbols = requestedSymbol ? [requestedSymbol] : grid.defaultSymbols;
 
   if (!windows.length) {
     console.error(`Unknown window: ${windowFilter}`);

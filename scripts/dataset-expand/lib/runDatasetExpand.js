@@ -30,6 +30,7 @@ const { resolveFeeSchedule } = require("../../../src/shared/constants/exchangeFe
 const { isPortfolioStrategy, isRetiredStrategy } = require("../../../src/config/strategyKeyNormalizer");
 const { naturalTypeOrder, SLUG_BY_KEY } = require("./strategyRegistry");
 const { runViaApi, loginForToken } = require("./viaApi");
+const { normalizeSymbol, isAllowedSymbol, ALLOWED_SYMBOLS } = require("../../../src/shared/constants/allowedSymbols");
 
 const CORE_CSV_KEYS = [
   "id", "symbol", "side", "strategy", "component", "entryPrice", "exitPrice",
@@ -60,9 +61,16 @@ function parseArgs(argv = process.argv.slice(2)) {
   const viaApi = !mock
     && (argv.includes("--via-api")
       || (!argv.includes("--local") && !cacheOnly && sourceArg !== "local"));
+  const symbols = (quick ? "BTCUSDT" : get("--symbols", "BTCUSDT"))
+    .split(",")
+    .map((s) => normalizeSymbol(s))
+    .filter(Boolean);
+  const disallowed = symbols.filter((symbol) => !isAllowedSymbol(symbol));
+  if (disallowed.length > 0) {
+    throw new Error(`Dataset expansion hanya mendukung ${ALLOWED_SYMBOLS.join(", ")}. Tidak didukung: ${disallowed.join(", ")}`);
+  }
   return {
-    symbols: (quick ? "BTCUSDT" : get("--symbols", "BTCUSDT"))
-      .split(",").map((s) => s.trim()).filter(Boolean),
+    symbols,
     days: quick ? 30 : parseInt(get("--days", ""), 10),
     source: mock ? "mock" : "real",
     exchange: get("--exchange", "binance").toLowerCase(),

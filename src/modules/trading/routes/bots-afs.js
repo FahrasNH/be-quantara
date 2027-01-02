@@ -343,9 +343,9 @@ module.exports = function createBotsRouter(helpers) {
    *   accountEquity: 58.28,
    *   maxUtilization: 0.8,
    *   totalBudget: 46.63,
-   *   committed: { BTCUSDT: 0, ETHUSDT: 0, SOLUSDT: 0 },
+   *   committed: { BTCUSDT: 0 },
    *   remaining: 46.63,
-   *   minimumForLeverage2x: { BTCUSDT: 47.47, ETHUSDT: 23.50, SOLUSDT: 4.73 }
+   *   minimumForLeverage2x: { BTCUSDT: 47.47 }
    * }
    */
   router.get(
@@ -383,10 +383,6 @@ module.exports = function createBotsRouter(helpers) {
       // Untuk user, kami estimasi dengan asumsi size minimum per pair + ATR% rata-rata
       const minMarginEstimate = {
         BTCUSDT: 47.47,  // ~0.001 BTC × $47,000 / 2x leverage
-        ETHUSDT: 23.50,  // ~0.01 ETH × $2,350 / 2x
-        SOLUSDT: 4.73,   // ~0.1 SOL × $94.60 / 2x
-        BNBUSDT: 11.75,  // ~0.05 BNB × $470 / 2x
-        XRPUSDT: 5.00,   // ~10 XRP × $1.00 / 2x
       };
 
       // Breakdown committed per symbol dari reservations

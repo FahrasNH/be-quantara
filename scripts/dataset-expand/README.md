@@ -152,7 +152,7 @@ node scripts/walkforward/smart-money-concepts/intraday.js --dry-run
 node scripts/walkforward/smart-money-concepts/intraday.js
 
 # Single cell
-node scripts/walkforward/smart-money-concepts/intraday.js --window 3 --symbol BNBUSDT
+node scripts/walkforward/smart-money-concepts/intraday.js --window 3 --symbol BTCUSDT
 
 # Re-print NET% table from existing stats.json
 node scripts/walkforward/smart-money-concepts/intraday.js --summary-only

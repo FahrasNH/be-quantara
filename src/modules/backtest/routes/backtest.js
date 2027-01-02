@@ -580,6 +580,7 @@ module.exports = function createBacktestRouter(context) {
    */
   router.get("/:symbol/summary", asyncHandler(async (req, res) => {
     const { symbol } = req.params;
+    if (rejectDisallowedSymbol(res, symbol)) return;
     const summary = await BacktestLoader.loadSummary(symbol);
 
     if (!summary) {
@@ -602,6 +603,7 @@ module.exports = function createBacktestRouter(context) {
    */
   router.get("/:symbol/equity", asyncHandler(async (req, res) => {
     const { symbol } = req.params;
+    if (rejectDisallowedSymbol(res, symbol)) return;
     const equity = await BacktestLoader.loadEquityCurve(symbol);
 
     if (!equity || equity.length === 0) {
@@ -625,6 +627,7 @@ module.exports = function createBacktestRouter(context) {
    */
   router.get("/:symbol/trades", asyncHandler(async (req, res) => {
     const { symbol } = req.params;
+    if (rejectDisallowedSymbol(res, symbol)) return;
     const { limit = 50, offset = 0 } = req.query;
     const pageLimit = Math.min(parseInt(limit) || 50, 200);
     const pageOffset = parseInt(offset) || 0;
@@ -659,6 +662,7 @@ module.exports = function createBacktestRouter(context) {
     const { symbol } = req.body;
 
     if (symbol) {
+      if (rejectDisallowedSymbol(res, symbol)) return;
       BacktestLoader.clearCache(symbol);
       res.json({
         ok: true,
@@ -703,6 +707,8 @@ module.exports = function createBacktestRouter(context) {
     const { symbol, backtest_id, format = "html", include_charts = true, include_trade_details = true } =
       req.body;
 
+    if (symbol && rejectDisallowedSymbol(res, symbol)) return;
+
     if (!symbol && !backtest_id) {
       return res.status(400).json({
         ok: false,
@@ -744,6 +750,8 @@ module.exports = function createBacktestRouter(context) {
   router.post("/report/email", asyncHandler(async (req, res) => {
     const { symbol, backtest_id, email, include_charts = true, include_trade_details = true } = req.body;
 
+    if (symbol && rejectDisallowedSymbol(res, symbol)) return;
+
     if (!symbol && !backtest_id) {
       return res.status(400).json({
         ok: false,
@@ -775,6 +783,8 @@ module.exports = function createBacktestRouter(context) {
   router.get("/optimize", asyncHandler(async (req, res) => {
     const { symbol, backtest_id, useAi } = req.query;
 
+    if (symbol && rejectDisallowedSymbol(res, symbol)) return;
+
     if (!symbol && !backtest_id) {
       return res.status(400).json({
         ok: false,
@@ -804,6 +814,8 @@ module.exports = function createBacktestRouter(context) {
    */
   router.post("/optimize", asyncHandler(async (req, res) => {
     const { symbol, backtest_id, metrics } = req.body || {};
+
+    if (symbol && rejectDisallowedSymbol(res, symbol)) return;
 
     if (!metrics && !symbol && !backtest_id) {
       return res.status(400).json({

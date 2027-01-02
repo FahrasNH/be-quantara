@@ -5,9 +5,9 @@
 const { isAllowedSymbol, ALLOWED_SYMBOLS } = require("../constants/allowedSymbols");
 
 // RFC-5321-safe email: rejects quotes, semicolons, HTML special chars
-const EMAIL_RE = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 // Username: alphanumeric + _ . - only, 3-30 chars (no HTML/script injection)
-const USERNAME_RE = /^[a-zA-Z0-9_.\-]{3,30}$/;
+const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,30}$/;
 
 function validateLoginInput(req, res, next) {
   const { email, password } = req.body;
@@ -117,7 +117,7 @@ function validateSymbolFormat(req, res, next) {
       ok: false,
       statusCode: 400,
       message: 'Invalid symbol format',
-      errors: ['Symbol must be in format: BTCUSDT, ETHUSDT, etc.'],
+      errors: ['Symbol must be BTCUSDT.'],
     });
   }
 

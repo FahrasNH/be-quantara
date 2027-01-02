@@ -27,9 +27,17 @@ const metaSelector           = require("../../../core/research-engine/MetaSelect
 const ShadowCollectionService = require("../services/ShadowCollectionService");
 const { notifyInfo }         = require("../../../infrastructure/notifications/TelegramNotifier");
 const prisma                 = require("../../../infrastructure/db/prismaClient");
+const { symbolNotAllowedError } = require("../../../shared/constants/allowedSymbols");
 
 // autoSelector is the tier flag for MetaSelector recommend/history (FOUNDRY lacks it).
 const requireAutoSelector = requireFeature("autoSelector");
+
+function rejectDisallowedSymbol(res, symbol) {
+  const error = symbolNotAllowedError(symbol);
+  if (!error) return false;
+  res.status(error.status).json({ ok: false, error: error.message, code: error.code });
+  return true;
+}
 
 // Sprint 6 / RAG-PROD-1 — lazy-loaded MLShadowService
 let _mlShadowService = null;
@@ -108,6 +116,7 @@ module.exports = function createMetaSelectorRouter(wssOrRef = null) {
   router.get("/recommend/:symbol", requireAutoSelector, async (req, res) => {
     try {
       const symbol   = req.params.symbol.toUpperCase();
+      if (rejectDisallowedSymbol(res, symbol)) return;
       const { strategies } = req.query;
 
       // Parse available strategies from query param or fallback to common list
@@ -150,6 +159,7 @@ module.exports = function createMetaSelectorRouter(wssOrRef = null) {
   router.get("/history/:symbol", requireAutoSelector, async (req, res) => {
     try {
       const symbol = req.params.symbol.toUpperCase();
+      if (rejectDisallowedSymbol(res, symbol)) return;
       const limit  = Math.min(parseInt(req.query.limit || "50", 10), 200);
       const recs   = await metaSelector.getRecommendationHistory(symbol, limit);
       return res.json({ ok: true, symbol, recommendations: recs });

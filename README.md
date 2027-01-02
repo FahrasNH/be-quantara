@@ -254,12 +254,12 @@ Bot akan kirim notif setiap kali ada trade terbuka/tertutup.
 ## Backtest Advanced
 
 ```bash
-# Backtest Bitget ETHUSDT 180 hari dengan parameter custom
-node backtest.js --symbol ETHUSDT --days 180 --ema-fast 12 --ema-slow 26
+# Backtest BTCUSDT 180 hari dengan parameter custom
+node backtest.js --symbol BTCUSDT --days 180 --ema-fast 12 --ema-slow 26
 
 # Backtest OKX menggunakan data live dari API publik OKX
 node backtest.js --exchange okx --symbol BTC-USDT-SWAP
-node backtest.js --exchange okx --symbol ETH-USDT-SWAP --days 180
+node backtest.js --exchange okx --symbol BTC-USDT-SWAP --days 180
 
 # Ekspor hasil ke CSV
 node backtest.js --export

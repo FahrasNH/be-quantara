@@ -26,10 +26,8 @@ function test(name, fn) {
 
 console.log("allowedSymbols — platform coin allowlist\n");
 
-test("ALLOWED_SYMBOLS is exactly BTC, ETH, BNB, XRP, SOL", () => {
-  assert.deepStrictEqual(ALLOWED_SYMBOLS, [
-    "BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT",
-  ]);
+test("ALLOWED_SYMBOLS is exactly BTCUSDT", () => {
+  assert.deepStrictEqual(ALLOWED_SYMBOLS, ["BTCUSDT"]);
 });
 
 test("normalizeSymbol handles CCXT and raw forms", () => {
@@ -38,8 +36,9 @@ test("normalizeSymbol handles CCXT and raw forms", () => {
   assert.strictEqual(normalizeSymbol("ETH"), "ETHUSDT");
 });
 
-test("isAllowedSymbol rejects non-main coins", () => {
+test("isAllowedSymbol rejects non-BTC coins", () => {
   assert.strictEqual(isAllowedSymbol("BTCUSDT"), true);
+  assert.strictEqual(isAllowedSymbol("ETHUSDT"), false);
   assert.strictEqual(isAllowedSymbol("ADAUSDT"), false);
   assert.strictEqual(isAllowedSymbol("1000PEPEUSDT"), false);
 });
@@ -52,14 +51,14 @@ test("filterAllowedSymbolRows keeps only allowlisted pairs", () => {
   ];
   assert.deepStrictEqual(
     filterAllowedSymbolRows(rows).map((r) => r.symbol),
-    ["BTCUSDT", "SOLUSDT"]
+    ["BTCUSDT"]
   );
 });
 
 test("filterAllowedSymbolStrings preserves canonical order", () => {
   assert.deepStrictEqual(
     filterAllowedSymbolStrings(["SOLUSDT", "DOGEUSDT", "ETHUSDT"]),
-    ["ETHUSDT", "SOLUSDT"]
+    []
   );
 });
 

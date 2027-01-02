@@ -18,6 +18,7 @@ const path = require("path");
 const { runMultiTypeBacktest } = require("../src/modules/backtest/services/RealStrategyBacktestService");
 const { applyStrategyJobDefaults } = require("../src/modules/backtest/services/runBacktestJob");
 const { resolveFeeSchedule } = require("../src/shared/constants/exchangeFeeSchedules");
+const { normalizeSymbol, symbolNotAllowedError } = require("../src/shared/constants/allowedSymbols");
 
 const ROOT = path.resolve(__dirname, "..");
 const DATA_ROOT = path.join(ROOT, "backtest-reports", "wyckoff-10y-data", "parsed");
@@ -53,8 +54,11 @@ function parseArgs(argv = process.argv.slice(2)) {
   if (!(capital > 0)) throw new Error("--capital must be > 0");
   if (!(bootstrap >= 0)) throw new Error("--bootstrap must be >= 0");
   if (end <= start) throw new Error("--end must be after --start");
+  const symbol = normalizeSymbol(argValue(argv, "--symbol", "BTCUSDT"));
+  const symbolError = symbolNotAllowedError(symbol);
+  if (symbolError) throw new Error(symbolError.message);
   return {
-    symbol: String(argValue(argv, "--symbol", "BTCUSDT")).toUpperCase(),
+    symbol,
     start,
     endExclusive: end,
     capital,

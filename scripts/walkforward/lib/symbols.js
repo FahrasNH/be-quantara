@@ -1,11 +1,11 @@
 "use strict";
 
-/** Default 5-coin allowlist for multi-symbol walk-forward promotion grids. */
-const DEFAULT_SYMBOLS_5 = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"];
+/** Default BTC-only symbol set for walk-forward promotion grids. */
+const DEFAULT_SYMBOLS = ["BTCUSDT"];
 
 const DEFAULT_SYMBOL_BTC = ["BTCUSDT"];
 
 module.exports = {
-  DEFAULT_SYMBOLS_5,
+  DEFAULT_SYMBOLS,
   DEFAULT_SYMBOL_BTC,
 };
