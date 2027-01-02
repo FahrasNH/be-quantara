@@ -10,6 +10,7 @@ const https = require("https");
 
 const BITGET_BASE = "https://api.bitget.com";
 const { withExchangeGate } = require("./exchangeRateGate");
+const { BITGET_BTC_COLLATERAL_POLICY } = require("../../config/marginPolicy");
 const RETRYABLE_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|socket disconnected|TLS|timeout|network|aborted/i;
 // Rate-limit signals — Bitget's vocabulary (HTTP 429 / code 30007 "request over limit"
 // / "too many requests" / "too frequent"). Same class of bug as the OKX 50011 candle
@@ -18,6 +19,12 @@ const RATE_LIMIT_RE = /Too many requests|too frequent|over limit|rate.?limit|rat
 
 // Paksa IPv4 — sering lebih stabil dari IPv6 untuk api.bitget.com di beberapa jaringan.
 const httpsAgent = new https.Agent({ family: 4, keepAlive: true });
+
+// Account-mode/collateral reads are shared by all four tier engines.  The key
+// is only the API key (never logged); failures are not cached so a user can
+// correct the Bitget setting and retry immediately.
+const BTC_COLLATERAL_CACHE_TTL_MS = 5 * 60 * 1000;
+const btcCollateralCache = new Map();
 
 async function bitgetGet(path, params, { retries = 3, timeout = 25_000 } = {}) {
   let lastErr;
@@ -227,6 +234,148 @@ class BitgetCCXTClient {
   // ACCOUNT
   // ─────────────────────────────────────────────
 
+  /**
+   * Call a Bitget UTA endpoint through CCXT's authenticated request helper.
+   * CCXT does not expose all UTA account-management endpoints as convenience
+   * methods, but it does provide the correct signed transport for the `uta`
+   * API namespace.
+   */
+  async _utaRequest(path, method = "GET", params = {}) {
+    const response = await this.exchange.request(path, ["private", "uta"], method, params);
+    const code = String(response?.code ?? "");
+    if (code && code !== "00000") {
+      const error = new Error(response?.msg || `Bitget UTA request failed (${code})`);
+      error.exchangeCode = code;
+      throw error;
+    }
+    return response;
+  }
+
+  _unwrapUtaData(response) {
+    const data = response?.data;
+    if (Array.isArray(data)) return data[0] || {};
+    return data && typeof data === "object" ? data : {};
+  }
+
+  async getAccountSettings() {
+    return this._unwrapUtaData(await this._utaRequest("v3/account/settings"));
+  }
+
+  async getCollateralType() {
+    return this._unwrapUtaData(await this._utaRequest("v3/account/collateral-type"));
+  }
+
+  _collateralCoins(collateral) {
+    const raw = collateral?.collateralCoins
+      ?? collateral?.collateralCoinList
+      ?? collateral?.coins
+      ?? collateral?.coinList
+      ?? [];
+    const values = Array.isArray(raw) ? raw : String(raw).split(/[ ,|]+/);
+    return values
+      .map((coin) => (typeof coin === "object" ? coin.coin || coin.symbol : coin))
+      .map((coin) => String(coin || "").trim().toUpperCase())
+      .filter(Boolean);
+  }
+
+  _btcCollateralError(message, cause = null) {
+    const error = new Error(`Bitget BTC collateral belum siap: ${message}`);
+    error.code = "BTC_COLLATERAL_NOT_READY";
+    error.statusCode = 503;
+    if (cause) error.cause = cause;
+    return error;
+  }
+
+  /**
+   * Ensure the connected Bitget account can use BTC as collateral for every
+   * USDT-M tier.  We intentionally do not switch Basic → Advanced here: that
+   * is an account-level choice which must be made by the user in Bitget.
+   * Missing BTC in an already-Advanced custom list is safe to enable through
+   * the documented collateral-type endpoint, then verified by a fresh read.
+   */
+  async ensureBtcCollateral() {
+    const cacheKey = this.exchange.apiKey || "anonymous";
+    const cached = btcCollateralCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < BTC_COLLATERAL_CACHE_TTL_MS) {
+      return cached.policy;
+    }
+
+    try {
+      const settings = await this.getAccountSettings();
+      const accountLevel = String(
+        settings.accountLevel ?? settings.accountMode ?? settings.mode ?? ""
+      ).toLowerCase();
+      const assetMode = String(
+        settings.assetMode ?? settings.accountAssetMode ?? settings.marginMode ?? ""
+      ).toLowerCase();
+      const advanced = accountLevel === "advanced" || assetMode === "multi_assets";
+      if (!advanced) {
+        throw this._btcCollateralError(
+          "ubah Account Mode Bitget ke UTA Advanced / Multi-Asset terlebih dahulu"
+        );
+      }
+
+      let collateral = await this.getCollateralType();
+      const collateralType = String(
+        collateral.collateralType ?? collateral.type ?? ""
+      ).toLowerCase();
+      const allCollateral = ["all", "mainstream", "all_coins", "all_assets"].includes(collateralType);
+      let coins = this._collateralCoins(collateral);
+      const hasBtc = allCollateral || coins.includes("BTC");
+      const hasUsdt = allCollateral || coins.includes("USDT");
+
+      if (!hasBtc || !hasUsdt) {
+        await this._utaRequest("v3/account/set-collateral-type", "POST", {
+          collateralType: "custom",
+          // USDT remains mandatory for USDT-M settlement; BTC is the added
+          // collateral, not a replacement for the contract settlement coin.
+          collateralCoins: "BTC,USDT",
+        });
+        collateral = await this.getCollateralType();
+        coins = this._collateralCoins(collateral);
+      }
+
+      const finalType = String(
+        collateral.collateralType ?? collateral.type ?? ""
+      ).toLowerCase();
+      const finalAll = ["all", "mainstream", "all_coins", "all_assets"].includes(finalType);
+      const finalHasBtc = finalAll || coins.includes("BTC");
+      const finalHasUsdt = finalAll || coins.includes("USDT");
+      if (!finalHasBtc || !finalHasUsdt) {
+        throw this._btcCollateralError(
+          "BTC dan USDT belum aktif sebagai collateral; periksa kembali pengaturan UTA"
+        );
+      }
+
+      const policy = {
+        ...BITGET_BTC_COLLATERAL_POLICY,
+        accountLevel: accountLevel || null,
+        assetMode: assetMode || null,
+        activeCollateralType: finalType || "custom",
+        activeCollateralCoins: finalAll ? ["ALL"] : coins,
+      };
+      btcCollateralCache.set(cacheKey, { ts: Date.now(), policy });
+      return policy;
+    } catch (err) {
+      if (err?.code === "BTC_COLLATERAL_NOT_READY") throw err;
+      throw this._btcCollateralError(
+        "gagal memverifikasi UTA Multi-Asset atau izin API Account belum aktif",
+        err
+      );
+    }
+  }
+
+  _rawAccountRow(balance, marginCoin = "USDT") {
+    const data = balance?.info?.data;
+    const rows = Array.isArray(data) ? data : (data ? [data] : []);
+    return rows.find((row) => (row.marginCoin || row.coin) === marginCoin) || rows[0] || null;
+  }
+
+  _numberOrNull(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
   async getBalance(marginCoin = "USDT") {
     try {
       // type:"swap" → futures USDT-M wallet (umcbl), bukan spot
@@ -234,6 +383,7 @@ class BitgetCCXTClient {
 
       // CCXT Bitget kadang mengembalikan key "USDT" atau "total"/"free"/"used" di root.
       // Coba berbagai path agar robust.
+      const rawRow = this._rawAccountRow(balance, marginCoin);
       const coin = balance[marginCoin]
         || balance?.info?.data?.find?.(d => d.marginCoin === marginCoin)
         || null;
@@ -245,24 +395,61 @@ class BitgetCCXTClient {
       if (!coin) {
         // Fallback (dari HEAD): objek coin tak ketemu → baca peta root-level
         // balance.free/used/total[marginCoin] langsung agar tetap robust.
-        const free  = balance?.free?.[marginCoin]  ?? 0;
-        const used  = balance?.used?.[marginCoin]  ?? 0;
-        const total = balance?.total?.[marginCoin] ?? 0;
+        const free  = this._numberOrNull(rawRow?.crossedMaxAvailable)
+          ?? this._numberOrNull(rawRow?.available)
+          ?? Number(balance?.free?.[marginCoin] ?? 0);
+        const used  = Number(balance?.used?.[marginCoin] ?? 0);
+        const total = this._numberOrNull(rawRow?.accountEquity)
+          ?? Number(balance?.total?.[marginCoin] ?? 0);
         if (total > 0 || free > 0) {
-          return { available: free, equity: total || (free + used + unrealizedPL), unrealizedPL };
+          return {
+            available: free,
+            equity: total || (free + used + unrealizedPL),
+            unrealizedPL,
+            marginCoin: "USDT",
+            collateralCoin: "BTC",
+            collateralType: "multi_asset",
+            adjustedEquity: total || (free + used + unrealizedPL),
+            btcEquity: this._numberOrNull(rawRow?.btcEquity) ?? 0,
+          };
         }
-        return { available: 0, equity: 0, unrealizedPL: 0 };
+        return {
+          available: 0,
+          equity: 0,
+          unrealizedPL: 0,
+          marginCoin: "USDT",
+          collateralCoin: "BTC",
+          collateralType: "multi_asset",
+          adjustedEquity: 0,
+          btcEquity: this._numberOrNull(rawRow?.btcEquity) ?? 0,
+        };
       }
 
       // Equity = saldo + margin terkunci + floating PnL. `coin.total` (free+used)
       // dari CCXT umumnya SUDAH termasuk unrealized untuk swap; jika tidak, kita
       // jadikan equity = total bila tersedia, else (free+used)+unrealized.
-      const free  = coin.free ?? coin.available ?? 0;
+      // In UTA Multi-Asset mode, `crossedMaxAvailable` is the amount that can
+      // actually be used as cross margin.  CCXT's `free` may map to
+      // `maxTransferOut`, which is a wallet-transfer limit and can understate
+      // the trading budget.  Keep USDT as the settlement/margin API argument.
+      const free  = this._numberOrNull(rawRow?.crossedMaxAvailable)
+        ?? this._numberOrNull(rawRow?.available)
+        ?? Number(coin.free ?? coin.available ?? 0);
       const used  = coin.used ?? 0;
-      const total = Number.isFinite(coin.total) ? coin.total : free + used;
+      const total = this._numberOrNull(rawRow?.accountEquity)
+        ?? (Number.isFinite(coin.total) ? coin.total : free + used);
       const equity = total > 0 ? total : free + used + unrealizedPL;
 
-      return { available: free, equity, unrealizedPL };
+      return {
+        available: free,
+        equity,
+        unrealizedPL,
+        marginCoin: "USDT",
+        collateralCoin: "BTC",
+        collateralType: "multi_asset",
+        adjustedEquity: equity,
+        btcEquity: this._numberOrNull(rawRow?.btcEquity) ?? 0,
+      };
     } catch (err) {
       throw new Error(`getBalance error: ${err.message}`);
     }

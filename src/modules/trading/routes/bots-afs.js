@@ -33,6 +33,7 @@ module.exports = function createBotsRouter(helpers) {
   const { mergeBotStartOverrides } = require("../services/botConfigMerge");
   const db = require("../../../infrastructure/db/database");
   const envCfg = require("../../../config/env");
+  const { getMarginPolicy } = require("../../../config/marginPolicy");
 
   // Feature flag: Auto Multi-Strategy Execution per Coin. Default ON untuk staging
   // dry-run (TASK 4.3), OFF di production via MULTI_STRATEGY_ENABLED=false.
@@ -362,7 +363,10 @@ module.exports = function createBotsRouter(helpers) {
       let maxConcurrentPositions;
       let maxActiveBots;
       let botCount = null;
+      let marginPolicy = getMarginPolicy("bitget");
       try {
+        const connectedExchange = await require("../services/ExchangeService").getConnectedExchange(userId);
+        marginPolicy = getMarginPolicy(connectedExchange || "bitget");
         const tier = await getUserTier(userId);
         maxConcurrentPositions = getMaxConcurrentPositions(tier);
         maxActiveBots = getMaxActiveBots(tier);
@@ -406,6 +410,7 @@ module.exports = function createBotsRouter(helpers) {
         openCount,
         maxActiveBots,
         botCount,
+        marginPolicy,
       });
     })
   );
@@ -890,9 +895,17 @@ module.exports = function createBotsRouter(helpers) {
           try {
             const bal = await getCachedBalance(userId, exchangeType, {
               apiKey: decryptedApiKey, apiSecret: decryptedApiSecret, apiPassphrase: decryptedPassphrase,
-            });
+            }, { prepareMargin: exchangeType === "bitget" });
             equity = (bal?.equity > 0 ? bal.equity : bal?.available) || 0;
           } catch (e) {
+            if (e?.code === "BTC_COLLATERAL_NOT_READY") {
+              return res.status(503).json({
+                ok: false,
+                statusCode: 503,
+                code: e.code,
+                message: "Bitget belum siap memakai BTC sebagai margin. Ubah Account Mode ke UTA Advanced / Multi-Asset dan aktifkan BTC + USDT sebagai collateral, lalu coba lagi.",
+              });
+            }
             return res.status(503).json({
               ok: false,
               statusCode: 503,

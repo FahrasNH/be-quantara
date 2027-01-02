@@ -15,6 +15,7 @@ const { isDuplicate } = require("../../../core/signal-engine/signalIdempotency")
 const { meanReversionRegimeFilter } = require("../../../core/signal-engine/htfRegimeFilter");
 const { computeDailyTrendStrength, getRegimeForDate, applyRegimeGate } = require("../../../core/signal-engine/dailyRegimeGate");
 const { getStrategy } = require("#config/strategyDefaults.js");
+const { getMarginPolicy } = require("../../../config/marginPolicy");
 const {
   requiresHtfFailClosed,
   shouldBlockHtfDirectional,
@@ -117,6 +118,7 @@ class BotEngine extends EventEmitter {
 
     const exchangeType = (configOverrides.exchangeType || "bitget").toLowerCase();
     const ei   = getExchangeInfo(exchangeType);
+    const marginPolicy = getMarginPolicy(exchangeType);
     // Resolve the runtime mode before loading strategy defaults so an old DB
     // strategy cannot leak across a live/dry-run boundary.
     const runtimeDryRun = isDryRunMode(configOverrides.dryRun);
@@ -161,7 +163,12 @@ class BotEngine extends EventEmitter {
       // ── Exchange (server config, tidak berubah per user) ──────────────────
       exchange:      exchangeType,
       exchangeLabel: ei.label,
-      marginCoin:    "USDT",
+      // BTC collateral is configured at Bitget UTA account level.  The
+      // BTCUSDT contract and every order endpoint still use USDT settlement;
+      // never pass collateralCoin as marginCoin to USDT-M orders.
+      marginCoin:    marginPolicy.settlementCoin,
+      collateralCoin: marginPolicy.collateralCoin,
+      marginPolicy,
 
       // ── Identitas bot (dari DB via configOverrides) ───────────────────────
       // Default aman jika tidak ada override
@@ -989,6 +996,7 @@ class BotEngine extends EventEmitter {
     banner.push(`Mode       : ${this.config.dryRun ? "DRY RUN (simulasi)" : "LIVE TRADING"}`);
     banner.push(`Exchange   : ${this.config.exchangeLabel}`);
     banner.push(`Symbol     : ${this.config.symbol}`);
+    banner.push(`Margin     : ${this.config.collateralCoin} collateral · ${this.config.marginCoin}-M settlement`);
     banner.push(`Interval   : ${this.config.interval}`);
     banner.push(`Strategi   : ${stratLabel(this.config.strategyKey)}`);
     banner.push(`EMA        : Fast(${this.config.emaFast}) / Slow(${this.config.emaSlow})`);
@@ -1004,6 +1012,12 @@ class BotEngine extends EventEmitter {
       this.state.capital = this.state.startCapital = this.config.capital || 500;
     } else {
       try {
+        // Live Bitget must have BTC enabled as UTA Multi-Asset collateral before
+        // balance sizing or any order can proceed.  Dry-run intentionally keeps
+        // its simulation path independent from account-mode configuration.
+        if (!this.config.dryRun && typeof this.client.ensureBtcCollateral === "function") {
+          await this.client.ensureBtcCollateral();
+        }
         // Use pre-fetched balance from MultiStrategyCoordinator if available (avoids
         // N redundant getBalance() calls when N engines share the same coin/account).
         const bal = this.config.sharedBalance

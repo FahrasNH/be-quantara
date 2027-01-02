@@ -36,6 +36,7 @@
 const EventEmitter = require("events");
 const { resolveConflicts } = require("../../../core/signal-engine/SignalConflictResolver");
 const { STRATEGY_ABBREV } = require("../../../config/strategyKeyNormalizer");
+const { getMarginPolicy } = require("../../../config/marginPolicy");
 const {
   isDryRunMode,
   resolveDryRunStrategies,
@@ -122,6 +123,7 @@ class MultiStrategyCoordinator extends EventEmitter {
       strategyGroup: this.strategies,
       capitalPerStrategy: this.capitalPerStrategy,
       botId: engineConfig.botId ?? null,
+      marginPolicy: getMarginPolicy(engineConfig.exchangeType || "bitget"),
     };
   }
 
@@ -248,6 +250,12 @@ class MultiStrategyCoordinator extends EventEmitter {
       try {
         const { createExchangeClient } = require("../../../infrastructure/exchange/index");
         const client = createExchangeClient(exchangeType, { apiKey, apiSecret, passphrase });
+        if (!this.dryRun && typeof client.ensureBtcCollateral === "function") {
+          // Fail closed for live mode.  A Bitget account that is not UTA
+          // Multi-Asset/Advanced must not spawn four engines with an unknown
+          // collateral basis; BotEngine repeats this check for auto-resume.
+          await client.ensureBtcCollateral();
+        }
         sharedBalance = await client.getBalance("USDT");
         if (!this.dryRun) {
           const leverage = this.engineConfig.leverage || 2;
@@ -257,6 +265,7 @@ class MultiStrategyCoordinator extends EventEmitter {
         }
         this._log("info", `Pre-flight ✓ balance $${(sharedBalance.equity || sharedBalance.available || 0).toFixed(2)} USDT${sharedLeverageSet ? ` | leverage ${this.engineConfig.leverage || 2}x diset` : ""}`);
       } catch (err) {
+        if (!this.dryRun && err?.code === "BTC_COLLATERAL_NOT_READY") throw err;
         this._log("warn", `Pre-flight exchange call gagal: ${err.message} — tiap engine retry sendiri`);
       }
     }

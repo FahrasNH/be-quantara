@@ -42,17 +42,23 @@ function _isRateLimit(err) {
  * @param {number}  [opts.maxRetries=4]
  * @param {number}  [opts.baseDelayMs=150] — delay backoff awal (test pakai kecil)
  * @param {Object}  [opts.client]          — inject client (untuk unit test)
+ * @param {boolean} [opts.prepareMargin=false] — verify exchange collateral policy
  * @returns {Promise<Object>} balance
  */
 async function getCachedBalance(userId, exchangeType, creds, opts = {}) {
   const {
     coin = "USDT", ttlMs = TTL_MS, maxRetries = 4,
-    baseDelayMs = 150, client: injected = null,
+    baseDelayMs = 150, client: injected = null, prepareMargin = false,
   } = opts;
 
   const key = `${userId}:${exchangeType}`;
   const hit = cache.get(key);
-  if (hit && (Date.now() - hit.ts) < ttlMs) return hit.balance;
+  if (hit && (Date.now() - hit.ts) < ttlMs) {
+    // A previous read may have populated the balance without checking the
+    // collateral mode (e.g. Settings page).  Do not let that warm cache bypass
+    // the live-start BTC collateral gate.
+    if (!prepareMargin || hit.marginPrepared) return hit.balance;
+  }
 
   const client = injected || createExchangeClient(exchangeType, {
     apiKey:        creds?.apiKey,
@@ -60,12 +66,20 @@ async function getCachedBalance(userId, exchangeType, creds, opts = {}) {
     apiPassphrase: creds?.apiPassphrase,
   });
 
+  if (prepareMargin && typeof client.ensureBtcCollateral === "function") {
+    await client.ensureBtcCollateral();
+    if (hit && (Date.now() - hit.ts) < ttlMs) {
+      hit.marginPrepared = true;
+      return hit.balance;
+    }
+  }
+
   let delay = baseDelayMs;
   let lastErr;
   for (let i = 0; i <= maxRetries; i++) {
     try {
       const balance = await client.getBalance(coin);
-      cache.set(key, { balance, ts: Date.now() });
+      cache.set(key, { balance, ts: Date.now(), marginPrepared: prepareMargin });
       return balance;
     } catch (err) {
       lastErr = err;

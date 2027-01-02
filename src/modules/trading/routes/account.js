@@ -11,6 +11,7 @@ const {
 const cfg = require("../../../config/env");
 const { deleteUserBotLogs } = require("../../../infrastructure/db/botLogRepository");
 const ExchangeService = require("../services/ExchangeService");
+const { getMarginPolicy } = require("../../../config/marginPolicy");
 
 // PrismaClient bersama (satu instance untuk seluruh proses) — lihat prismaClient.js
 const prisma = require("../../../infrastructure/db/prismaClient");
@@ -76,6 +77,7 @@ module.exports = function createAccountRouter(helpers = {}) {
         (await ExchangeService.getConnectedExchange(userId)) ||
         "bitget"
       ).toLowerCase();
+      const marginPolicy = getMarginPolicy(exchangeType);
 
       const cached = balanceCache.get(`${userId}:${exchangeType}`);
       if (cached && Date.now() - cached.ts < BALANCE_TTL) {
@@ -92,6 +94,7 @@ module.exports = function createAccountRouter(helpers = {}) {
         available: 0,
         equity: 0,
         unrealizedPL: 0,
+        marginPolicy,
       };
 
       if (!creds?.apiKey || !creds?.apiSecret) {
@@ -108,6 +111,12 @@ module.exports = function createAccountRouter(helpers = {}) {
           available: balance.available || 0,
           equity: balance.equity || 0,
           unrealizedPL: balance.unrealizedPL || 0,
+          marginCoin: balance.marginCoin || marginPolicy.settlementCoin,
+          collateralCoin: balance.collateralCoin || marginPolicy.collateralCoin,
+          collateralType: balance.collateralType || marginPolicy.collateralType,
+          adjustedEquity: balance.adjustedEquity ?? balance.equity ?? 0,
+          btcEquity: balance.btcEquity ?? 0,
+          marginPolicy,
         };
         balanceCache.set(`${userId}:${exchangeType}`, { ts: Date.now(), data });
         res.json(data);
@@ -123,6 +132,7 @@ module.exports = function createAccountRouter(helpers = {}) {
           available: 0,
           equity: 0,
           unrealizedPL: 0,
+          marginPolicy,
         });
       }
     })
