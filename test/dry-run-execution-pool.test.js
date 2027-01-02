@@ -36,10 +36,10 @@ test("VAULT dry-run uses only Breakout Storm", () => {
 test("each dry-run tier receives only its own pool", () => {
   assert.deepEqual(getComponentPoolForTier("FOUNDRY"), ["AF_BOS_DISPLACEMENT"]);
   assert.deepEqual(getComponentPoolForTier("FORGE"), ["TREND_SURGE"]);
-  assert.deepEqual(getComponentPoolForTier("MINT"), ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
+  assert.deepEqual(getComponentPoolForTier("MINT"), ["MEAN_REVERSION"]);
   assert.deepEqual(getComponentPoolForTier("VAULT"), ["BREAKOUT_STORM"]);
   assert.deepEqual(resolveExecutionStrategies("FORGE", "dry"), ["TREND_SURGE"]);
-  assert.deepEqual(resolveExecutionStrategies("MINT", "dry"), ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
+  assert.deepEqual(resolveExecutionStrategies("MINT", "dry"), ["MEAN_REVERSION"]);
   assert.deepEqual(resolveExecutionStrategies("VAULT", "live"), []);
 });
 

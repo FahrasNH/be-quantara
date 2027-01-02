@@ -46,7 +46,7 @@ function filterStrategiesByMode(strategies, mode) {
 /**
  * Resolve which strategy keys to spawn for auto multi-strategy execution.
  * Live: the single portfolio strategy assigned in tierConfig. Dry-run: only
- * the active tier's component pool (Mean Drift retains its internal race).
+ * the active tier's portfolio strategy.
  *
  * @param {string} tier
  * @param {("dry"|"live")} mode

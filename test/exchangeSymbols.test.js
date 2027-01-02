@@ -52,6 +52,14 @@ class FakeExchange {
   async sapiGetAccountApiRestrictions() {
     return control.apiRestrictions;
   }
+  async fetchBalance() {
+    if (!control.apiRestrictions.enableFutures) {
+      const err = new Error("Binance error -2015: futures permission is disabled");
+      err.code = "-2015";
+      throw err;
+    }
+    return { total: { USDT: 1 } };
+  }
   // Legacy alias kept for older mocks
   async sapiGetAccountApirestrictions() {
     return this.sapiGetAccountApiRestrictions();
@@ -184,7 +192,7 @@ async function test(name, fn) {
     const client = new BinanceClient("k", "s");
     await assert.rejects(
       () => client.validatePermissions(),
-      (e) => e.statusCode === 400 && e.code === "FUTURES_PERMISSION_MISSING"
+      (e) => e.statusCode === 400 && e.code === "BINANCE_KEY_OR_IP_REJECTED"
     );
   });
 

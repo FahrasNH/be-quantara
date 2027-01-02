@@ -27,13 +27,8 @@ function assertTunable(strategyKey) {
 
 // ── Default search spaces per strategy ───────────────────────────────────────
 
-const SEARCH_SPACE = {
-  MEAN_REVERSION: {
-    rsiOversold:   { min: 20,  max: 35,  step: 5    },
-    rsiOverbought: { min: 65,  max: 80,  step: 5    },
-    bbMultiplier:  { min: 1.5, max: 2.5, step: 0.25 },
-  },
-};
+// Mean Drift R3 is a fixed portfolio profile and must not be retuned here.
+const SEARCH_SPACE = Object.freeze({});
 
 // ── Numeric helpers ───────────────────────────────────────────────────────────
 

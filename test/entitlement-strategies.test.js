@@ -19,7 +19,7 @@ for (const key of ["AF", "ADAPTIVE_FUSION", "AF_SMC", "WYCKOFF", "VSA"]) {
   t(key + " is not eligible for live orders", isStrategyLiveReady(key) === false);
 }
 t("TREND_SURGE dry-run only", isStrategyLiveReady("TREND_SURGE") === false);
-t("MEAN_REVERSION live-ready", isStrategyLiveReady("MEAN_REVERSION") === true);
+t("MEAN_REVERSION dry-run only", isStrategyLiveReady("MEAN_REVERSION") === false);
 t("AC-07: BREAKOUT_STORM NOT live-ready (dry-run only)", isStrategyLiveReady("BREAKOUT_STORM") === false);
 
 // ── filterStrategiesByMode ──────────────────────────────────────────────────
@@ -34,8 +34,8 @@ const vault = ["BREAKOUT_STORM"];
   const live = filterStrategiesByMode(vault, "live");
   t("AC-07: live mode → Vault's paper-only strategy is excluded", live.length === 0);
   t("live mode → BR tidak ada", !live.includes("BREAKOUT_STORM"));
-  t("Mint's own Mean Reversion strategy remains live-ready",
-    filterStrategiesByMode(["MEAN_REVERSION"], "live").includes("MEAN_REVERSION"));
+  t("Mint's Mean Drift profile is excluded from live mode",
+    !filterStrategiesByMode(["MEAN_REVERSION"], "live").includes("MEAN_REVERSION"));
 }
 {
   t("filter mengembalikan salinan (tidak mutasi input)",

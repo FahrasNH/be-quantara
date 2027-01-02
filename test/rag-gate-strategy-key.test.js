@@ -67,10 +67,9 @@ async function main() {
     assert.equal(keys, "AF_BOS_DISPLACEMENT");
   });
 
-  await test("umbrella MEAN_DRIFT fans out to MD components", () => {
+  await test("umbrella MEAN_DRIFT maps only to the fixed R3 profile", () => {
     const keys = _resolveRagStrategyFilterKeys({}, { strategyKey: "MEAN_DRIFT" });
-    assert.ok(Array.isArray(keys));
-    assert.deepStrictEqual(keys, ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
+    assert.strictEqual(keys, "MEAN_REVERSION");
   });
 
   await test("BREAKOUT_STORM retains its own identity", () => {

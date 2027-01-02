@@ -43,7 +43,7 @@ console.log("\n🎛️  MultiStrategyCoordinator Unit Tests\n");
 
   const c = new MultiStrategyCoordinator({
     userId: "u1", symbol: "ETHUSDT",
-    strategies: ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"],
+    strategies: ["STRATEGY_A", "STRATEGY_B", "STRATEGY_C", "STRATEGY_D"],
     totalCapital: 1000, engineFactory: factory, accountCoordinator: ac, dryRun: false,
   });
 
@@ -102,13 +102,13 @@ function runAllLongTest() {
     const factory = (key, cfg) => { const e = makeFakeEngine(key, cfg); engines[key] = e; return e; };
     const c = new MultiStrategyCoordinator({
       userId: "u3", symbol: "SOLUSDT",
-      strategies: ["STRATEGY_A", "STRATEGY_B", "MR"], totalCapital: 90, engineFactory: factory, dryRun: false,
+      strategies: ["STRATEGY_A", "STRATEGY_B", "STRATEGY_C"], totalCapital: 90, engineFactory: factory, dryRun: false,
     });
 
     c.start().then(() => {
       engines.STRATEGY_A.pending = { direction: "LONG", slPrice: 10, tpPrice: 12 };
       engines.STRATEGY_B.pending = { direction: "LONG" };
-      engines.MR.pending = { direction: "LONG" };
+      engines.STRATEGY_C.pending = { direction: "LONG" };
       const decision = c.evaluate();
 
       t("TC-002: semua LONG → execute 3", decision.execute.length === 3);

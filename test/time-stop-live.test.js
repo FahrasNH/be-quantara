@@ -35,7 +35,7 @@ function makeBot({ dryRun, pos, typeOverrides }) {
   const bot = new BotEngine({
     symbol: "BTCUSDT",
     dryRun,
-    strategyKey: "MEAN_REVERSION",
+    strategyKey: dryRun ? "GROK_NEWS_TRADING" : "GROK_AI_TRADING",
     maxHoldHours: 2,
     typeOverrides: typeOverrides ?? {
       Scalping: { maxHoldHours: 2 },
@@ -115,7 +115,7 @@ test("defaults: no maxHoldHours → TIME_STOP does not fire", async () => {
   const bot = new BotEngine({
     symbol: "BTCUSDT",
     dryRun: true,
-    strategyKey: "MEAN_REVERSION",
+    strategyKey: "GROK_NEWS_TRADING",
     typeOverrides: {
       Scalping: {},
       Intraday: {},

@@ -26,7 +26,7 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || "assertion failed
 
 // Bot LIVE minimal dengan satu posisi terbuka yang sudah lenyap dari exchange.
 function makeLiveBotWithClosedPosition() {
-  const bot = new BotEngine({ symbol: "SOLUSDT", dryRun: false, strategyKey: "MEAN_REVERSION" });
+  const bot = new BotEngine({ symbol: "SOLUSDT", dryRun: false, strategyKey: "GROK_AI_TRADING" });
   bot.sessionId = 123;
   // Exchange melaporkan TIDAK ada posisi → engine menganggap SL/TP hit.
   bot.client = { getPositions: async () => [] };

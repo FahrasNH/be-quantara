@@ -10,37 +10,25 @@ const {
   ensureDatasetComponentIsolation,
 } = require("../scripts/dataset-expand/lib/runDatasetExpand");
 const { DATASET_EXPAND_STRATEGIES } = require("../scripts/dataset-expand/lib/strategyRegistry");
-const { STRATEGIES } = require("../src/config/strategyDefaults");
+const { isPortfolioStrategy, isRetiredStrategy } = require("../src/config/strategyKeyNormalizer");
 
-test("dataset jobs only expose Mean Drift components", () => {
-  assert.deepEqual(DATASET_EXPAND_STRATEGIES.map(s => s.key).sort(),
-    ["MEAN_REVERSION", "STATISTICAL_ARBITRAGE", "SUPPLY_AND_DEMAND"]);
-  for (const { key } of DATASET_EXPAND_STRATEGIES) {
-    const cfg = ensureDatasetComponentIsolation(key, {});
-    assert.deepEqual(cfg.selectedComponents, [key]);
-    assert.deepEqual(cfg.mdActiveRacers, [key]);
-    const explicit = ["SUPPLY_AND_DEMAND", "MEAN_REVERSION"];
-    assert.deepEqual(ensureDatasetComponentIsolation(key, { selectedComponents: explicit }), { selectedComponents: explicit });
+test("dataset expansion no longer exposes retired Mean Drift components", () => {
+  assert.deepEqual(DATASET_EXPAND_STRATEGIES, []);
+  for (const key of ["SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]) {
+    assert.equal(isRetiredStrategy(key), true);
   }
+  assert.equal(isPortfolioStrategy("MEAN_REVERSION"), true);
 });
 
-describe("buildConfig BE SSOT parity", () => {
-  test("buildConfig for each key isolates + leaves geometry to BE SSOT", () => {
-    for (const { key } of DATASET_EXPAND_STRATEGIES) {
-      const cfg = buildConfig(key, "Scalping", false);
-      assert.deepEqual(cfg.selectedComponents, [key], `${key} isolation`);
-      assert.equal(cfg.typeOverrides, undefined, `${key} must not send typeOverrides`);
-      // Must not poison empty overrides or FE-only geometry stamps.
-      assert.equal(cfg.smcSweepVolMult, undefined, `${key} no smcSweep override`);
-      assert.equal(cfg.maxVolumeRatio, undefined, `${key} no BR floor override`);
-      assert.equal(cfg.bbStdDevA, undefined, `${key} no MR bb override`);
-    }
+describe("dataset expansion routes fixed profiles to their dedicated runner", () => {
+  test("legacy Mean Drift component jobs are rejected", () => {
+    assert.throws(() => buildConfig("SUPPLY_AND_DEMAND", "Swing", false), /Strategi sudah dihapus/);
+    assert.throws(() => buildConfig("STATISTICAL_ARBITRAGE", "Swing", false), /Strategi sudah dihapus/);
+    assert.throws(() => ensureDatasetComponentIsolation("SUPPLY_AND_DEMAND"), /Strategi sudah dihapus/);
   });
 
-  test("BE SSOT entry knobs locked (FE Advance must mirror these)", () => {
-    const mr = STRATEGIES.MEAN_REVERSION;
-    assert.equal(mr.bbStdDevA, 1.5);
-    assert.equal(mr.bbStdDevB, 2.0);
-    assert.equal(mr.minVolRatio, 0.7);
+  test("fixed Mean Drift profile is not routed through the legacy type runner", () => {
+    assert.throws(() => buildConfig("MEAN_REVERSION", "Swing", false), /backtest portofolio BTCUSDT/);
+    assert.throws(() => ensureDatasetComponentIsolation("MEAN_REVERSION"), /backtest portofolio BTCUSDT/);
   });
 });

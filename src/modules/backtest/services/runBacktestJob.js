@@ -36,12 +36,7 @@ function timeframeForStrategy(strategyKey, tradeType) {
   return TYPE_TF[tradeType];
 }
 
-const ALL_THREE_TYPES = ["Scalping", "Intraday", "Swing"];
-const MULTI_TYPE_STRATEGY_MAP = {
-  MEAN_REVERSION: ALL_THREE_TYPES,
-  SUPPLY_AND_DEMAND: ALL_THREE_TYPES,
-  STATISTICAL_ARBITRAGE: ALL_THREE_TYPES,
-};
+const MULTI_TYPE_STRATEGY_MAP = {};
 
 /** Per-run fetch window caps per TF — trims long presets/custom ranges so each job stays fast; cache extends backward across runs. Ops may override 5m/15m via BACKTEST_5M_MAX_DAYS / BACKTEST_15M_MAX_DAYS. */
 const TYPE_MAX_PERIOD = {
@@ -183,13 +178,6 @@ function enforceTotalEntryBarCap(entryCandles, dataInfo, job) {
 function applyStrategyJobDefaults(strategyKey, parametersIn = {}) {
   const parameters = { ...(parametersIn || {}) };
   if (isRetiredStrategy(strategyKey)) throw new Error("Strategi sudah dihapus.");
-  if (strategyKey === "SUPPLY_AND_DEMAND" || strategyKey === "STATISTICAL_ARBITRAGE") {
-    if (!parameters.mdActiveRacers
-        && (!Array.isArray(parameters.selectedComponents) || !parameters.selectedComponents.length)) {
-      parameters.selectedComponents = [strategyKey];
-      parameters.mdActiveRacers = [strategyKey];
-    }
-  }
   return parameters;
 }
 
@@ -280,6 +268,15 @@ async function runBacktestJob(job, userId, opts) {
     job.status = "running";
     assertHeapHeadroom(job);
     return runAdaptiveFusionBosDisplacementJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
+  }
+
+  if (strategyKey === "MEAN_REVERSION") {
+    const { runMeanDriftBacktestJob, validateMeanDriftRequest } = require("./meanDriftBacktest");
+    const problem = validateMeanDriftRequest({ ...opts, strategyKey });
+    if (problem) throw new Error(problem);
+    job.status = "running";
+    assertHeapHeadroom(job);
+    return runMeanDriftBacktestJob(job, userId, { ...opts, strategyKey, exchangeType: exchangeTypeOverride });
   }
 
   let parameters = applyStrategyJobDefaults(strategyKey, parametersIn);

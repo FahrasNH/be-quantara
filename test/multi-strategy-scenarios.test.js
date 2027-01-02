@@ -18,8 +18,8 @@ const t = (name, cond) => {
 const STRAT_CFG = {
   STRATEGY_A: { slMult: 1.5, rr: 2.0 },
   STRATEGY_B:  { slMult: 1.2, rr: 1.92 },
-  MEAN_REVERSION:  { slMult: 2.0, rr: 3.0 },
-  SUPPLY_AND_DEMAND: { slMult: 1.0, rr: 2.0 },
+  STRATEGY_C: { slMult: 2.0, rr: 3.0 },
+  STRATEGY_D: { slMult: 1.0, rr: 2.0 },
 };
 
 function makeEngine(strategyKey, cfg, ac) {
@@ -69,7 +69,7 @@ console.log("\n🎬 Multi-Strategy Integration Scenarios (1-3)\n");
   {
     const { engines, coord } = buildCoord(
       "vault1", "ETHUSDT",
-      ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"], 100
+      ["STRATEGY_A", "STRATEGY_B", "STRATEGY_C", "STRATEGY_D"], 100
     );
     await coord.start();
     t("S1: 4 engine berjalan (VAULT)", coord.engines.size === 4);
@@ -91,7 +91,7 @@ console.log("\n🎬 Multi-Strategy Integration Scenarios (1-3)\n");
   {
     const { engines, coord } = buildCoord(
       "mint1", "BTCUSDT",
-      ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION"], 90
+      ["STRATEGY_A", "STRATEGY_B", "STRATEGY_C"], 90
     );
     await coord.start();
     t("S2: 3 engine berjalan (MINT)", coord.engines.size === 3);

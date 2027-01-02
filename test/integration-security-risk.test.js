@@ -81,7 +81,7 @@ function makeFakeClient(overrides = {}) {
 
 // BotEngine LIVE siap-pakai dengan client palsu (tanpa sesi DB → tanpa insertTrade).
 function makeLiveBot(clientOverrides = {}) {
-  const bot = new BotEngine({ symbol: "BTCUSDT", dryRun: false, strategyKey: "MEAN_REVERSION" });
+  const bot = new BotEngine({ symbol: "BTCUSDT", dryRun: false, strategyKey: "GROK_AI_TRADING" });
   bot.client    = makeFakeClient(clientOverrides);
   bot.sessionId = null;                 // skip db.insertTrade
   bot.config.coordinator = null;        // koordinator diuji terpisah

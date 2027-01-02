@@ -60,27 +60,30 @@ const LIQUID_PAIRS = new Set([
 
 // Emergency-only fallback when CoinGecko is unreachable (v2.1: no manual volatile list).
 const VOLATILE_PAIRS = new Set([]);
+const BTC_PORTFOLIO_STRATEGIES = Object.freeze([
+  "AF_BOS_DISPLACEMENT", "MEAN_REVERSION", "TREND_SURGE", "BREAKOUT_STORM",
+]);
 
 // ─── Strategy Recommendations per Pair Tier ───────────────────────────────────
-// The fixed Adaptive Fusion and Trend Surge profiles are only available on BTCUSDT.
+// The fixed Mean Drift, Adaptive Fusion and Trend Surge profiles are BTCUSDT-only.
 const STRATEGIES_BY_PAIR_TIER = Object.freeze({
   LIQUID: {
-    recommended: ['MEAN_REVERSION'],
+    recommended: [],
     cautious:    ['BREAKOUT_STORM'],
     blocked:     [],
   },
   STABLE: {
-    recommended: ['MEAN_REVERSION'],
+    recommended: [],
     cautious:    ['BREAKOUT_STORM'],
     blocked:     [],
   },
   SEMI_VOLATILE: {
-    recommended: ['MEAN_REVERSION'],
+    recommended: [],
     cautious:    ['BREAKOUT_STORM'],
     blocked:     [],
   },
   VOLATILE: {
-    recommended: ['MEAN_REVERSION'],
+    recommended: [],
     cautious:    [],
     blocked:     ['BREAKOUT_STORM'],
   },
@@ -828,9 +831,13 @@ class PairClassifier {
       riskLevel:            RISK_LEVEL[tier],
       confidence:           this.computeConfidence(classResult),
       dataPath:             path,
-      recommendedStrategies: sym === "BTCUSDT" ? ["AF_BOS_DISPLACEMENT", ...strategies.recommended, "TREND_SURGE"] : strategies.recommended,
+      recommendedStrategies: sym === "BTCUSDT"
+        ? ["AF_BOS_DISPLACEMENT", "MEAN_REVERSION", "TREND_SURGE"]
+        : strategies.recommended,
       cautiousStrategies:    sym === "BTCUSDT" ? strategies.cautious : [],
-      blockedStrategies:     sym === "BTCUSDT" ? strategies.blocked : [...strategies.blocked, "AF_BOS_DISPLACEMENT"],
+      blockedStrategies:     sym === "BTCUSDT"
+        ? strategies.blocked
+        : [...new Set([...strategies.blocked, ...BTC_PORTFOLIO_STRATEGIES])],
       paramOverrides,
     };
     if (typeof score === 'number') result.hybridScore = score;

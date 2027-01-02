@@ -748,7 +748,16 @@ module.exports = function createBotsRouter(helpers) {
           }
           // Filter out blocked strategies for multi mode
           strategies = strategies.filter(s => !pairClass.blockedStrategies.includes(s));
-          if (!strategies.length) strategies = ["MEAN_REVERSION"];
+          if (!strategies.length) {
+            return res.status(400).json({
+              ok: false,
+              code: "NO_PAIR_ELIGIBLE_STRATEGY",
+              message: `${symbol} tidak memiliki strategi yang tersedia untuk mode live pada tier ${pairClass.tier}.`,
+              pairTier: pairClass.tier,
+              blockedStrategies,
+              allowedStrategies: pairClass.recommendedStrategies,
+            });
+          }
         }
       }
 

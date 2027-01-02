@@ -17,7 +17,7 @@ const profiles = [["AF_BOS_DISPLACEMENT", "AF-BOS-D1-H4-R1", HOUR],
 const retired = ["SMART_MONEY_CONCEPTS", "WYCKOFF", "VOLUME_SPREAD_ANALYSIS", "AF_SMC",
   "AF_WYCKOFF", "AF_VSA", "SMC", "VSA", "WYCKOFF_METHOD",
   "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
-  "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
+  "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
   "TS_TF", "TS_MS", "TS_VP", "BS_BR", "BS_ICT", "BS_LS", "TM", "BR", "Dow Theory"];
 
 test("retired keys cannot fall back to another engine or resume a saved backtest", async () => {
@@ -50,7 +50,7 @@ test("dry-run resolver keeps supplied tier strategies and removes BTC portfolios
   const all = resolveDryRunStrategies(tierPool, true, "BTCUSDT");
   assert.equal(new Set(all).size, 4);
   assert.deepEqual(resolveDryRunStrategies(tierPool, true, "ETHUSDT"),
-    ["MEAN_REVERSION"]);
+    []);
   for (const key of ["AF_BOS_DISPLACEMENT", "ADAPTIVE_FUSION", "AF", "TREND_SURGE", "TS", "BREAKOUT_STORM", "BS"]) {
     assert.throws(() => new AdaptiveStrategyEngine({ strategyKey: key, symbol: "ETHUSDT", dryRun: true }), /BTCUSDT/);
     assert.throws(() => new AdaptiveStrategyEngine({ strategyKey: key, symbol: "BTCUSDT", dryRun: false }), /dry-run/);

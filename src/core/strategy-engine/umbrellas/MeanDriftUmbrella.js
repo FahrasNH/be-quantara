@@ -2,29 +2,21 @@
  * MeanDriftUmbrella.js — MINT Tier umbrella strategy
  *
  * Umbrella key : MEAN_REVERSION (tier access bag — not a fusion mechanism)
- * Components   : MEAN_REVERSION (Mean Reversion) · SUPPLY_AND_DEMAND (Supply and Demand) · STATISTICAL_ARBITRAGE (Statistical Arbitrage)
- *
- * Sprint 10: race-to-confirm among independent racers.
- * ADX Trend Strength Filter (MD-SUB-01) remains an overlay inside MEAN_REVERSION — not a racer.
- *
- * Rollback: set `mdCombinationMode: "pipeline"` to run MEAN_REVERSION only (legacy layered).
+ * The portfolio path is the fixed Mean Drift R3 simulator shared by backtest
+ * and paper mode. The older candle-signal interface remains for diagnostics.
  */
 
 const UmbrellaStrategy = require("../base/UmbrellaStrategy");
 const MeanReversionStrategy = require("../implementations/MeanReversionStrategy");
-const { normalizeStrategyKey } = require("../../../config/strategyKeyNormalizer");
 const {
   enrichMetaWithGradedScore,
   gradedConfidenceFromMeta,
 } = require("../scoring/ComponentScoringEngine");
-const SupplyDemandStrategy = require("../implementations/SupplyDemandStrategy");
-const StatisticalArbitrageStrategy = require("../implementations/StatisticalArbitrageStrategy");
+const meanDriftR3 = require("../ts/meanDriftR3");
 
-const RACER_PRIORITY = ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"];
+const RACER_PRIORITY = ["MEAN_REVERSION"];
 const RACER_LABELS = {
   MEAN_REVERSION: "Mean Reversion",
-  SUPPLY_AND_DEMAND: "Supply and Demand",
-  STATISTICAL_ARBITRAGE: "Statistical Arbitrage",
 };
 
 class MeanDriftUmbrella extends UmbrellaStrategy {
@@ -32,39 +24,43 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
     super({
       name: "MEAN_REVERSION",
       label: "Mean Drift",
-      description:
-        "MINT umbrella (tier access): Mean Reversion, Supply and Demand, and Statistical Arbitrage race independently — highest confirmation wins.",
-      version: "4.0.0",
+      description: "MD-EMA20-4H-R3 · daily trend filter, 4h mean retest, 1h execution; backtest and BTCUSDT dry-run only.",
+      version: "R3",
       enabled: true,
+      dryRunOnly: true,
+      portfolio: true,
+      profileId: meanDriftR3.PROFILE.id,
       votingThreshold: 0.65,
     });
 
     this._mr = new MeanReversionStrategy();
-    this._sd = new SupplyDemandStrategy();
-    this._sa = new StatisticalArbitrageStrategy();
 
     this.addComponent("MEAN_REVERSION", this._mr);
-    this.addComponent("SUPPLY_AND_DEMAND", this._sd);
-    this.addComponent("STATISTICAL_ARBITRAGE", this._sa);
 
     this._lastLayerMeta = null;
     this._lastRaceMeta = null;
   }
 
+  runPortfolio(inputs, options = {}) {
+    return meanDriftR3.simulateMeanDriftR3({
+      spotHours: inputs.spotHours || [],
+      perpHours: inputs.perpHours || [],
+      funding: inputs.funding || [],
+    }, {
+      from: options.from,
+      until: options.until,
+      capital: options.capital,
+      resume: options.resume,
+      paper: options.paper === true,
+      allowEntry: options.allowEntry !== false,
+      enableFees: true,
+      enableSlippage: true,
+    });
+  }
+
   _resolveActiveRacers(config = {}) {
-    const raw = config.mdActiveRacers || config.selectedComponents || config.activeStrategyComponents || null;
-    if (!Array.isArray(raw) || raw.length === 0) {
-      return new Set(RACER_PRIORITY);
-    }
-    const active = new Set();
-    for (const c of raw) {
-      const k = normalizeStrategyKey(String(c || "").toUpperCase());
-      if (k === "MEAN_REVERSION") active.add("MEAN_REVERSION");
-      else if (k === "SUPPLY_AND_DEMAND" || k === "SUPPLY_AND_DEMAND" || k === "SUPPLY_DEMAND") active.add("SUPPLY_AND_DEMAND");
-      else if (k === "STATISTICAL_ARBITRAGE" || k === "STATISTICAL_ARBITRAGE" || k === "STAT_ARB") active.add("STATISTICAL_ARBITRAGE");
-    }
-    if (active.size === 0) return new Set(RACER_PRIORITY);
-    return active;
+    void config;
+    return new Set(RACER_PRIORITY);
   }
 
   _pickRaceWinner(candidates) {
@@ -114,11 +110,7 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
     const active = this._resolveActiveRacers(config);
     const candidates = [];
     const evaluations = {};
-    const map = {
-      MEAN_REVERSION: this._mr,
-      SUPPLY_AND_DEMAND: this._sd,
-      STATISTICAL_ARBITRAGE: this._sa,
-    };
+    const map = { MEAN_REVERSION: this._mr };
 
     for (const key of RACER_PRIORITY) {
       if (!active.has(key)) continue;
@@ -158,11 +150,7 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
       reason: `race_won_by_${winner.key}`,
       winningComponent: winner.key,
       strategyLabel: winner.label,
-      signalComponents: {
-        MEAN_REVERSION: evaluations.MEAN_REVERSION?.signal || (active.has("MEAN_REVERSION") ? "NEUTRAL" : "DISABLED"),
-        SUPPLY_AND_DEMAND: evaluations.SUPPLY_AND_DEMAND?.signal || (active.has("SUPPLY_AND_DEMAND") ? "NEUTRAL" : "DISABLED"),
-        STATISTICAL_ARBITRAGE: evaluations.STATISTICAL_ARBITRAGE?.signal || (active.has("STATISTICAL_ARBITRAGE") ? "NEUTRAL" : "DISABLED"),
-      },
+      signalComponents: { MEAN_REVERSION: evaluations.MEAN_REVERSION?.signal || "NEUTRAL" },
     };
     this._lastLayerMeta = this._lastRaceMeta;
     return winner.signal;
@@ -193,14 +181,7 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
 
   getLastSignalMeta() {
     const winnerKey = this._lastRaceMeta?.winningComponent;
-    let baseMeta = null;
-    if (winnerKey === "SUPPLY_AND_DEMAND" && typeof this._sd.getLastSignalMeta === "function") {
-      baseMeta = this._sd.getLastSignalMeta();
-    } else if (winnerKey === "STATISTICAL_ARBITRAGE" && typeof this._sa.getLastSignalMeta === "function") {
-      baseMeta = this._sa.getLastSignalMeta();
-    } else if (typeof this._mr.getLastSignalMeta === "function") {
-      baseMeta = this._mr.getLastSignalMeta();
-    }
+    const baseMeta = typeof this._mr.getLastSignalMeta === "function" ? this._mr.getLastSignalMeta() : null;
 
     const label = this._lastRaceMeta?.strategyLabel
       || (winnerKey ? RACER_LABELS[winnerKey] : null);
@@ -229,12 +210,6 @@ class MeanDriftUmbrella extends UmbrellaStrategy {
 
   calculateRiskConfig(entryPrice, atr, signal, component, opts) {
     const winner = this._lastRaceMeta?.winningComponent || component;
-    if (winner === "SUPPLY_AND_DEMAND" && typeof this._sd.calculateRiskConfig === "function") {
-      return this._sd.calculateRiskConfig(entryPrice, atr, signal, component, opts);
-    }
-    if (winner === "STATISTICAL_ARBITRAGE" && typeof this._sa.calculateRiskConfig === "function") {
-      return this._sa.calculateRiskConfig(entryPrice, atr, signal, component, opts);
-    }
     if (typeof this._mr.calculateRiskConfig === "function") {
       return this._mr.calculateRiskConfig(entryPrice, atr, signal, component, opts);
     }

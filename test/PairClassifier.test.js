@@ -90,7 +90,8 @@ describe('PairClassifier', () => {
       const r = pairClassifier.classify('WLDUSDT', metrics);
       assert.equal(r.tier, 'SEMI_VOLATILE');
       assert.equal(r.riskLevel, 'HIGH-MED');
-      assert.ok(r.recommendedStrategies.includes('MEAN_REVERSION'));
+      assert.ok(!r.recommendedStrategies.includes('MEAN_REVERSION'));
+      assert.ok(r.blockedStrategies.includes('MEAN_REVERSION'));
       assert.ok(!r.recommendedStrategies.includes('TREND_SURGE'));
       assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
       // Continuous SL/size now interpolate from the score instead of the
@@ -110,7 +111,7 @@ describe('PairClassifier', () => {
       assert.equal(r.tier, 'STABLE');
       assert.equal(r.riskLevel, 'MEDIUM');
       assert.ok(!r.recommendedStrategies.includes('AF_BOS_DISPLACEMENT'));
-      assert.ok(r.recommendedStrategies.includes('MEAN_REVERSION'));
+      assert.ok(!r.recommendedStrategies.includes('MEAN_REVERSION'));
       assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
       // Continuous sizing: score sits mid-STABLE, so SL/size land between the
       // old LIQUID and STABLE fixed steps rather than exactly on 1.1/0.95.
@@ -140,7 +141,7 @@ describe('PairClassifier', () => {
       const r = pairClassifier.classify('GRASSUSDT', metrics);
       assert.equal(r.tier, 'VOLATILE');
       assert.equal(r.riskLevel, 'HIGH');
-      assert.ok(r.recommendedStrategies.includes('MEAN_REVERSION'));
+      assert.ok(!r.recommendedStrategies.includes('MEAN_REVERSION'));
       assert.ok(!r.recommendedStrategies.includes('TREND_SURGE'));
       assert.ok(r.blockedStrategies.includes('AF_BOS_DISPLACEMENT'));
       assert.ok(r.blockedStrategies.includes('BREAKOUT_STORM'));
@@ -177,9 +178,10 @@ describe('PairClassifier', () => {
       const metrics = { hv30: 110, atrPercent14: 5.5, liquidityRatio: 0.002, marketCapRank: 200 };
       assert.equal(pairClassifier.isStrategyBlocked('SUIUSDT', 'BREAKOUT_STORM', metrics), true);
     });
-    it('MEAN_REVERSION NOT blocked on WLDUSDT with semi-volatile metrics', () => {
+    it('Mean Drift is blocked outside BTCUSDT, even if pair tier is otherwise eligible', () => {
       const metrics = { hv30: 90, atrPercent14: 4.5, liquidityRatio: 0.015, marketCapRank: 120 };
-      assert.equal(pairClassifier.isStrategyBlocked('WLDUSDT', 'MEAN_REVERSION', metrics), false);
+      assert.equal(pairClassifier.isStrategyBlocked('WLDUSDT', 'MEAN_REVERSION', metrics), true);
+      assert.equal(pairClassifier.isStrategyBlocked('BTCUSDT', 'MEAN_REVERSION', metrics), false);
     });
     it('TREND_SURGE blocked on ETHUSDT (LIQUID)', () => {
       assert.equal(pairClassifier.isStrategyBlocked('ETHUSDT', 'TREND_SURGE'), true);

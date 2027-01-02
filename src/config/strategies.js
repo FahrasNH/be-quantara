@@ -19,7 +19,7 @@ const {
   resetGen1DeprecationStats,
 } = require("./strategyKeyNormalizer");
 
-// Adaptive Fusion, Trend Surge, and Breakout Storm use fixed BTC portfolio profiles.
+// Portfolio profiles use fixed BTC strategy definitions.
 
 // ─── Umbrella identifiers ────────────────────────────────────────────────────
 
@@ -37,11 +37,8 @@ const COMPONENT_STRATEGIES = {
   AF_BOS_DISPLACEMENT: "AF_BOS_DISPLACEMENT",
   TREND_SURGE: "TREND_SURGE",
 
-  // MEAN_DRIFT — MINT Tier (Sprint 10: race-to-confirm)
-  //   ADX Trend Strength Filter remains overlay inside MEAN_REVERSION (not a racer)
-  MEAN_REVERSION:  "MEAN_REVERSION",    // Mean Reversion           ✅ LIVE (racer)
-  SUPPLY_AND_DEMAND:  "SUPPLY_AND_DEMAND",    // Supply and Demand        ✅ LIVE (racer — Sprint 10)
-  STATISTICAL_ARBITRAGE:  "STATISTICAL_ARBITRAGE",    // Statistical Arbitrage    ✅ LIVE (racer — Sprint 10)
+  // MEAN_DRIFT — one fixed R3 portfolio strategy.
+  MEAN_REVERSION: "MEAN_REVERSION",
 
   BREAKOUT_STORM: "BREAKOUT_STORM",
 };
@@ -73,10 +70,10 @@ const TIER_COMPONENT_MAP = {
     combination: { mode: "single", participants: ["TREND_SURGE"] },
   },
   MINT: {
-    active: ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"],
+    active: ["MEAN_REVERSION"],
     umbrella: "MEAN_DRIFT",
     abbrev: "MD",
-    combination: { mode: "race", participants: ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"] },
+    combination: { mode: "single", participants: ["MEAN_REVERSION"] },
   },
   VAULT: {
     active: ["BREAKOUT_STORM"],
@@ -96,9 +93,7 @@ function getActiveComponentsForTier(tier) {
 }
 
 /**
- * Return only the dry-run component pool assigned to this tier. Mean Drift's
- * own component race remains inside Mint; strategies from lower tiers do not
- * carry forward.
+ * Return only the dry-run portfolio assigned to this tier.
  * @param {string} tier
  * @returns {string[]}
  */
@@ -122,9 +117,7 @@ function isActiveComponent(key) {
 const STRATEGY_CATALOG_BASE = {
   AF_BOS_DISPLACEMENT: { label: "Adaptive Fusion", umbrella: "Adaptive Fusion", umbrellaAbbrev: "AF", role: "engine", status: "dry-run-only", tier: "FOUNDRY" },
   TREND_SURGE: { label: "Trend Surge", umbrella: "Trend Surge", umbrellaAbbrev: "TS", role: "engine", status: "dry-run-only", tier: "FORGE" },
-  MEAN_REVERSION:      { label: "Mean Reversion",              umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "engine",    status: "production", tier: "MINT" },
-  SUPPLY_AND_DEMAND:      { label: "Supply and Demand",           umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "component", status: "production", tier: "MINT" },
-  STATISTICAL_ARBITRAGE:      { label: "Statistical Arbitrage",       umbrella: "Mean Drift",      umbrellaAbbrev: "MD", role: "component", status: "production", tier: "MINT" },
+  MEAN_REVERSION: { label: "Mean Drift", umbrella: "Mean Drift", umbrellaAbbrev: "MD", role: "engine", status: "dry-run-only", tier: "MINT" },
   BREAKOUT_STORM: { label: "Breakout Storm", umbrella: "Breakout Storm", umbrellaAbbrev: "BS", role: "engine", status: "dry-run-only", tier: "VAULT" },
 };
 

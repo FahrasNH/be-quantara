@@ -156,11 +156,11 @@ test("resolveMdTakeProfit: fallback to BB middle when no FVG", () => {
 
 console.log("\n═══ MD-SUB-03: Pipeline integration ═══");
 
-test("TIER_COMPONENT_MAP MINT/VAULT race pools (Sprint 10/11)", () => {
+test("TIER_COMPONENT_MAP MINT/VAULT use one fixed portfolio each", () => {
   const mint = TIER_COMPONENT_MAP.MINT;
-  assert.deepStrictEqual(mint.active, ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
-  assert.strictEqual(mint.combination.mode, "race");
-  assert.deepStrictEqual(mint.combination.participants, ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
+  assert.deepStrictEqual(mint.active, ["MEAN_REVERSION"]);
+  assert.strictEqual(mint.combination.mode, "single");
+  assert.deepStrictEqual(mint.combination.participants, ["MEAN_REVERSION"]);
   const vault = TIER_COMPONENT_MAP.VAULT;
   assert.deepStrictEqual(vault.active, ["BREAKOUT_STORM"]);
   assert.deepStrictEqual(vault.halted, undefined);

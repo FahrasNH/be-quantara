@@ -9,7 +9,7 @@
 const LIVE_RECAP_KEYS = [
   "AF_BOS_DISPLACEMENT",
   "TREND_SURGE",
-  "MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
+  "MEAN_REVERSION",
   "BREAKOUT_STORM",
 ];
 
@@ -33,14 +33,13 @@ const STRATEGY_RECAP_CATALOG = {
     recapNotes: "P4-55 · Simulasi BTCUSDT. Posisi long di spot dan short di perpetual linear.",
   },
   MEAN_REVERSION: {
-    pdfName: "Mean Reversion",
-    concept: "Price tends to revert toward mean / fair value after extension.",
-    indicators: "VWAP, Bollinger Bands, RSI, z-score (entry-TF).",
-    pdfTradeType: "Scalping, Intraday",
-    runtimeTradeTypes: ["Scalping", "Intraday", "Swing"],
-    recapStatus: "implemented",
-    recapNotes:
-      "Sprint 14 factory reset: all 3 trade types (Scalping 5m/1h, Intraday 15m/4h, Swing 4h/1w) exposed in Advance backtest. Unproven legs are backtest-only (not auto-live) until 5-window walk-forward passes.",
+    pdfName: "Mean Drift",
+    concept: "Daily EMA20/100 direction, 4h EMA20 retest, next-hour BTCUSDT execution.",
+    indicators: "EMA20/100 1d, EMA20 + Wilder ATR14 4h, 2% equity risk cap, 50% notional cap, ATR stop and regime drift exit.",
+    pdfTradeType: "Swing",
+    runtimeTradeTypes: ["Swing"],
+    recapStatus: "dry-run-only",
+    recapNotes: "MD-EMA20-4H-R3 fixed profile. Backtest and BTCUSDT dry-run only; not enabled for live orders. App history begins 1 January 2020.",
   },
   SUPPLY_AND_DEMAND: {
     pdfName: "Supply and Demand",

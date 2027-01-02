@@ -910,16 +910,19 @@ async function _resumeOneBotAttempt(bot, prisma) {
 
   if (!bot.dryRun && Array.isArray(strategies) && strategies.length > 0) {
     const pc = pairClassifier.classify(bot.symbol);
-    if (pc.tier === "VOLATILE") {
+    if (pc.blockedStrategies.length) {
       const filtered = strategies.filter((s) => !pc.blockedStrategies.includes(s));
-      const volStrategies = filtered.length > 0 ? filtered : ["MEAN_REVERSION"];
-      if (JSON.stringify(volStrategies) !== JSON.stringify(strategies)) {
-        strategies = volStrategies;
+      if (!filtered.length) {
+        await prisma.bot.update({ where: { id: bot.id }, data: { running: false, stoppedAt: new Date() } });
+        return { ok: true, action: "stopped-no-pair-eligible-strategy" };
+      }
+      if (JSON.stringify(filtered) !== JSON.stringify(strategies)) {
+        strategies = filtered;
         await prisma.bot.update({
           where: { id: bot.id },
           data: { strategyGroup: strategies, strategyKey: strategies[0] },
         }).catch(() => {});
-        console.log(`[Startup] ${bot.symbol} VOLATILE → resume hanya [${strategies.join(",")}] (filter MR-only)`);
+        console.log(`[Startup] ${bot.symbol} pair policy → resume hanya [${strategies.join(",")}]`);
       }
     }
   }

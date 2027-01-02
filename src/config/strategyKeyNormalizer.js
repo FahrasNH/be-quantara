@@ -241,6 +241,7 @@ function abbrevToEngine(abbrev) {
 }
 
 const RETIRED_STRATEGIES = new Set([
+  "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
   "SMART_MONEY_CONCEPTS", "WYCKOFF", "WYCKOFF_METHOD", "VOLUME_SPREAD_ANALYSIS", "SMC", "VSA",
   "TREND_FOLLOWING", "MARKET_STRUCTURE", "AUCTION_MARKET_THEORY",
   "BREAKOUT_RETEST", "ICT_STYLE_TRADING", "LIQUIDATION_SQUEEZE",
@@ -262,7 +263,8 @@ function hasRetiredStrategyParams(params) {
 
 function isPortfolioStrategy(key) {
   const canonical = normalizeStrategyKey(String(key || "").trim().toUpperCase());
-  return canonical === "TREND_SURGE" || canonical === "BREAKOUT_STORM" || canonical === "AF_BOS_DISPLACEMENT";
+  return canonical === "TREND_SURGE" || canonical === "BREAKOUT_STORM"
+    || canonical === "AF_BOS_DISPLACEMENT" || canonical === "MEAN_REVERSION";
 }
 
 module.exports = {

@@ -67,7 +67,7 @@ console.log("\n🛑 Stop-during-warm-up regression\n");
 
     const c = new MultiStrategyCoordinator({
       userId: "u1", symbol: "ETHUSDT",
-      strategies: ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"],
+      strategies: ["STRATEGY_A", "STRATEGY_B", "STRATEGY_C", "STRATEGY_D"],
       totalCapital: 1000, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
 

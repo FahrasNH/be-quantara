@@ -49,7 +49,7 @@ function validateGrokConfirmPayload(body) {
     return {
       error: {
         status: 400,
-        message: "Grok Confirm Gate hanya untuk Adaptive Fusion dan Mean Drift.",
+        message: "Grok Confirm Gate tidak tersedia untuk profil portofolio tetap.",
       },
     };
   }
@@ -103,6 +103,10 @@ function presetProblem(strategyKey, parameters) {
     const { validateResearchRequest } = require("../services/adaptiveFusionBosDisplacementBacktest");
     return validateResearchRequest({ strategyKey: key, sym: "BTCUSDT", parameters });
   }
+  if (key === "MEAN_REVERSION") {
+    const { validateMeanDriftRequest } = require("../services/meanDriftBacktest");
+    return validateMeanDriftRequest({ strategyKey: key, sym: "BTCUSDT", parameters });
+  }
   return null;
 }
 
@@ -118,7 +122,7 @@ function buildStrategyList() {
       description: s.description,
       type: "builtin",
       interval: s.interval,
-      defaults: key === "AF_BOS_DISPLACEMENT" ? { capital: 1000, profileId: s.profileId } : {
+      defaults: ["AF_BOS_DISPLACEMENT", "MEAN_REVERSION"].includes(key) ? { capital: 1000, profileId: s.profileId } : {
         emaFast: s.emaFast,
         emaSlow: s.emaSlow,
         rsiPeriod: s.rsiPeriod,
@@ -909,6 +913,13 @@ module.exports = function createBacktestRouter(context) {
     if (strategyKey === "AF_BOS_DISPLACEMENT") {
       const { validateResearchRequest } = require("../services/adaptiveFusionBosDisplacementBacktest");
       const problem = validateResearchRequest({
+        sym, strategyKey, capital, parameters, entryTfOverride, htfTfOverride, grokGate, ragGate,
+      });
+      if (problem) return res.status(400).json({ ok: false, error: problem });
+    }
+    if (strategyKey === "MEAN_REVERSION") {
+      const { validateMeanDriftRequest } = require("../services/meanDriftBacktest");
+      const problem = validateMeanDriftRequest({
         sym, strategyKey, capital, parameters, entryTfOverride, htfTfOverride, grokGate, ragGate,
       });
       if (problem) return res.status(400).json({ ok: false, error: problem });

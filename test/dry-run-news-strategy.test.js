@@ -26,10 +26,7 @@ assert.deepStrictEqual(
   resolveDryRunStrategies(["AF_BOS_DISPLACEMENT", "TREND_SURGE"], true),
   ["AF_BOS_DISPLACEMENT", "TREND_SURGE"],
 );
-assert.deepStrictEqual(
-  resolveDryRunStrategies(["MEAN_REVERSION"], false),
-  ["MEAN_REVERSION"],
-);
+assert.throws(() => resolveDryRunStrategies(["MEAN_REVERSION"], false), /dry-run/);
 
 const strategy = getStrategy(DRY_RUN_NEWS_STRATEGY_KEY);
 assert.strictEqual(strategy.name, DRY_RUN_NEWS_STRATEGY_KEY);
@@ -48,15 +45,13 @@ const coordinator = new MultiStrategyCoordinator({
 assert.deepStrictEqual(coordinator.strategies, ["AF_BOS_DISPLACEMENT", "TREND_SURGE"]);
 assert.strictEqual(coordinator.capitalPerStrategy, 50);
 
-const liveCoordinator = new MultiStrategyCoordinator({
+assert.throws(() => new MultiStrategyCoordinator({
   userId: "policy-live-test",
   symbol: "BTCUSDT",
-  strategies: ["MEAN_REVERSION"],
+  strategies: ["AF_BOS_DISPLACEMENT"],
   totalCapital: 100,
   dryRun: "false",
   engineFactory: () => ({}),
-});
-assert.deepStrictEqual(liveCoordinator.strategies, ["MEAN_REVERSION"]);
-assert.strictEqual(liveCoordinator.dryRun, false);
+}), /dry-run/);
 
 console.log("dry-run-news-strategy.test.js: all assertions passed");

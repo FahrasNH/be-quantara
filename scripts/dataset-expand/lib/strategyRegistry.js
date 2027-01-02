@@ -7,11 +7,9 @@
 
 const { STRATEGY_SUPPORTED_TYPES } = require("../../../src/shared/constants/strategySupportedTypes");
 
-const DATASET_EXPAND_STRATEGIES = [
-  { key: "MEAN_REVERSION", slug: "mean-reversion", umbrella: "MD" },
-  { key: "SUPPLY_AND_DEMAND", slug: "supply-and-demand", umbrella: "MD" },
-  { key: "STATISTICAL_ARBITRAGE", slug: "statistical-arbitrage", umbrella: "MD" },
-];
+// Mean Drift R3 uses its dedicated portfolio simulator, not the legacy
+// component/type expansion runner. The old MINT component datasets are retired.
+const DATASET_EXPAND_STRATEGIES = [];
 
 const SLUG_BY_KEY = Object.fromEntries(DATASET_EXPAND_STRATEGIES.map((s) => [s.key, s.slug]));
 const KEY_BY_SLUG = Object.fromEntries(DATASET_EXPAND_STRATEGIES.map((s) => [s.slug, s.key]));

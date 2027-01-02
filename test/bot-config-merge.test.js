@@ -54,12 +54,12 @@ describe("botConfigMerge", () => {
     assert.equal(merged.strategyKey, "MEAN_REVERSION");
   });
 
-  test("mergeBotStartOverrides preserves live strategy when dryRun is explicit false", () => {
+  test("mergeBotStartOverrides preserves an eligible live strategy when dryRun is explicit false", () => {
     const merged = mergeBotStartOverrides({
-      strategyKey: "MEAN_REVERSION",
+      strategyKey: "GROK_AI_TRADING",
       explicit: { dryRun: false },
     });
     assert.equal(merged.dryRun, false);
-    assert.equal(merged.strategyKey, "MEAN_REVERSION");
+    assert.equal(merged.strategyKey, "GROK_AI_TRADING");
   });
 });

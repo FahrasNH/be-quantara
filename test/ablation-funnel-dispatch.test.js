@@ -37,15 +37,12 @@ test("all new funnel helpers are exported as functions", () => {
   }
 });
 
-test("resolveAblationStrategyKey resolves umbrella keys to active racer + component keys to themselves", () => {
+test("resolveAblationStrategyKey resolves Mean Drift to its sole active profile", () => {
+  assert.equal(svc.resolveAblationStrategyKey("MEAN_DRIFT", {}), "MEAN_REVERSION");
   assert.equal(svc.resolveAblationStrategyKey("MEAN_REVERSION", {}), "MEAN_REVERSION");
-  assert.equal(svc.resolveAblationStrategyKey("SUPPLY_AND_DEMAND", {}), "SUPPLY_AND_DEMAND");
-  assert.equal(svc.resolveAblationStrategyKey("STATISTICAL_ARBITRAGE", {}), "STATISTICAL_ARBITRAGE");
 });
 
-const ALL_COMPONENT_KEYS = [
-  "MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE",
-];
+const ALL_COMPONENT_KEYS = ["MEAN_REVERSION"];
 
 test("every strategy exposes an ordered ablation schema (first=candidate, last=passed)", () => {
   for (const key of ALL_COMPONENT_KEYS) {

@@ -20,6 +20,7 @@
 const prisma    = require("../../../infrastructure/db/prismaClient");
 const optimizer = require("../../../core/research-engine/WalkForwardOptimizer");
 const { notifyError, notifyInfo } = require("../../../infrastructure/notifications/TelegramNotifier");
+const { ingressNormalizeStrategyKey, isPortfolioStrategy, isRetiredStrategy } = require("../../../config/strategyKeyNormalizer");
 
 const AUTO_ROLLBACK_PNL_DROP_THRESHOLD = 0.10; // 10% cumulative PnL drop
 const AUTO_ROLLBACK_TRADE_WINDOW       = 50;   // check last N trades after apply
@@ -30,6 +31,10 @@ const SANITY_MIN_PF                    = 1.2;
 // ── Feature flag helpers ──────────────────────────────────────────────────────
 
 function isAutoTuningEnabled(strategyKey = null) {
+  if (strategyKey) {
+    const key = ingressNormalizeStrategyKey(strategyKey);
+    if (isPortfolioStrategy(key) || isRetiredStrategy(key)) return false;
+  }
   const globalFlag = (process.env.PARAMETER_AUTO_TUNING ?? "enabled").toLowerCase();
   if (globalFlag === "disabled") return false;
 
@@ -65,6 +70,9 @@ class ParameterDeployService {
 
     if (!suggestion) {
       return { success: false, error: "Suggestion not found" };
+    }
+    if (!isAutoTuningEnabled(suggestion.strategyKey)) {
+      return { success: false, error: "Fixed or retired strategy profiles cannot receive parameter changes" };
     }
     if (suggestion.status !== "pending") {
       return { success: false, error: `Suggestion is not pending (status=${suggestion.status})` };
@@ -183,6 +191,9 @@ class ParameterDeployService {
    * @returns {{ success, rolledBackTo, previousVersion }}
    */
   async rollback(strategyKey, symbol, userId) {
+    if (!isAutoTuningEnabled(strategyKey)) {
+      return { success: false, error: "Fixed or retired strategy profiles cannot receive parameter rollbacks" };
+    }
     // 1. Load current (most-recent) version
     const current = await prisma.parameterVersion.findFirst({
       where:   { strategyKey, symbol },
@@ -309,6 +320,9 @@ class ParameterDeployService {
    * @returns {{ pass: boolean, metrics, reason }}
    */
   async sanityCheck(strategyKey, symbol, params) {
+    if (!isAutoTuningEnabled(strategyKey)) {
+      return { pass: false, metrics: null, reason: "Fixed or retired strategy profiles cannot receive parameter changes" };
+    }
     const since = new Date();
     since.setUTCDate(since.getUTCDate() - SANITY_CHECK_DAYS);
 

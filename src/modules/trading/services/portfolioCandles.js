@@ -18,8 +18,27 @@ async function readClosed(source, tf, from, until, signal) {
 }
 
 async function loadPortfolioCandles(config, from, until, book, signal) {
-  const spot = await history.createSpotSource(config.userId, config.exchange);
+  const isMeanDrift = config.strategyKey === "MEAN_REVERSION";
+  const spot = await history.createSpotSource(config.userId, isMeanDrift ? "binance" : config.exchange);
   const read = (tf, start) => readClosed(spot, tf, start, until, signal);
+  if (isMeanDrift) {
+    const { PROFILE_HISTORY_START } = require("../../backtest/services/meanDriftBacktest");
+    const signalWarmup = Math.max(PROFILE_HISTORY_START, Math.floor((from - 120 * DAY) / DAY) * DAY);
+    const contract = history.createBinancePerpetualSource();
+    const [spotHours, perpHours] = await Promise.all([
+      read("1h", signalWarmup),
+      readClosed(contract, "1h", from, until, signal),
+    ]);
+    let funding = [];
+    if (book?.position?.side === "SHORT") {
+      const start = Math.max(history.MIN_HISTORICAL_MS, from - 8 * HOUR);
+      const marks = await readClosed(contract, "1h", start, until, signal);
+      funding = (await readFundingHistory(contract.exchange, start, until, marks, { abortController: { signal } }))
+        .filter(event => event.timestamp >= from);
+    }
+    return { spotHours, perpHours, funding };
+  }
+
   const daily = await read("1d", from - 400 * DAY);
   if (config.strategyKey === "TREND_SURGE") {
     const h4 = await read("4h", from - 365 * DAY);
@@ -31,12 +50,15 @@ async function loadPortfolioCandles(config, from, until, book, signal) {
   const isFoundry = config.strategyKey === "AF_BOS_DISPLACEMENT";
   const fourHours = isFoundry ? await read("4h", from - 120 * DAY) : null;
   const contract = history.createBinancePerpetualSource();
-  const spotHours = await read("1h", from);
+  const signalWarmup = isMeanDrift
+    ? Math.max(history.MIN_HISTORICAL_MS, Math.floor((from - 120 * DAY) / DAY) * DAY)
+    : from;
+  const spotHours = await read("1h", signalWarmup);
   const perpHours = await readClosed(contract, "1h", from, until, signal);
   // Funding precedes entries. Query a full settlement window for an
   // existing short, then keep only events in the unprocessed interval.
   let funding = [];
-  if (book?.position?.side === -1 || (isFoundry && book?.position?.side === "SHORT")) {
+  if (book?.position?.side === -1 || ((isFoundry || isMeanDrift) && book?.position?.side === "SHORT")) {
     const start = from - 8 * HOUR;
     const marks = await readClosed(contract, "1h", start, until, signal);
     funding = (await readFundingHistory(contract.exchange, start, until, marks, { abortController: { signal } }))

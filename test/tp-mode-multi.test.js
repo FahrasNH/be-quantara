@@ -22,7 +22,7 @@ console.log("\n📋 tpMode multi-strategy override\n");
 test("BotEngine: tpMode full dari DB override default strategi", () => {
   const eng = new BotEngine({
     symbol: "WLDUSDT",
-    strategyKey: "MEAN_REVERSION",
+    strategyKey: "GROK_NEWS_TRADING",
     tpMode: "full",
     dryRun: true,
     capital: 1000,
@@ -33,7 +33,7 @@ test("BotEngine: tpMode full dari DB override default strategi", () => {
 test("BotEngine: tpMode partial eksplisit aktif", () => {
   const eng = new BotEngine({
     symbol: "WLDUSDT",
-    strategyKey: "MEAN_REVERSION",
+    strategyKey: "GROK_NEWS_TRADING",
     tpMode: "partial",
     dryRun: true,
     capital: 1000,

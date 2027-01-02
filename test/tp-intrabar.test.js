@@ -22,7 +22,7 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || "assertion failed
 
 // Bot DRY-RUN minimal dengan satu posisi terbuka.
 function makeDryBotWithPosition(pos) {
-  const bot = new BotEngine({ symbol: "BNBUSDT", dryRun: true, strategyKey: "MEAN_REVERSION" });
+  const bot = new BotEngine({ symbol: "BNBUSDT", dryRun: true, strategyKey: "GROK_NEWS_TRADING" });
   bot.client    = null;             // dry-run tidak menyentuh exchange di _checkOpenPositions
   bot.sessionId = null;             // skip db.closeTrade
   bot.config.slPlusEnabled = false; // matikan SL+ milestone

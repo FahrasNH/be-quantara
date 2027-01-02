@@ -37,24 +37,24 @@ function flatSeries(n, v) {
 
 console.log("\n═══ Sprint 10/11 catalog + race pools ═══");
 
-test("TIER_COMPONENT_MAP MINT race participants", () => {
-  assert.deepStrictEqual(TIER_COMPONENT_MAP.MINT.active, ["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]);
-  assert.strictEqual(TIER_COMPONENT_MAP.MINT.combination.mode, "race");
+test("MINT exposes one Mean Drift R3 portfolio", () => {
+  assert.deepStrictEqual(TIER_COMPONENT_MAP.MINT.active, ["MEAN_REVERSION"]);
+  assert.strictEqual(TIER_COMPONENT_MAP.MINT.combination.mode, "single");
 });
 
-test("catalog display names locked", () => {
-  assert.strictEqual(STRATEGY_CATALOG.SUPPLY_AND_DEMAND.label, "Supply and Demand");
-  assert.strictEqual(STRATEGY_CATALOG.STATISTICAL_ARBITRAGE.label, "Statistical Arbitrage");
+test("old Mean Drift components are not active catalog entries", () => {
   for (const k of ["SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"]) {
-    assert.ok(LIVE_COMPONENT_KEYS.includes(k), k);
+    assert.ok(!LIVE_COMPONENT_KEYS.includes(k), k);
+    assert.equal(STRATEGY_CATALOG[k], undefined);
   }
+  assert.strictEqual(STRATEGY_CATALOG.MEAN_REVERSION.label, "Mean Drift");
 });
 
-test("registry resolves MD racers to umbrellas", () => {
+test("registry exposes Mean Drift and no retired racer aliases", () => {
   const md = strategyRegistry.get("SUPPLY_AND_DEMAND");
-  assert.ok(md);
-  assert.strictEqual(strategyRegistry.get("STATISTICAL_ARBITRAGE"), md);
-  assert.strictEqual(strategyRegistry.get("MEAN_REVERSION"), md);
+  assert.equal(md, null);
+  assert.equal(strategyRegistry.get("STATISTICAL_ARBITRAGE"), null);
+  assert.ok(strategyRegistry.get("MEAN_REVERSION"));
 });
 
 console.log("\n═══ STATISTICAL_ARBITRAGE Statistical Arbitrage ═══");

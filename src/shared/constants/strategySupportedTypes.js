@@ -8,14 +8,10 @@
  * 15m/4h, Swing 4h/1w. Concept + indicators per strategy: strategyRecapCatalog.js.
  */
 
-const ALL_THREE_TYPES = ["Scalping", "Intraday", "Swing"];
-
 const STRATEGY_SUPPORTED_TYPES = {
   AF_BOS_DISPLACEMENT: ["Swing"],
   TREND_SURGE: ["Intraday", "Swing"],
-  MEAN_REVERSION: ALL_THREE_TYPES,
-  SUPPLY_AND_DEMAND: ALL_THREE_TYPES,
-  STATISTICAL_ARBITRAGE: ALL_THREE_TYPES,
+  MEAN_REVERSION: ["Swing"],
   BREAKOUT_STORM: ["Swing"],
 };
 

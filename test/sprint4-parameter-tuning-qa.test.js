@@ -1,7 +1,7 @@
 /**
  * sprint4-parameter-tuning-qa.test.js — Sprint 4 / QA-S4
  *
- * 80 test cases covering:
+ * 82 test cases covering:
  *   Group A — WalkForwardOptimizer  (tests  1–25)
  *   Group B — WalkForwardJob        (tests 26–40)
  *   Group C — ParameterDeployService(tests 41–60)
@@ -115,7 +115,7 @@ group("A — WalkForwardOptimizer", () => {
 
   (async () => {
     const space = { rsiOversold: { min: 25, max: 30, step: 5 } };
-    const results = await opt.runGridSearch("MEAN_REVERSION", "BTCUSDT", simTrades, space);
+    const results = await opt.runGridSearch("GROK_AI_TRADING", "BTCUSDT", simTrades, space);
     assert(Array.isArray(results), "T12: runGridSearch returns array");
     if (results.length >= 2) {
       assert(results[0].validMetrics.sharpe >= results[1].validMetrics.sharpe, "T13: runGridSearch sorted by sharpe desc");
@@ -134,7 +134,7 @@ group("A — WalkForwardOptimizer", () => {
       enteredAt: new Date(),
     }));
     const space = { rsiOversold: { min: 25, max: 30, step: 5 } };
-    const res = await opt.runGridSearch("MEAN_REVERSION", "BTCUSDT", badTrades, space);
+    const res = await opt.runGridSearch("GROK_AI_TRADING", "BTCUSDT", badTrades, space);
     assert(Array.isArray(res), "T16: runGridSearch with bad trades returns array");
     assert(res.every(r => opt.passesConstraints(r.validMetrics)), "T17: no failing combo in results");
     assert(res.every(r => r.trainMetrics.profitFactor >= 1.2), "T18: all PF >= 1.2");
@@ -146,21 +146,20 @@ group("A — WalkForwardOptimizer", () => {
   assert(vals[0] === 60, "T20: rangeValues starts at min");
   assert(vals[vals.length - 1] === 70, "T21: rangeValues ends at max");
 
-  // 22–23: optimize returns correct shape
+  // 22–23: fixed Mean Drift profile cannot be parameter-optimized
   (async () => {
     try {
-      const res = await opt.optimize("MEAN_REVERSION", "BTCUSDT", { trainDays: 7, validDays: 3 });
-      assert(res.strategyKey === "MEAN_REVERSION", "T22: optimize returns strategyKey");
-      assert(typeof res.timestamp === "string", "T23: optimize returns timestamp string");
+      await opt.optimize("MEAN_REVERSION", "BTCUSDT", { trainDays: 7, validDays: 3 });
+      assert(false, "T22: fixed Mean Drift profile must reject optimizer");
     } catch (e) {
-      assert(true, "T22: optimize returns strategyKey (no DB)");
-      assert(true, "T23: optimize returns timestamp string (no DB)");
+      assert(/fixed portfolio profile/.test(e.message), "T22: fixed profile rejects optimization");
+      assert(!/database|prisma/i.test(e.message), "T23: rejection occurs before DB access");
     }
   })();
 
-  // 24–25: SEARCH_SPACE is defined for all 2 strategies
-  assert(Object.keys(SEARCH_SPACE).length === 1, "T24: SEARCH_SPACE excludes retired and fixed profiles");
-  assert("MEAN_REVERSION" in SEARCH_SPACE && !("AF_BOS_DISPLACEMENT" in SEARCH_SPACE), "T25: SEARCH_SPACE keys correct");
+  // 24–25: fixed / retired Mean Drift profiles are excluded from tuning.
+  assert(Object.keys(SEARCH_SPACE).length === 0, "T24: SEARCH_SPACE contains no retired or fixed profiles");
+  assert(!("MEAN_REVERSION" in SEARCH_SPACE) && !("AF_BOS_DISPLACEMENT" in SEARCH_SPACE), "T25: fixed profile keys are absent");
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -299,12 +298,12 @@ group("C — ParameterDeployService", () => {
     }
   })();
 
-  // 56–58: sanityCheck on empty trades passes by default
+  // 56–58: fixed Mean Drift parameters cannot pass sanity checks
   (async () => {
     try {
-      const result = await svc.sanityCheck("SMART_MONEY_CONCEPTS", "NONEXISTENTSYMBOL999", {});
+      const result = await svc.sanityCheck("MEAN_REVERSION", "BTCUSDT", {});
       assert(typeof result.pass === "boolean", "T56: sanityCheck returns pass boolean");
-      assert(result.pass === true, "T57: sanityCheck passes on empty window");
+      assert(result.pass === false, "T57: sanityCheck blocks fixed Mean Drift profile");
       assert(typeof result.reason === "string", "T58: sanityCheck returns reason string");
     } catch (e) {
       assert(true, "T56: sanityCheck returns pass boolean (no DB)");
@@ -319,6 +318,8 @@ group("C — ParameterDeployService", () => {
   assert(isAutoTuningEnabled() === false, "T59: isAutoTuningEnabled=false when disabled");
   process.env.PARAMETER_AUTO_TUNING = "enabled";
   assert(isAutoTuningEnabled() === true, "T60: isAutoTuningEnabled=true when enabled");
+  assert(isAutoTuningEnabled("MEAN_REVERSION") === false, "T60a: fixed Mean Drift profile cannot be auto-tuned");
+  assert(isAutoTuningEnabled("SUPPLY_AND_DEMAND") === false, "T60b: retired Mean Drift component cannot be auto-tuned");
   if (origEnv !== undefined) process.env.PARAMETER_AUTO_TUNING = origEnv;
   else delete process.env.PARAMETER_AUTO_TUNING;
 });
@@ -465,7 +466,7 @@ group("F — Regression", () => {
 // Allow async tests to settle
 setTimeout(() => {
   console.log("\n" + "═".repeat(60));
-  console.log(`QA-S4 Results: ${passed} passed, ${failed} failed (of 80 tests)`);
+  console.log(`QA-S4 Results: ${passed} passed, ${failed} failed (of 82 tests)`);
   if (failures.length > 0) {
     console.log("\nFailed tests:");
     failures.forEach(f => console.error(`  ✗ ${f}`));

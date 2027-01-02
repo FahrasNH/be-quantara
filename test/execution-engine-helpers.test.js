@@ -91,21 +91,21 @@ t("estimateRoundTripFee: taker vs maker entry", () => {
 
 t("filterOrphanTradesForEngine: leader vs member ownership", () => {
   const rows = [
-    { id: 1, indicators: JSON.stringify({ strategy: "SUPPLY_AND_DEMAND" }) },
+    { id: 1, indicators: JSON.stringify({ strategy: "STRATEGY_D" }) },
     { id: 2, indicators: null },
-    { id: 3, indicators: JSON.stringify({ strategy: "MEAN_REVERSION" }) },
+    { id: 3, indicators: JSON.stringify({ strategy: "STRATEGY_C" }) },
   ];
   const leader = filterOrphanTradesForEngine(rows, {
-    groupKey: "g1", strategyKey: "SUPPLY_AND_DEMAND", isGroupLeader: true,
+    groupKey: "g1", strategyKey: "STRATEGY_D", isGroupLeader: true,
   });
   assert.deepStrictEqual(leader.map((r) => r.id), [1, 2]);
 
   const member = filterOrphanTradesForEngine(rows, {
-    groupKey: "g1", strategyKey: "MEAN_REVERSION", isGroupLeader: false,
+    groupKey: "g1", strategyKey: "STRATEGY_C", isGroupLeader: false,
   });
   assert.deepStrictEqual(member.map((r) => r.id), [3]);
 
-  const noGroup = filterOrphanTradesForEngine(rows, { strategyKey: "SUPPLY_AND_DEMAND" });
+  const noGroup = filterOrphanTradesForEngine(rows, { strategyKey: "STRATEGY_D" });
   assert.strictEqual(noGroup.length, 3);
 });
 

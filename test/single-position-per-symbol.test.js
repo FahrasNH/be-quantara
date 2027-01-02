@@ -45,7 +45,7 @@ function makeReservingEngineFactory(ac) {
 console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
 
 (async () => {
-  const strategies = ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"];
+  const strategies = ["STRATEGY_A", "STRATEGY_B", "STRATEGY_C", "STRATEGY_D"];
   const ac = new AccountCoordinator({ userId: "grass", maxAccountUtilization: 0.8 });
   ac.setAccountEquity(1000);
   const { factory, engines } = makeReservingEngineFactory(ac);
@@ -66,7 +66,7 @@ console.log("\n🔒 Single-Position-Per-Symbol Regression (GRASS/USDT)\n");
 
   // Other 3 strategies confirm SHORT on same tick → all blocked
   const results = [];
-  for (const key of ["STRATEGY_B", "MEAN_REVERSION", "SUPPLY_AND_DEMAND"]) {
+  for (const key of ["STRATEGY_B", "STRATEGY_C", "STRATEGY_D"]) {
     results.push(await engines[key].tryEnter("SHORT"));
   }
   t("2nd strategy SHORT blocked", results[0].ok === false);

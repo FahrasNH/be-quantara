@@ -56,18 +56,15 @@ function build180dWindow() {
   };
 }
 
-test("180d Scalping-only backtest completes under 90s on CI hardware", async () => {
+test("180d Scalping-only generic backtest completes under 90s on CI hardware", async () => {
   const { nEntry, ...window } = build180dWindow();
   const t0 = Date.now();
   const result = await runMultiTypeBacktest({
-    strategyKey: "MEAN_REVERSION",
+    strategyKey: "GROK_AI_TRADING",
     capital: 1000,
     enableFees: false,
     ...window,
-    config: applyStrategyJobDefaults("MEAN_REVERSION", {
-      mdActiveRacers: ["MEAN_REVERSION"],
-      selectedComponents: ["MEAN_REVERSION"],
-    }),
+    config: applyStrategyJobDefaults("GROK_AI_TRADING", {}),
   }, ["Scalping"]);
   const ms = Date.now() - t0;
   const msPerBar = ms / nEntry;
@@ -75,5 +72,12 @@ test("180d Scalping-only backtest completes under 90s on CI hardware", async () 
   assert.ok(
     ms < 90_000,
     `180d Scalping-only took ${ms}ms (${msPerBar.toFixed(2)}ms/bar) — expected <90s`,
+  );
+});
+
+test("Mean Drift is rejected by the legacy multi-type runner", async () => {
+  await assert.rejects(
+    runMultiTypeBacktest({ strategyKey: "MEAN_REVERSION", symbol: "BTCUSDT" }, ["Swing"]),
+    /backtest portofolio BTCUSDT/,
   );
 });

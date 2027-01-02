@@ -57,7 +57,7 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
 
     const coord = new MultiStrategyCoordinator({
       userId: "u1", symbol: "BTCUSDT",
-      strategies: ["STRATEGY_A", "STRATEGY_B", "MEAN_REVERSION"],
+      strategies: ["STRATEGY_A", "STRATEGY_B", "STRATEGY_C"],
       totalCapital: 90, engineFactory: factory, accountCoordinator: ac, dryRun: false,
     });
 
@@ -69,9 +69,9 @@ console.log("\n🔗 Multi-Strategy Integration Tests\n");
     t("AF LONG → diizinkan", engines.STRATEGY_A.tryEnter("LONG").ok === true);
     // TM LONG (searah) → DITOLAK (race-to-confirm: max 1 posisi/simbol)
     t("TM LONG (searah) → DITOLAK (max 1/simbol)", engines.STRATEGY_B.tryEnter("LONG").ok === false);
-    // MR SHORT (berlawanan) → DITOLAK (AC-05 / max 1)
-    const mr = engines.MEAN_REVERSION.tryEnter("SHORT");
-    t("AC-05: MR SHORT ditolak (grup sudah LONG)", mr.ok === false);
+    // Strategy C SHORT (berlawanan) → DITOLAK (AC-05 / max 1)
+    const third = engines.STRATEGY_C.tryEnter("SHORT");
+    t("AC-05: strategy C SHORT ditolak (grup sudah LONG)", third.ok === false);
 
     // State teragregasi: hanya 1 posisi terbuka (AF)
     const st = coord.getState();

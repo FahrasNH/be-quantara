@@ -27,6 +27,7 @@ const {
   getEffectivePeriod,
 } = require("../../../src/modules/backtest/services/runBacktestJob");
 const { resolveFeeSchedule } = require("../../../src/shared/constants/exchangeFeeSchedules");
+const { isPortfolioStrategy, isRetiredStrategy } = require("../../../src/config/strategyKeyNormalizer");
 const { naturalTypeOrder, SLUG_BY_KEY } = require("./strategyRegistry");
 const { runViaApi, loginForToken } = require("./viaApi");
 
@@ -291,11 +292,8 @@ async function loadCandles(symbol, tf, opts, role) {
 /** Pin component datasets to the named Mean Drift engine. */
 function ensureDatasetComponentIsolation(strategyKey, paramsIn = {}) {
   const params = { ...paramsIn };
-  if (["MEAN_REVERSION", "SUPPLY_AND_DEMAND", "STATISTICAL_ARBITRAGE"].includes(strategyKey)
-      && !params.mdActiveRacers && !params.selectedComponents?.length) {
-    params.mdActiveRacers = [strategyKey];
-    params.selectedComponents = [strategyKey];
-  }
+  if (isRetiredStrategy(strategyKey)) throw new Error("Strategi sudah dihapus.");
+  if (isPortfolioStrategy(strategyKey)) throw new Error("Gunakan backtest portofolio BTCUSDT.");
   return params;
 }
 
@@ -309,6 +307,8 @@ function ensureDatasetComponentIsolation(strategyKey, paramsIn = {}) {
  * Do NOT reintroduce FE-only stricter/looser research knobs here.
  */
 function buildConfig(strategyKey, tradeType, relax) {
+  if (isRetiredStrategy(strategyKey)) throw new Error("Strategi sudah dihapus.");
+  if (isPortfolioStrategy(strategyKey)) throw new Error("Gunakan backtest portofolio BTCUSDT.");
   // Do NOT send empty typeOverrides — shallow (pre-fix) or even deep merge
   // of `{ Scalping: {} }` is pointless noise. Let BE resolveStrategyDefaults
   // SSOT supply atrGateRelative / atrMinMult / conf floors.

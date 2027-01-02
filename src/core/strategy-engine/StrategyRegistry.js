@@ -47,10 +47,6 @@ class StrategyRegistry {
     // Dry-run-only — selected by the central dry-run execution policy.
     this.register("GROK_NEWS_TRADING", gn);
 
-    // ── Component keys → same umbrella instances (race pools) ─────────────
-    this.strategies.set("SUPPLY_AND_DEMAND",      md);
-    this.strategies.set("STATISTICAL_ARBITRAGE",      md);
-
     this.defaultKey = "AF_BOS_DISPLACEMENT";
   }
 

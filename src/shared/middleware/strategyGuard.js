@@ -4,7 +4,7 @@
 const { ingressNormalizeStrategyKey, isRetiredStrategy, isPortfolioStrategy } = require("../../config/strategyKeyNormalizer");
 const { isDryRunMode } = require("../../config/dryRunNewsStrategy");
 
-const DRY_RUN_ONLY_STRATEGIES = new Set(["AF_BOS_DISPLACEMENT", "TREND_SURGE", "BREAKOUT_STORM", "GROK_NEWS_TRADING"]);
+const DRY_RUN_ONLY_STRATEGIES = new Set(["AF_BOS_DISPLACEMENT", "TREND_SURGE", "MEAN_REVERSION", "BREAKOUT_STORM", "GROK_NEWS_TRADING"]);
 
 function strategyProblem(strategy, dryRun, symbol) {
   if (!strategy) return null;
