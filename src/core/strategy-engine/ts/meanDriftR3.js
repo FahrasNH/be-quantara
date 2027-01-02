@@ -117,11 +117,19 @@ function feedSignal(state, bar) {
   state.dailyGroup.push(bar);
   state.fourHourGroup.push(bar);
   if (state.dailyGroup.length === 24) {
-    state.daily = updateIndicators(state.dailyIndicators, aggregate(state.dailyGroup));
+    const dailyBar = aggregate(state.dailyGroup);
+    const completeDailyGroup = state.dailyGroup.every(item => item.complete === 1);
+    state.daily = completeDailyGroup
+      ? updateIndicators(state.dailyIndicators, dailyBar)
+      : { ...dailyBar, average: NaN, slow: NaN, atr: NaN, priorMean: NaN, priorAtr: NaN };
     state.dailyGroup = [];
   }
   if (state.fourHourGroup.length !== 4) return null;
-  const fourHour = updateIndicators(state.fourHourIndicators, aggregate(state.fourHourGroup));
+  const fourHourBar = aggregate(state.fourHourGroup);
+  const completeFourHourGroup = state.fourHourGroup.every(item => item.complete === 1);
+  const fourHour = completeFourHourGroup
+    ? updateIndicators(state.fourHourIndicators, fourHourBar)
+    : { ...fourHourBar, average: NaN, atr: NaN, priorMean: NaN, priorAtr: NaN };
   state.fourHourGroup = [];
   return decision(state.daily, fourHour);
 }
@@ -248,9 +256,15 @@ function simulateMeanDriftR3({ spotHours, perpHours = [], funding = [] }, option
         const side = position.side;
         const gap = side * (current.open - position.stop) <= 0;
         const touched = side === 1 ? current.low <= position.stop : current.high >= position.stop;
-        const reason = gap ? "gap" : position.pending || (touched ? "stop" : (!paper && now + HOUR === until ? "end" : ""));
+        // A synthetic bar keeps timestamps aligned but contains no executable
+        // market observation. If a position crosses one, assume its stop was
+        // hit so an unknown multi-hour price path cannot improve the result.
+        const dataGap = current.filled === true;
+        const reason = gap ? "gap" : dataGap ? "data-gap" : position.pending || (touched ? "stop" : (!paper && now + HOUR === until ? "end" : ""));
         if (reason) {
-          const rawExit = gap || position.pending ? current.open : touched ? position.stop : current.close;
+          const rawExit = reason === "gap" || (reason !== "data-gap" && position.pending)
+            ? current.open
+            : reason === "data-gap" || touched ? position.stop : current.close;
           const exitSlip = costOptions.enableSlippage ? PROFILE.exitSlip : 0;
           const exit = rawExit * (1 - side * exitSlip);
           const exitFee = position.qty * exit * position.fee;
@@ -258,7 +272,7 @@ function simulateMeanDriftR3({ spotHours, perpHours = [], funding = [] }, option
           // Funding was posted to cash at its settlement hour. Avoid adding it
           // again on close while retaining the signed total in trade output.
           cash += gross - exitFee;
-          const closedAt = gap || position.pending ? now : now + HOUR;
+          const closedAt = reason === "gap" || reason === "data-gap" || position.pending ? now : now + HOUR;
           trades.push({
             ...position,
             closedAt,

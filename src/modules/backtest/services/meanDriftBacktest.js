@@ -9,8 +9,19 @@ const KEY = PROFILE.name;
 const PROFILE_ID = PROFILE.id;
 const LABEL = PROFILE.label;
 const PROFILE_HISTORY_START = Date.parse("2017-08-17T00:00:00.000Z");
+// Some early Binance BTC spot history contains a multi-day hole. Keep this
+// exception local to Mean Drift and bounded; the shared validator remains
+// strict for every other strategy.
+const MAX_MEAN_DRIFT_SYNTHETIC_GAP = 168;
 const ALLOWED_PARAMETERS = new Set(["capital", "profileId", "selectedComponents", "strategyDisplayName"]);
 const iso = timestamp => new Date(timestamp).toISOString();
+
+function validateMeanDriftBars(rows, start, until, name) {
+  return validateBars(rows, HOUR, start, until, name, {
+    fillSparseGaps: true,
+    maxConsecutiveSyntheticBars: MAX_MEAN_DRIFT_SYNTHETIC_GAP,
+  });
+}
 
 function dateRange(opts = {}) {
   // The generic picker still offers a simulated 500-bar preset. This fixed
@@ -145,8 +156,8 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
   // The daily slow EMA needs 100 completed bars before entries are allowed.
   const from = Math.max(requestedFrom, streamStart + 100 * DAY);
   if (from >= until) throw new Error("Data historis belum cukup untuk pemanasan EMA100 Mean Drift.");
-  const spotHours = validateBars(spotRaw.filter(row => row.timestamp >= streamStart), HOUR, streamStart, until, "Mean Drift spot 1h", { fillSparseGaps: true });
-  const perpHours = validateBars(perpetualRaw, HOUR, contractStart, until, "Mean Drift perpetual 1h", { fillSparseGaps: true });
+  const spotHours = validateMeanDriftBars(spotRaw.filter(row => row.timestamp >= streamStart), streamStart, until, "Mean Drift spot 1h");
+  const perpHours = validateMeanDriftBars(perpetualRaw, contractStart, until, "Mean Drift perpetual 1h");
   const funding = enableFees ? await readFundingHistory(contract.exchange, contractStart, until, perpHours, job) : [];
   assertNotCancelled(job);
 
@@ -214,7 +225,9 @@ module.exports = {
   PROFILE_ID,
   PROFILE,
   PROFILE_HISTORY_START,
+  MAX_MEAN_DRIFT_SYNTHETIC_GAP,
   dateRange,
+  validateMeanDriftBars,
   validateMeanDriftRequest,
   readRange,
   reportTrade,
