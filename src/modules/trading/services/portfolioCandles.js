@@ -7,7 +7,21 @@ const { readFundingHistory } = require("../../backtest/services/breakoutStormBac
 const { DAY, HOUR, validateBars } = require("../../../core/strategy-engine/ts/breakoutStorm");
 
 const floor = (t, step) => Math.floor(t / step) * step;
-const isShortPosition = position => position?.side === "SHORT" || Number(position?.side) < 0;
+const needsFunding = (position, config) => position && (
+  config.marginModel === "coin_m" || position.side === "SHORT" || Number(position.side) < 0
+);
+
+async function readPortfolioReferencePrice(config, now, signal) {
+  const venue = config.strategyKey === "MEAN_REVERSION" ? "binance" : config.exchange;
+  const source = await history.createSpotSource(config.userId, venue);
+  const step = history.CANDLE_INTERVAL_MS["5m"];
+  const until = floor(now, step);
+  const [bar] = await readClosed(source, "5m", until - step, until, signal);
+  if (bar?.timestamp !== until - step || bar.filled || !Number.isFinite(bar.close) || bar.close <= 0) {
+    throw new Error("Harga penutupan BTCUSDT untuk modal dry-run belum tersedia.");
+  }
+  return bar.close;
+}
 
 async function readClosed(source, tf, from, until, signal, validateOptions = {}) {
   const step = history.CANDLE_INTERVAL_MS[tf];
@@ -36,7 +50,7 @@ async function loadPortfolioCandles(config, from, until, book, signal) {
       readClosed(contract, "1h", from, until, signal, gapPolicy),
     ]);
     let funding = [];
-    if (isShortPosition(book?.position)) {
+    if (needsFunding(book?.position, config)) {
       const start = Math.max(history.MIN_HISTORICAL_MS, from - 8 * HOUR);
       const marks = await readClosed(contract, "1h", start, until, signal, gapPolicy);
       funding = (await readFundingHistory(contract.exchange, start, until, marks, { abortController: { signal } }))
@@ -45,26 +59,23 @@ async function loadPortfolioCandles(config, from, until, book, signal) {
     return { spotHours, perpHours, funding };
   }
 
-  const daily = await read("1d", from - 400 * DAY);
   if (config.strategyKey === "TREND_SURGE") {
-    const h4 = await read("4h", from - 365 * DAY);
-    const m15 = await read("15m", from - 90 * DAY);
-    const bars = await read("5m", from);
-    return { daily, h4, m15, bars };
+    const { loadTrendSurgeInputs } = require("../../backtest/services/trendSurgeBacktest");
+    const { inputs } = await loadTrendSurgeInputs(spot, from, until,
+      { abortController: { signal }, progress() {} }, { paper: true });
+    return inputs;
   }
 
+  const daily = await read("1d", from - 400 * DAY);
   const isFoundry = config.strategyKey === "AF_BOS_DISPLACEMENT";
   const fourHours = isFoundry ? await read("4h", from - 120 * DAY) : null;
   const contract = history.createBinancePerpetualSource();
-  const signalWarmup = isMeanDrift
-    ? Math.max(history.MIN_HISTORICAL_MS, Math.floor((from - 120 * DAY) / DAY) * DAY)
-    : from;
-  const spotHours = await read("1h", signalWarmup);
+  const spotHours = await read("1h", from);
   const perpHours = await readClosed(contract, "1h", from, until, signal);
   // Funding precedes entries. Query a full settlement window for an
-  // existing short, then keep only events in the unprocessed interval.
+  // existing perpetual, then keep only events in the unprocessed interval.
   let funding = [];
-  if (isShortPosition(book?.position)) {
+  if (needsFunding(book?.position, config)) {
     const start = from - 8 * HOUR;
     const marks = await readClosed(contract, "1h", start, until, signal);
     funding = (await readFundingHistory(contract.exchange, start, until, marks, { abortController: { signal } }))
@@ -73,4 +84,4 @@ async function loadPortfolioCandles(config, from, until, book, signal) {
   return { daily, ...(isFoundry && { fourHours }), spotHours, perpHours, funding };
 }
 
-module.exports = { loadPortfolioCandles };
+module.exports = { loadPortfolioCandles, readPortfolioReferencePrice };

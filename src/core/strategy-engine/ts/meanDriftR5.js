@@ -4,6 +4,7 @@ const {
   inversePnlBtc,
   inverseFeeBtc,
   inverseUnitRiskBtc,
+  portfolioQuantityUsd,
 } = require("../../execution-engine/coinMargin");
 
 const HOUR = 3_600_000;
@@ -111,18 +112,19 @@ function direction(event) {
 
 function size(side, cash, reference, stop, costs) {
   const coinM = costs.marginModel === "coin_m";
-  const fee = costs.enableFees ? (side === 1 ? PROFILE.spotFee : PROFILE.perpFee) : 0;
+  const fee = costs.enableFees ? (side === 1 && !coinM ? PROFILE.spotFee : PROFILE.perpFee) : 0;
   const fill = reference * (1 + side * (costs.enableSlippage ? PROFILE.entrySlip : 0));
   const exitAtStop = stop * (1 - side * (costs.enableSlippage ? PROFILE.exitSlip : 0));
-  const reserve = side === -1 && costs.enableFees ? PROFILE.fundingReserve : 0;
+  const reserve = (coinM || side === -1) && costs.enableFees ? PROFILE.fundingReserve : 0;
   const unitRisk = coinM
     ? inverseUnitRiskBtc(fill, exitAtStop) + fee / fill + fee / exitAtStop + reserve / fill
     : side * (fill - exitAtStop) + fee * (fill + exitAtStop) + reserve * fill;
   if (!(unitRisk > 0) || !(fill > 0)) return null;
-  const lotStep = coinM ? 5 : (side === 1 ? 100_000 : 1_000);
+  const lotStep = side === 1 ? 100_000 : 1_000;
   const maxQty = coinM ? cash * fill * PROFILE.notional : cash * PROFILE.notional / fill;
-  const qty = Math.floor(Math.min(cash * PROFILE.risk / unitRisk, maxQty) * lotStep) / lotStep;
-  if (stop <= 0 || qty * fill < (coinM ? 5 : (side === 1 ? 10 : 100))) return null;
+  const requested = Math.min(cash * PROFILE.risk / unitRisk, maxQty);
+  const qty = coinM ? portfolioQuantityUsd(requested) : Math.floor(requested * lotStep) / lotStep;
+  if (stop <= 0 || !qty || (!coinM && qty * fill < (side === 1 ? 10 : 100))) return null;
   return { side, qty, fill, entry: fill, stop, fee, unitRisk };
 }
 
@@ -159,7 +161,7 @@ function completeBar(sourceBar) {
 }
 
 /**
- * Shared R5 portfolio simulator for Backtest and MINT dry-run.
+ * Shared R5 portfolio simulator for Backtest and Vault dry-run.
  * Signals use completed daily candles. Entries and exits execute at the next
  * UTC daily open. Stop checks use hourly candles. No exchange order is sent.
  */
@@ -203,11 +205,11 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
 
     const contract = perpByTime.get(now) || null;
     const settlement = fundingByTime.get(now);
-    if (position?.side === -1 && settlement?.rate) {
+    if (position && (coinM || position.side === -1) && settlement?.rate) {
       const mark = Number.isFinite(settlement.mark) ? settlement.mark : Number(contract?.open);
-      if (Number.isFinite(mark)) {
+      if (Number.isFinite(mark) && mark > 0) {
         const amount = coinM
-          ? position.qty * settlement.rate / mark
+          ? -position.side * position.qty * settlement.rate / mark
           : position.qty * mark * settlement.rate;
         position.funding += amount;
         cash += amount;
@@ -337,7 +339,7 @@ function simulateMeanDriftR5({ spotHours, perpHours = [], funding = [] }, option
   return { trades, equity, balance, cash, open: position, checkpoint, lastPrice: lastSpot?.close };
 }
 
-function calculateStats(trades, equity, initialCapital, from, until) {
+function calculateStats(trades, equity, initialCapital, from, until, precision = 2) {
   const wins = trades.filter(trade => trade.pnl > 0);
   const losses = trades.filter(trade => trade.pnl < 0);
   const grossWin = wins.reduce((sum, trade) => sum + trade.pnl, 0);
@@ -358,9 +360,9 @@ function calculateStats(trades, equity, initialCapital, from, until) {
   const finalCapital = values.at(-1) ?? initialCapital;
   const years = (until - from) / (365.25 * DAY);
   return {
-    initialCapital: initialCapital.toFixed(2),
-    finalCapital: finalCapital.toFixed(2),
-    realizedCapital: finalCapital.toFixed(2),
+    initialCapital: initialCapital.toFixed(precision),
+    finalCapital: finalCapital.toFixed(precision),
+    realizedCapital: finalCapital.toFixed(precision),
     totalReturn: ((finalCapital / initialCapital - 1) * 100).toFixed(2),
     cagr: years >= 1 && finalCapital > 0 ? ((Math.pow(finalCapital / initialCapital, 1 / years) - 1) * 100).toFixed(2) : null,
     maxDrawdown: (maxDrawdown * 100).toFixed(2),
@@ -369,8 +371,8 @@ function calculateStats(trades, equity, initialCapital, from, until) {
     losses: losses.length,
     winRate: trades.length ? (wins.length / trades.length * 100).toFixed(2) : "0.00",
     profitFactor: grossLoss ? (grossWin / grossLoss).toFixed(2) : (grossWin ? "Inf" : "0.00"),
-    totalFees: trades.reduce((sum, trade) => sum + trade.fees, 0).toFixed(2),
-    totalFunding: trades.reduce((sum, trade) => sum + trade.fund, 0).toFixed(2),
+    totalFees: trades.reduce((sum, trade) => sum + trade.fees, 0).toFixed(precision),
+    totalFunding: trades.reduce((sum, trade) => sum + trade.fund, 0).toFixed(precision),
     sharpe: std ? (Math.sqrt(365.25) * mean / std).toFixed(2) : "0.00",
   };
 }

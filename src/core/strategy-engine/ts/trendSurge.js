@@ -2,7 +2,7 @@
 
 const { buildSignals, completeWeeks, DAY, H4 } = require("./btcP1Signals");
 const { planP1, INTRADAY, M15 } = require("./btcP1");
-const { inversePnlBtc, inverseFeeBtc, inverseUnitRiskBtc } = require("../../execution-engine/coinMargin");
+const { inversePnlBtc, inverseFeeBtc, inverseUnitRiskBtc, portfolioQuantityUsd } = require("../../execution-engine/coinMargin");
 
 const M5 = M15 / 3;
 const PROFILE = require("../../../config/trendSurgeProfile");
@@ -41,16 +41,14 @@ function quantity(cash, peak, entry, stop, core, spot, marginModel = "linear") {
     if (!(unitRisk > 0)) return 0;
     const riskQty = cash * PROFILE.risk * scale / unitRisk;
     const exposureQty = Math.min(base * scale, budget) * cash * entry;
-    const qty = Math.floor(Math.min(riskQty, exposureQty) / 5) * 5;
-    return qty * entry >= 5 ? qty : 0;
+    return portfolioQuantityUsd(Math.min(riskQty, exposureQty));
   }
   const step = spot ? 0.00001 : 0.001;
   const qty = Math.floor(Math.min(base * scale, budget) * cash / entry / step) * step;
   return qty * entry >= (spot ? 10 : 50) ? qty : 0;
 }
 
-// One USDT book. P1 contributes signal geometry only. Its inverse-contract
-// sizing and settlement rules do not apply to this portfolio.
+// P1 contributes signal geometry only. The portfolio owns sizing and settlement.
 function simulate({ days, bars, signals }, {
   from, until, capital = 1000, enableFees = true, enableSlippage = true,
   resume = null, allowEntry = true, marginModel = "linear",
@@ -86,12 +84,13 @@ function simulate({ days, bars, signals }, {
     const spot = order.sign > 0;
     const q = quantity(cash, peak, order.entry, order.stop, order.core, spot, marginModel);
     if (!q) return;
-    const fee = enableFees ? (spot ? PROFILE.spotFee : PROFILE.perpFee) : 0;
+    const fee = enableFees ? (spot && !coinM ? PROFILE.spotFee : PROFILE.perpFee) : 0;
     pos = { ...order, q, entryTime: at, peakOnEntry: peak, fee, phase: info.phase,
       instrument: coinM ? "coin_m_perpetual" : (spot ? "spot" : "linear_perpetual"),
       sizeUnit: coinM ? "USD" : "base", marginUnit: coinM ? "BTC" : "USDT", marginModel,
       pnlCurrency: coinM ? "BTC" : "USDT", notional: coinM ? q / order.entry / cash : q * order.entry / cash,
-      rate: spot || !enableFees ? 0 : PROFILE.funding8h };
+      // P4-55 uses a conservative fixed carry cost on every perpetual leg.
+      rate: (spot && !coinM) || !enableFees ? 0 : PROFILE.funding8h };
     pending = null;
     traded++;
   }

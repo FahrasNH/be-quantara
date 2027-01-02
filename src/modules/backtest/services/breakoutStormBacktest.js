@@ -28,7 +28,7 @@ function validateBreakoutStormRequest(opts = {}) {
 }
 
 function dateRange(opts = {}) {
-  const range = history.periodToRange(opts.periodId, opts.customStart, opts.customEnd);
+  const range = history.portfolioExecutionRange(opts);
   const from = Math.ceil((range?.startMs ?? NaN) / DAY) * DAY;
   const until = Math.floor(Math.min((range?.endMs ?? NaN) + 1, Date.now()) / DAY) * DAY;
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(until) ||
@@ -189,7 +189,7 @@ function buildReport(result, { from, until, exchange, dataInfo, enableFees, enab
     fundingEventsApplied: result.fundingEventsApplied,
     openPosition: result.openPosition,
     feeSchedule: {
-      spotFeeRate: enableFees ? PROFILE.spotFee : 0,
+      spotFeeRate: enableFees && marginModel !== "coin_m" ? PROFILE.spotFee : 0,
       perpFeeRate: enableFees ? PROFILE.perpFee : 0,
       funding: enableFees ? "Historical Binance funding" : "Disabled",
       entrySlippage: enableSlippage ? PROFILE.entrySlippage : 0,
@@ -230,7 +230,7 @@ async function runBreakoutStormJob(job, userId, opts = {}, injectedSource) {
   assertNotCancelled(job);
 
   job.progress({ phase: "compute", pct: 92, message: "Breakout Storm · R3-A · Daily signals + adaptive ATR" });
-  const referencePrice = spotHours.find(row => row.timestamp >= from)?.open || 100_000;
+  const referencePrice = history.portfolioOpeningPrice(spotHours, from);
   const marginModel = opts.marginModel || "coin_m";
   const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
   const result = simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, {
@@ -268,6 +268,7 @@ async function runBreakoutStormJob(job, userId, opts = {}, injectedSource) {
     from, until, exchange, dataInfo, enableFees, enableSlippage,
     marginModel, capitalInput: capital, referencePrice,
   });
+  report.spotMarks = history.portfolioSpotMarks(spotHours, from, until, HOUR, referencePrice);
   report.computeTimeMs = Date.now() - startTime;
   job.done(report);
   return report;

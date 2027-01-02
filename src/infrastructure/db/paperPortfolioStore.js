@@ -23,7 +23,11 @@ async function load(config) {
 async function recordPosition(client, config, sessionId, position, tradeId) {
   const { exchange, strategyKey, profileId, symbol, userId } = config;
   const { entry, side, sl, tp, size, openTime, instrument, leg, atr } = position;
-  const indicators = { strategy: strategyKey, winningComponent: strategyKey, profileId, instrument, tradeType: leg };
+  const indicators = {
+    strategy: strategyKey, winningComponent: strategyKey, profileId, instrument, tradeType: leg,
+    marginModel: position.marginModel, marginUnit: position.marginUnit,
+    sizeUnit: position.sizeUnit, pnlCurrency: position.pnlCurrency,
+  };
   if (tradeId) {
     // A confirmed R3-A probe increases the same holding at a weighted price.
     const { rowCount } = await client.query(

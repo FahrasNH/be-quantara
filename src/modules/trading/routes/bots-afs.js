@@ -1712,7 +1712,7 @@ module.exports = function createBotsRouter(helpers) {
   router.get("/strategies/available", asyncHandler(async (req, res) => {
     const { strategyRegistry } = require("../../../core/strategy-engine/index");
     const { listTiers, getTierConfig } = require("../../../core/risk-engine/tierConfig");
-    const { isStrategyLiveReady } = require("../../users/services/entitlement");
+    const { isStrategyLiveReady, resolveExecutionStrategies } = require("../../users/services/entitlement");
 
     const { tier, allowed, locked } = await getStrategyEntitlements(req.userId);
     const { grokConfirmAvailable, grokConfirmIncluded } = await getGrokConfirmEntitlement(req.userId);
@@ -1731,7 +1731,9 @@ module.exports = function createBotsRouter(helpers) {
 
     const cfg = getTierConfig(tier);
     const equalWeight = cfg?.capitalAllocation?.equal;
-    const count = allowed.filter(isStrategyLiveReady).length || 1;
+    // Account add-ons are not part of the tier's automatic execution pool.
+    const liveStrategies = resolveExecutionStrategies(tier, "live");
+    const count = liveStrategies.length;
 
     res.json({
       ok: true,
@@ -1739,11 +1741,13 @@ module.exports = function createBotsRouter(helpers) {
       grokConfirmAvailable,
       grokConfirmIncluded,
       // Multi-Strategy per Coin: strategi yang akan jalan OTOMATIS (display-only).
-      autoRun: true,
-      capitalAllocation: equalWeight ? `${(100 / count).toFixed(0)}% each` : "custom",
+      autoRun: count > 0,
+      capitalAllocation: !count ? null : equalWeight ? `${(100 / count).toFixed(0)}% each` : "custom",
       maxPositionsPerSymbol: cfg?.maxPositionsPerSymbol ?? count,
-      note: "Automatic pools depend on mode and symbol. BTCUSDT dry-run also supports individual portfolios.",
+      note: count ? "Automatic pools depend on mode and symbol."
+        : "BTCUSDT portfolios support backtest and dry-run only. Live execution is unavailable.",
       strategies: allowed.map(toStrategyInfo),
+      liveStrategies: liveStrategies.map(toStrategyInfo),
       dryRunStrategies: (await getTierStrategies(req.userId, "dry")).map(toStrategyInfo),
       locked: locked.map(({ key, requiredTier }) => ({
         ...toStrategyInfo(key),

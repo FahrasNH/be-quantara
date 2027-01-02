@@ -174,7 +174,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
   assertNotCancelled(job);
 
   job?.progress?.({ phase: "compute", pct: 92, message: "Mean Drift · R5 · daily ATR momentum + 1h stop" });
-  const referencePrice = spotHours.find(row => row.timestamp >= from)?.open || 100_000;
+  const referencePrice = history.portfolioOpeningPrice(spotHours, from);
   const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
   const result = simulateMeanDriftR5({ spotHours, perpHours, funding }, {
     from, until, capital: ledgerCapital,
@@ -182,7 +182,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
   });
   const trades = result.trades.map(reportTrade);
   const equity = result.equity.map(row => ({ date: iso(row.timestamp), value: row.balance }));
-  const stats = calculateStats(result.trades, result.equity, ledgerCapital, from, until);
+  const stats = calculateStats(result.trades, result.equity, ledgerCapital, from, until, marginModel === "coin_m" ? 8 : 2);
   const report = {
     ok: true,
     engine: "mean-drift-portfolio",
@@ -192,6 +192,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
     symbol: "BTCUSDT",
     dataStart: iso(from),
     dataEnd: iso(until),
+    spotMarks: history.portfolioSpotMarks(spotHours, from, until, HOUR, referencePrice),
     entryTimeframe: "1d",
     executionTimeframe: "1h",
     htfTimeframe: "1d",
@@ -227,7 +228,7 @@ async function runMeanDriftBacktestJob(job, userId, opts = {}, injectedSource) {
     fixedProfile: true,
     researchCaveat: "R5 dipilih setelah meninjau hasil riset periode yang sama; statistik ini eksploratif dan bukan hasil evaluasi independen atau jaminan masa depan.",
     feeSchedule: {
-      spotFeeRate: enableFees ? PROFILE.spotFee : 0,
+      spotFeeRate: enableFees && marginModel !== "coin_m" ? PROFILE.spotFee : 0,
       perpFeeRate: enableFees ? PROFILE.perpFee : 0,
       funding: enableFees ? "Historical Binance funding" : "Disabled",
       entrySlippage: enableSlippage ? PROFILE.entrySlip : 0,

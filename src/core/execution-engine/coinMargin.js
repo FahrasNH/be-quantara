@@ -9,7 +9,21 @@ function finite(value, fallback = 0) {
 }
 
 function directionSign(side) {
+  // Portfolio engines use signed directions, exchange adapters use labels.
+  if (side === -1 || side === "-1") return -1;
   return String(side || "").toUpperCase().startsWith("SHORT") ? -1 : 1;
+}
+
+// The four simulation profiles size orders in $5 lots, already in USD.
+function portfolioQuantityUsd(requestedUsd) {
+  return Math.floor(Math.max(0, finite(requestedUsd)) / 5) * 5;
+}
+
+function inverseAverageEntry(legs) {
+  // Preserve the sum of each fill's BTC value when marking a scaled position.
+  const usd = legs.reduce((sum, leg) => sum + leg.qty, 0);
+  const btc = legs.reduce((sum, leg) => sum + leg.qty / leg.price, 0);
+  return usd / btc;
 }
 
 function inversePnlBtc(side, entryPrice, exitPrice, quantityUsd) {
@@ -67,6 +81,8 @@ function linearPnl(side, entryPrice, exitPrice, quantityBase) {
 module.exports = {
   finite,
   directionSign,
+  portfolioQuantityUsd,
+  inverseAverageEntry,
   inversePnlBtc,
   inverseFeeBtc,
   inverseRoundTripFeeBtc,

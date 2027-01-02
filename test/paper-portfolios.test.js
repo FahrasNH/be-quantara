@@ -10,6 +10,9 @@ const { strategyProblem } = require("../src/shared/middleware/strategyGuard");
 const { M5 } = require("../src/core/strategy-engine/ts/trendSurge");
 const { DAY, HOUR } = require("../src/core/strategy-engine/ts/breakoutStorm");
 const { runBacktestJob } = require("../src/modules/backtest/services/runBacktestJob");
+const { resolveExecutionStrategies } = require("../src/modules/users/services/entitlement");
+const history = require("../src/modules/backtest/services/HistoricalKlinesService");
+const { readPortfolioReferencePrice } = require("../src/modules/trading/services/portfolioCandles");
 
 const start = Date.UTC(2026, 0, 1);
 const profiles = [["AF_BOS_DISPLACEMENT", "AF-BOS-D1-H4-R1", HOUR],
@@ -124,17 +127,137 @@ function memoryStore() {
   };
 }
 
-async function create(key, store, now = start, load = fixture()) {
-  const engine = new AdaptiveStrategyEngine({ strategyKey: key, capital: 1000, exchangeType: "binance",
+async function create(key, store, now = start, load = fixture(), exchangeType = "binance", readPrice) {
+  const engine = new AdaptiveStrategyEngine({ strategyKey: key, capital: 1000, exchangeType,
     dryRun: true, symbol: "BTCUSDT", userId: "tester", botId: "one" });
   assert.equal(engine.client, null);
   engine._log = () => {};
   Object.assign(engine.portfolio, { store, load });
+  if (readPrice) engine.portfolio.readPrice = readPrice;
   await engine.portfolio.start(now);
   engine.sessionId = 1;
   engine.state.running = true;
   return engine;
 }
+
+const btcTiers = [
+  ["FOUNDRY", ...profiles[0]], ["FORGE", ...profiles[1]], ["MINT", ...profiles[2]],
+  ["VAULT", "MEAN_REVERSION", "MD-EMA30-1D-R5", HOUR],
+];
+
+function coinFixture(bear = false) {
+  const load = fixture(bear);
+  return async (config, from, until, resume) => {
+    const data = await load(config, from, until);
+    if (config.strategyKey === "MEAN_REVERSION" && !resume) {
+      const warmup = Array.from({ length: 120 * 24 }, (_, i) =>
+        bar(start + (i - 120 * 24) * HOUR, bear ? 620 - Math.floor(i / 24) : 380 + Math.floor(i / 24)));
+      data.spotHours = [...warmup, ...data.spotHours];
+    }
+    data.funding = [{ timestamp: start + HOUR, fundingRate: 0.001, markPrice: 510 }];
+    return data;
+  };
+}
+
+for (const [tier, key, id, step] of btcTiers) {
+  test(tier + " selects one BTC profile and live fails closed before constructing a client", () => {
+    assert.deepEqual(resolveExecutionStrategies(tier, "dry"), [key]);
+    assert.deepEqual(resolveExecutionStrategies(tier, "live"), []);
+    assert.equal(strategyProblem(key, false, "BTCUSDT").code, "STRATEGY_DRYRUN_ONLY");
+    assert.throws(() => new AdaptiveStrategyEngine({
+      strategyKey: key, symbol: "BTCUSDT", exchangeType: "bitget", dryRun: false,
+    }), /dry-run/i);
+  });
+
+  test(id + " Bitget Coin-M opens, checkpoints and settles exactly once in BTC", async () => {
+    const store = memoryStore();
+    const bot = await create(key, store, start, coinFixture(), "bitget", async () => 510);
+    assert.equal(bot.config.profileId, id);
+    assert.equal(bot.state.startCapital, 1000 / 510);
+    await bot.portfolio.tick(start + step);
+    const order = store.snapshot.position;
+    assert.equal(order?.side, "LONG");
+    assert.equal(order.instrument, "coin_m_perpetual");
+    assert.equal(order.sizeUnit, "USD");
+    assert.equal(order.size % 5, 0);
+    assert.equal(order.marginUnit, "BTC");
+    assert.equal(store.snapshot.referencePrice, 510);
+    const restart = await create(key, store, start + 2 * step, coinFixture(), "bitget",
+      () => assert.fail("A restart cannot reprice the allocation"));
+    assert.equal(restart.state.startCapital, 1000 / 510);
+    await restart.portfolio.tick(start + 2 * step);
+    await restart.portfolio.tick(start + 2 * step);
+    assert.equal(store.closed.length, 1);
+    const [t] = store.closed;
+    assert.equal(t.marginModel, "coin_m");
+    assert.equal(t.pnlCurrency, "BTC");
+    assert.ok(t.pnl < 0 && t.fee > 0 && t.funding > 0);
+    assert.ok(Math.abs(t.pnl - t.size * (1 / t.entry - 1 / t.exitPrice)) < 1e-12);
+    assert.ok(Math.abs(t.net - (t.pnl - t.fee - t.funding)) < 1e-12);
+    assert.ok(Math.abs(restart.getState().netPnL - t.net) < 1e-12);
+    assert.ok(Math.abs(store.snapshot.balance - (1000 / 510 + t.net)) < 1e-12);
+  });
+}
+
+for (const key of ["AF_BOS_DISPLACEMENT", "BREAKOUT_STORM", "MEAN_REVERSION"]) {
+  test(key + " Bitget short loses BTC on a price increase and receives positive funding", async () => {
+    const store = memoryStore();
+    const bot = await create(key, store, start, coinFixture(true), "bitget", async () => 490);
+    await bot.portfolio.tick(start + HOUR);
+    assert.equal(store.snapshot.position?.side, "SHORT");
+    await bot.portfolio.tick(start + 2 * HOUR);
+    const [trade] = store.closed;
+    assert.ok(trade.exitPrice > trade.entry);
+    assert.ok(trade.pnl < 0 && trade.net < 0);
+    assert.ok(Math.abs(trade.funding + trade.size * 0.001 / 510) < 1e-12);
+    assert.ok(Math.abs(trade.net - (trade.pnl - trade.fee - trade.funding)) < 1e-12);
+  });
+}
+
+test("new Coin-M books cannot inherit an unversioned dollar balance", async () => {
+  const store = memoryStore();
+  store.snapshot = { exchange: "bitget", capital: 1000, balance: 1270, book: { cash: 1270 }, cursor: start };
+  const bot = await create("BREAKOUT_STORM", store, start, coinFixture(), "bitget", async () => 510);
+  await bot.portfolio.tick(start + HOUR);
+  assert.ok(store.snapshot.balance < 2);
+  assert.equal(store.snapshot.referencePrice, 510);
+});
+
+test("R5 rebuilds the daily signal after a flat restart without entering during downtime", async () => {
+  const store = memoryStore();
+  const load = coinFixture();
+  const bot = await create("MEAN_REVERSION", store, start, load, "bitget", async () => 510);
+  await bot.portfolio.tick(start + HOUR);
+  await bot.portfolio.tick(start + 2 * HOUR);
+  assert.equal(store.snapshot.position, null);
+  const cash = store.snapshot.balance;
+  const restarted = await create("MEAN_REVERSION", store, start + 5 * HOUR,
+    async (config, from, until, resume) => {
+      assert.equal(resume, null);
+      assert.equal(from, start + 5 * HOUR);
+      const rows = Array.from({ length: 6 }, (_, i) => bar(start + i * HOUR, 510));
+      return { spotHours: rows, perpHours: rows.slice(-1), funding: [] };
+    }, "bitget");
+  await restarted.portfolio.tick(start + 6 * HOUR);
+  assert.equal(store.snapshot.balance, cash);
+  assert.equal(store.closed.length, 1);
+  assert.equal(store.snapshot.book.signalState.lastTime, start + 5 * HOUR);
+});
+
+test("initial price uses the last closed five-minute candle and rejects missing prices", async t => {
+  const config = { exchange: "bitget", strategyKey: "AF_BOS_DISPLACEMENT" };
+  let rows = [bar(start - M5, 51_000), bar(start, 55_000)];
+  t.mock.method(history, "createSpotSource", async (_, venue) => ({
+    exchange: venue, market: "spot",
+    read: async (symbol, tf, from, end) => {
+      assert.deepEqual([symbol, tf, from, end], ["BTC/USDT", "5m", start - M5, start - 1]);
+      return rows;
+    },
+  }));
+  assert.equal(await readPortfolioReferencePrice(config, start + M5 - 1), 51_000);
+  rows = [];
+  await assert.rejects(readPortfolioReferencePrice(config, start + 1), /kosong/);
+});
 
 for (const [key, id, step] of profiles) {
   test(id + " processes only closed bars and restores a position exactly once after restart", async () => {

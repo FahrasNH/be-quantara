@@ -5,6 +5,8 @@ const {
   inversePnlBtc,
   inverseFeeBtc,
   inverseUnitRiskBtc,
+  inverseAverageEntry,
+  portfolioQuantityUsd,
 } = require("../../execution-engine/coinMargin");
 
 const HOUR = 3_600_000;
@@ -226,7 +228,7 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     fundingByTime.set(hour, rows);
   }
 
-  const spotFee = enableFees ? PROFILE.spotFee : 0;
+  const spotFee = enableFees ? (coinM ? PROFILE.perpFee : PROFILE.spotFee) : 0;
   const perpFee = enableFees ? PROFILE.perpFee : 0;
   const entrySlip = enableSlippage ? PROFILE.entrySlippage : 0;
   const exitSlip = enableSlippage ? PROFILE.exitSlippage : 0;
@@ -240,7 +242,7 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     const position = state.position;
     if (!position) return state.cash;
     return state.cash + (coinM
-      ? inversePnlBtc(position.side, position.entry, price, position.qty)
+      ? inversePnlBtc(position.side, inverseAverageEntry(position.legs), price, position.qty)
       : (position.side === 1 ? position.qty * price : position.qty * (position.entry - price)));
   };
 
@@ -255,7 +257,8 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     const gross = position.legs.reduce((sum, leg) => sum + (coinM
       ? inversePnlBtc(position.side, leg.price, exit, leg.qty)
       : leg.qty * position.side * (exit - leg.price)), 0);
-    const averageEntry = position.legs.reduce((sum, leg) => sum + leg.qty * leg.price, 0) / position.qty;
+    const averageEntry = coinM ? inverseAverageEntry(position.legs)
+      : position.legs.reduce((sum, leg) => sum + leg.qty * leg.price, 0) / position.qty;
     if (coinM) state.cash += gross - fee;
     else if (position.side === 1) state.cash += position.qty * exit - fee;
     else state.cash += position.qty * (position.entry - exit) - fee;
@@ -302,7 +305,7 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
       if (fundingAppliedAt.has(event.timestamp)) continue;
       fundingAppliedAt.add(event.timestamp);
       const position = state.position;
-      if (!enableFees || !position || position.side !== -1) continue;
+      if (!enableFees || !position || (!coinM && position.side !== -1)) continue;
       // Positive funding is paid to a short; negative funding is a cost.
       const mark = Number(event.markPrice);
       const flow = coinM
@@ -340,13 +343,13 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
           part * PROFILE.maxNotional * equityBefore)))
       : (coinM ? part * PROFILE.maxNotional * equityBefore * entry : part * PROFILE.maxNotional * equityBefore);
     const affordable = coinM ? Infinity : Math.max(0, state.cash / (entry * (1 + spotFee)));
-    const qtyStep = coinM ? 5 : 100_000;
-    const quantity = Math.floor(Math.min(
+    const requested = Math.min(
       allowedRisk / unitRisk,
       coinM ? notionalRoom : notionalRoom / entry,
       affordable,
-    ) * qtyStep) / qtyStep;
-    if (quantity * entry < (coinM ? 5 : 10)) return;
+    );
+    const quantity = coinM ? portfolioQuantityUsd(requested) : Math.floor(requested * 100_000) / 100_000;
+    if (!quantity || (!coinM && quantity * entry < 10)) return;
 
     const entryFee = coinM ? inverseFeeBtc(entry, quantity, spotFee) : quantity * entry * spotFee;
     state.cash -= coinM ? entryFee : quantity * entry * (1 + spotFee);
@@ -404,11 +407,12 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
       : sizeStop * (1 + exitSlip) * (1 + perpFee)
         - entry * (1 - perpFee) + entry * PROFILE.fundingRiskBuffer;
     if (!(unitRisk > 0)) return;
-    const quantity = Math.floor(Math.min(
+    const requested = Math.min(
       signal.riskBudget * state.cash / sizeUnitRisk,
       coinM ? PROFILE.maxNotional * state.cash * entry : PROFILE.maxNotional * state.cash / entry,
-    ) / (coinM ? 5 : 0.001)) * (coinM ? 5 : 0.001);
-    if (quantity * entry < (coinM ? 5 : 100)) return;
+    );
+    const quantity = coinM ? portfolioQuantityUsd(requested) : Math.floor(requested / 0.001) * 0.001;
+    if (!quantity || (!coinM && quantity * entry < 100)) return;
     const entryFee = coinM ? inverseFeeBtc(entry, quantity, perpFee) : quantity * entry * perpFee;
     state.cash -= entryFee;
     state.position = {
@@ -552,11 +556,12 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
   const variance = dailyReturns.reduce((sum, value) => sum + (value - meanReturn) ** 2, 0)
     / Math.max(1, dailyReturns.length - 1);
   const standardDeviation = Math.sqrt(variance);
+  const precision = coinM ? 8 : 2;
   const stats = {
-    initialCapital: capital.toFixed(2),
-    finalCapital: finalCapital.toFixed(2),
-    realizedCapital: finalCapital.toFixed(2),
-    unrealizedPnl: "0.00",
+    initialCapital: capital.toFixed(precision),
+    finalCapital: finalCapital.toFixed(precision),
+    realizedCapital: finalCapital.toFixed(precision),
+    unrealizedPnl: (0).toFixed(precision),
     totalReturn: ((finalCapital / capital - 1) * 100).toFixed(2),
     cagr: years >= 1 ? ((Math.pow(finalCapital / capital, 1 / years) - 1) * 100).toFixed(2) : null,
     maxDrawdown: (state.maxDrawdown * 100).toFixed(2),
@@ -567,8 +572,8 @@ function simulateBreakoutStorm({ daily, spotHours, perpHours, funding }, options
     winningTrades: trades.filter(trade => trade.pnl > 0).length,
     losingTrades: trades.filter(trade => trade.pnl <= 0).length,
     winRate: trades.length ? (100 * trades.filter(trade => trade.pnl > 0).length / trades.length).toFixed(2) : "0.00",
-    totalFees: trades.reduce((sum, trade) => sum + trade.fee, 0).toFixed(2),
-    totalFunding: trades.reduce((sum, trade) => sum + trade.funding, 0).toFixed(2),
+    totalFees: trades.reduce((sum, trade) => sum + trade.fee, 0).toFixed(precision),
+    totalFunding: trades.reduce((sum, trade) => sum + trade.funding, 0).toFixed(precision),
     sharpe: standardDeviation ? (Math.sqrt(365.25) * meanReturn / standardDeviation).toFixed(2) : "0.00",
     exposurePct: (100 * exposureHours / ((until - from) / HOUR)).toFixed(2),
   };

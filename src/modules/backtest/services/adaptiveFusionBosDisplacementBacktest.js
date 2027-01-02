@@ -11,7 +11,7 @@ const {
 const ALLOWED_PARAMETERS = new Set(["capital", "profileId", "strategyDisplayName"]);
 
 function dateRange(opts = {}) {
-  const range = history.periodToRange(opts.periodId, opts.customStart, opts.customEnd);
+  const range = history.portfolioExecutionRange(opts);
   const from = Math.ceil(Number(range?.startMs) / HOUR) * HOUR;
   const until = Math.floor(Math.min(Number(range?.endMs) + 1, Date.now()) / HOUR) * HOUR;
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(until) ||
@@ -73,8 +73,9 @@ async function runAdaptiveFusionBosDisplacementJob(job, userId, opts = {}, injec
   const marginModel = opts.marginModel || "coin_m";
   const enableFees = opts.enableFees !== false;
   const enableSlippage = !!opts.enableSlippage;
-  const warmStart = Math.max(history.MIN_HISTORICAL_MS, Math.floor((from - 120 * DAY) / FOUR_HOURS) * FOUR_HOURS);
-  const dailyStart = Math.max(history.MIN_HISTORICAL_MS, Math.floor(warmStart / DAY) * DAY);
+  // Match paper's indicator windows. No entries can occur before "from".
+  const warmStart = Math.floor((from - 120 * DAY) / FOUR_HOURS) * FOUR_HOURS;
+  const dailyStart = Math.floor((from - 400 * DAY) / DAY) * DAY;
   const source = injectedSource || await history.createSpotSource(userId, opts.exchangeType);
   const exchange = String(source.exchange || opts.exchangeType || "").toLowerCase();
   if (!history.SUPPORTED.has(exchange)) throw new Error("Pilih exchange Binance, Bitget, atau OKX untuk Adaptive Fusion.");
@@ -104,7 +105,7 @@ async function runAdaptiveFusionBosDisplacementJob(job, userId, opts = {}, injec
     : [];
   assertNotCancelled(job);
   job?.progress?.({ phase: "compute", pct: 92, message: "Adaptive Fusion · daily bias + 4h BOS/displacement" });
-  const referencePrice = spotHours.find(row => row.timestamp >= from)?.open || 100_000;
+  const referencePrice = history.portfolioOpeningPrice(spotHours, from);
   const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
   const result = simulate({
     daily, fourHours, spotHours, perpHours, funding, from, until,
@@ -138,9 +139,10 @@ async function runAdaptiveFusionBosDisplacementJob(job, userId, opts = {}, injec
     capitalInput: capital,
     capitalInputCurrency: marginModel === "coin_m" ? "USD" : "USDT",
     referencePrice,
+    spotMarks: history.portfolioSpotMarks(spotHours, from, until, HOUR, referencePrice),
     fixedProfile: true,
     feeSchedule: {
-      spotFeeRate: enableFees ? PROFILE.spotFee : 0,
+      spotFeeRate: enableFees && marginModel !== "coin_m" ? PROFILE.spotFee : 0,
       perpFeeRate: enableFees ? PROFILE.perpFee : 0,
       funding: enableFees ? "Historical Binance funding" : "Disabled",
       entrySlippage: enableSlippage ? PROFILE.entrySlippage : 0,

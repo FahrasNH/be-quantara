@@ -29,7 +29,7 @@ function validateTrendRequest(opts = {}) {
 }
 
 function dateRange(opts) {
-  const range = history.periodToRange(opts.periodId, opts.customStart, opts.customEnd);
+  const range = history.portfolioExecutionRange(opts);
   const from = Math.ceil(range?.startMs / M5) * M5;
   const until = Math.floor(Math.min((range?.endMs ?? NaN) + 1, Date.now()) / M5) * M5;
   if (!Number.isFinite(from) || !Number.isFinite(until) || from < history.MIN_HISTORICAL_MS || from >= until) {
@@ -66,7 +66,7 @@ async function recoverDailyGaps(rows, source, start, end, requiredFrom, signal) 
   return recovered.length ? rows.concat(recovered).sort((a, b) => a.timestamp - b.timestamp) : rows;
 }
 
-async function loadInputs(source, from, until, job) {
+async function loadTrendSurgeInputs(source, from, until, job, { paper = false } = {}) {
   const dataInfo = {}, inputs = {};
   const signal = job.abortController?.signal;
   const exchange = source.exchange || "exchange terpilih";
@@ -123,7 +123,14 @@ async function loadInputs(source, from, until, job) {
     const missing = expected - actual;
     const firstTs = candles[0]?.timestamp;
     const lastTs = candles.at(-1)?.timestamp;
-    if (!candles.length || firstTs > from || lastTs + step !== end || missing > expected * 0.01) {
+    // Do not fill gaps in historical signal inputs. P1 checks continuity at
+    // each decision. A missing paper execution candle must stop the tick.
+    const expectedWarmup = (Math.floor(from / step) * step - begin) / step;
+    const warmup = candles.length - actual;
+    if ((tf === "4h" || tf === "15m") && warmup < expectedWarmup * 0.99) {
+      throw new Error("Pemanasan Trend Surge " + tf + " " + exchange + " tidak lengkap (" + warmup + "/" + expectedWarmup + ").");
+    }
+    if (!candles.length || firstTs > from || lastTs + step !== end || missing > (paper ? 0 : expected * 0.01)) {
       const first = Number.isFinite(firstTs) ? iso(firstTs) : "tidak ada";
       const last = Number.isFinite(lastTs) ? iso(lastTs) : "tidak ada";
       throw new Error(
@@ -136,7 +143,7 @@ async function loadInputs(source, from, until, job) {
     }
     if (missing) job.progress({ phase: "warn", pct: lastPct, message: missing + " candle " + tf + " kosong, tanpa pengisian sintetis." });
     inputs[key] = candles;
-    dataInfo[tf] = { bars: actual, missing, warmup: candles.length - actual };
+    dataInfo[tf] = { bars: actual, missing, warmup };
   }
   return { inputs, dataInfo };
 }
@@ -150,12 +157,13 @@ function portfolioReport(result, { capital, capitalInput = null, from, until, ma
     size: t.q, sizeUnit: t.sizeUnit || (marginModel === "coin_m" ? "USD" : "base"),
     marginUnit: t.marginUnit || (marginModel === "coin_m" ? "BTC" : "USDT"),
     marginModel: t.marginModel || marginModel, pnlCurrency: t.pnlCurrency || (marginModel === "coin_m" ? "BTC" : "USDT"),
-    grossPnl: t.gross, fee: t.fees, funding: t.fund, fundingCost: t.fund,
+    grossPnl: t.gross, fee: t.fees, funding: -t.fund, fundingCost: t.fund,
     pnl: t.pnl, pnlPct: 100 * t.pnl / t.startingCash, result: t.pnl > 0 ? "win" : "loss",
     reason: t.why, exitReason: t.why, balance: t.balance, regime: t.phase,
     decisionTime: iso(t.decision), orderType: t.limit ? "LIMIT" : "MARKET",
   }));
-  const { stats } = _computeTripleStats(trades, capital);
+  const precision = marginModel === "coin_m" ? 8 : 2;
+  const { stats } = _computeTripleStats(trades, capital, precision);
   const equity = [{ date: iso(from), value: capital }, ...result.equity.map(row => ({
     date: iso(row.timestamp), value: row.balance, regime: row.phase,
   }))];
@@ -165,9 +173,10 @@ function portfolioReport(result, { capital, capitalInput = null, from, until, ma
   const years = (until - from) / (365.25 * DAY);
   const ratio = result.balance / capital;
   Object.assign(stats, {
-    finalCapital: result.balance.toFixed(2), totalReturn: ((ratio - 1) * 100).toFixed(2),
-    realizedCapital: result.cash.toFixed(2), unrealizedPnl: (result.balance - result.cash).toFixed(2),
-    totalFunding: trades.reduce((sum, t) => sum + t.funding, 0).toFixed(2),
+    initialCapital: capital.toFixed(precision),
+    finalCapital: result.balance.toFixed(precision), totalReturn: ((ratio - 1) * 100).toFixed(2),
+    realizedCapital: result.cash.toFixed(precision), unrealizedPnl: (result.balance - result.cash).toFixed(precision),
+    totalFunding: trades.reduce((sum, t) => sum + t.funding, 0).toFixed(precision),
     maxDrawdown: (result.dd * 100).toFixed(2), drawdownAt: result.ddDate && iso(result.ddDate),
     cagr: years >= 1 ? ((Math.pow(ratio, 1 / years) - 1) * 100).toFixed(2) : null,
     sharpe: sd ? (Math.sqrt(365.25) * mean / sd).toFixed(2) : "0.00",
@@ -192,19 +201,21 @@ async function runTrendSurgeJob(job, userId, opts, source) {
   const marginModel = opts.marginModel || "coin_m";
   const { from, until } = dateRange(opts);
   const venue = source || await history.createSpotSource(userId, opts.exchangeType);
-  const { inputs, dataInfo } = await loadInputs(venue, from, until, job);
+  const { inputs, dataInfo } = await loadTrendSurgeInputs(venue, from, until, job);
   if (job.aborted || job.abortController?.signal.aborted) throw Object.assign(new Error("Backtest cancelled"), { code: "CANCELLED" });
   job.progress({ phase: "compute", pct: 95, message: "Trend Surge · P4-55 · Spot + Intraday + Swing" });
-  const referencePrice = inputs.bars.find(row => row.timestamp >= from)?.open || 100_000;
+  const referencePrice = history.portfolioOpeningPrice(inputs.bars, from);
   const ledgerCapital = marginModel === "coin_m" ? capital / referencePrice : capital;
   const options = { from, until, capital: ledgerCapital, enableFees, enableSlippage, marginModel };
   const result = runTrendSurge(inputs, options);
   job.done({
     ok: true, engine: "trend-surge-portfolio", mode: "Trend Surge · P4-55", profileId: PROFILE.profileId,
     strategyKey: KEY, symbol: opts.sym, dataInfo, dataStart: iso(from), dataEnd: iso(until),
+    spotMarks: history.portfolioSpotMarks(inputs.bars, from, until, M5, referencePrice),
     entryTimeframe: "5m", htfTimeframe: "1d", entryBars: inputs.bars.length, htfBars: inputs.daily.length,
     exchange: venue.exchange, exchangeLabel: venue.exchange + " BTC price history · Bitget BTCUSD_CM Coin-M accounting",
-    feeSchedule: { spotFeeRate: enableFees ? PROFILE.spotFee : 0,
+    feeSchedule: { spotFeeRate: enableFees && marginModel !== "coin_m" ? PROFILE.spotFee : 0,
+      funding: enableFees ? "Fixed P4-55 carry cost" : "Disabled",
       perpFeeRate: enableFees ? PROFILE.perpFee : 0, fundingRate8h: enableFees ? PROFILE.funding8h : 0,
       entrySlippage: enableSlippage ? PROFILE.entrySlip : 0, exitSlippage: enableSlippage ? PROFILE.exitSlip : 0 },
     ...portfolioReport(result, {
@@ -213,4 +224,4 @@ async function runTrendSurgeJob(job, userId, opts, source) {
   });
 }
 
-module.exports = { runTrendSurgeJob, validateTrendRequest, portfolioReport };
+module.exports = { runTrendSurgeJob, validateTrendRequest, portfolioReport, loadTrendSurgeInputs };

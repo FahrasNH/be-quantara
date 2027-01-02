@@ -545,7 +545,7 @@ function _refreshPerTypeStatsFromTrades(perTypeStats, trades, startCapital) {
  * Compute equity curve + summary stats purely from a (chronological) trades array.
  * Extracted so the Grok Confirm Gate can filter trades and recompute stats identically.
  */
-function _computeTripleStats(trades, startCapital) {
+function _computeTripleStats(trades, startCapital, precision = 2) {
   let capital = startCapital;
   const firstDate = trades[0]?.openTime || trades[0]?.date;
   const equity = [{ date: firstDate, value: startCapital }];
@@ -580,16 +580,16 @@ function _computeTripleStats(trades, startCapital) {
       losses: losses.length,
       winRate: trades.length > 0 ? (wins.length / trades.length * 100).toFixed(1) : "0.0",
       totalReturn: ((capital - startCapital) / startCapital * 100).toFixed(2),
-      finalCapital: capital.toFixed(2),
+      finalCapital: capital.toFixed(precision),
       profitFactor: grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : (grossWin > 0 ? "Inf" : "0.00"),
-      avgWin:  wins.length   ? (grossWin  / wins.length).toFixed(2)   : "0.00",
-      avgLoss: losses.length ? (grossLoss / losses.length).toFixed(2) : "0.00",
+      avgWin:  (wins.length ? grossWin / wins.length : 0).toFixed(precision),
+      avgLoss: (losses.length ? grossLoss / losses.length : 0).toFixed(precision),
       riskReward: (losses.length && wins.length)
         ? ((grossWin / wins.length) / (grossLoss / losses.length)).toFixed(2)
         : "0.00",
       maxDrawdown: (mdd * 100).toFixed(2),
       sharpe: std > 0 ? ((avg / std) * Math.sqrt(252)).toFixed(2) : "0.00",
-      totalFees: trades.reduce((s, t) => s + (t.fee || 0), 0).toFixed(2),
+      totalFees: trades.reduce((s, t) => s + (t.fee || 0), 0).toFixed(precision),
     },
   };
 }

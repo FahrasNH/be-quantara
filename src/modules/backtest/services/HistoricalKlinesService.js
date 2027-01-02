@@ -244,6 +244,39 @@ function periodToRange(periodId, customStart, customEnd) {
   }
 }
 
+// Portfolio execution and indicator history have different lower bounds.
+// Older clients send the full spot history as a custom "max" window.
+// Keep the requested end, including when it precedes the execution floor,
+// so the strategy can reject an empty intersection instead of inventing dates.
+function portfolioExecutionRange(opts) {
+  const range = periodToRange(opts.periodId, opts.customStart, opts.customEnd);
+  if (!range) return null;
+  return { ...range, startMs: Math.max(range.startMs, MIN_HISTORICAL_MS) };
+}
+
+function portfolioOpeningPrice(rows, from) {
+  const first = rows.find(row => row.timestamp === from);
+  if (!first || first.filled || !Number.isFinite(first.open) || first.open <= 0) {
+    throw new Error("Harga pembukaan BTCUSDT untuk konversi modal tidak tersedia pada " + new Date(from).toISOString());
+  }
+  return first.open;
+}
+
+// The Coin-M chart needs spot marks even if the generic futures endpoint
+// cannot serve this range. Mark a close only when its interval has ended.
+function portfolioSpotMarks(rows, from, until, step, referencePrice) {
+  const marks = [{ timestamp: from, close: referencePrice }];
+  const day = 86_400_000;
+  for (const row of rows) {
+    const timestamp = row.timestamp + step;
+    if (timestamp <= from || timestamp > until || (timestamp !== until && timestamp % day !== 0)) continue;
+    if (!row.filled && Number.isFinite(row.close) && row.close > 0) {
+      marks.push({ timestamp, close: row.close });
+    }
+  }
+  return marks;
+}
+
 function memCacheKey(exchange, symbol, timeframe, startMs, endMs) {
   return `${exchange}:${symbol}:${timeframe}:${startMs}:${endMs}`;
 }
@@ -1008,6 +1041,9 @@ module.exports = {
   fillGaps,
   clampDateRange,
   periodToRange,
+  portfolioExecutionRange,
+  portfolioOpeningPrice,
+  portfolioSpotMarks,
   estimateBarCount,
   enforceBarLimit,
   findMissingRanges,
